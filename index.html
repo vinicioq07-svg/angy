@@ -497,127 +497,89 @@
           <div><span>Tipo:</span> <strong id="tactilTipo">Engorde</strong></div>
         </div>
 
-        <!-- ================= PESTAÑA: CONSUMO ================= -->
-        <div id="tareaConsumo" class="grid-tactil-nuevo" style="display:none;">
-          
-          <!-- ESTE DIV SE OCULTARÁ CUANDO YA ESTÉ GUARDADO -->
-          <div id="zonaIngresoConsumo">
-            <div class="fila-tactil">
-              <div class="label-tactil" style="flex: 1.5;">PRODUCTO / INSUMO</div>
-              <div class="label-tactil" style="text-align:center;">CANTIDAD</div>
-            </div>
-            <div class="fila-tactil">
-              <div class="selector-tactil">
-                <select id="tactilConsumoSelect">
-                  <option value="">Seleccione...</option>
-                </select>
-              </div>
-              <div class="botonera-tactil">
-                <button type="button" onclick="restarTactil('tactilConsumoCant', 5)">−</button>
-                <input type="number" id="tactilConsumoCant" value="0" step="5" inputmode="decimal">
-                <button type="button" onclick="sumarTactil('tactilConsumoCant', 5)">+</button>
-              </div>
-            </div>
-            <button type="button" class="btn-add-med" style="margin-top:10px; height: 45px; font-size:16px; width: 100%; border-radius: 8px;" onclick="agregarConsumoATactil()">+ Añadir al registro</button>
-          </div>
+       <!-- ================= PESTAÑA: CONSUMO ================= -->
+<div id="tareaConsumo" class="grid-tactil-nuevo" style="display:none;">
+  <div class="fila-tactil">
+    <div class="label-tactil">CONSUMO ALIMENTO A (KG)</div>
+    <input type="number" id="tactilCons" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">CONSUMO ALIMENTO B (KG)</div>
+    <input type="number" id="tactilCons2" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+  </div>
+</div>
 
-          <div id="listaConsumoTactil" style="margin-top: 15px;"></div>
-        </div>
+<!-- ================= PESTAÑA: MORTALIDAD ================= -->
+<div id="tareaMortalidad" class="grid-tactil-nuevo" style="display:none;">
+  <div class="fila-tactil">
+    <div class="label-tactil">MORTALIDAD HEMBRAS</div>
+    <input type="number" id="tactilMortH" value="0" inputmode="numeric" pattern="[0-9]*" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil" id="filaMortMachos" style="display:none;">
+    <div class="label-tactil">MORTALIDAD MACHOS</div>
+    <input type="number" id="tactilMortM" value="0" inputmode="numeric" pattern="[0-9]*" class="input-grande-tactil" onclick="this.select()">
+  </div>
+</div>
 
-        <!-- ================= PESTAÑA: MORTALIDAD ================= -->
-        <div id="tareaMortalidad" class="grid-tactil-nuevo" style="display:none;">
-          <div class="fila-tactil">
-            <div class="label-tactil">MORTALIDAD HEMBRAS</div>
-            <div class="botonera-tactil">
-              <button type="button" onclick="restarTactil('tactilMortH')">−</button>
-              <input type="number" id="tactilMortH" value="0" inputmode="numeric">
-              <button type="button" onclick="sumarTactil('tactilMortH')">+</button>
-            </div>
-          </div>
-          
-          <!-- Este bloque solo se mostrará si es Reproductora -->
-          <div class="fila-tactil" id="filaMortMachos" style="display:none;">
-            <div class="label-tactil">MORTALIDAD MACHOS</div>
-            <div class="botonera-tactil">
-              <button type="button" onclick="restarTactil('tactilMortM')">−</button>
-              <input type="number" id="tactilMortM" value="0" inputmode="numeric">
-              <button type="button" onclick="sumarTactil('tactilMortM')">+</button>
-            </div>
-          </div>
-        </div>
+<!-- ================= PESTAÑA: PRODUCCIÓN (Solo Ponedoras/Reproductoras) ================= -->
+<div id="tareaProduccion" class="grid-tactil-nuevo" style="display:none;">
+  <div class="fila-tactil">
+    <div class="label-tactil">HUEVO COMERCIAL</div>
+    <input type="number" id="tactilHuevoComercial" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">HUEVO FÉRTIL</div>
+    <input type="number" id="tactilHuevoFertil" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">HUEVO EXTRA / JUMBO</div>
+    <input type="number" id="tactilHuevoExtra" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">HUEVO ROTO</div>
+    <input type="number" id="tactilHuevoRoto" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  </div>
+</div>
 
-        <!-- ================= PESTAÑA: PRODUCCIÓN ================= -->
-        <div id="tareaProduccion" class="grid-tactil-nuevo" style="display:none;">
-          <div id="contenedorHuevos"></div>
-          <div class="fila-tactil" style="background: var(--azul-claro); margin-top: 10px;">
-            <div class="label-tactil">TOTAL</div>
-            <div class="botonera-tactil">
-              <span id="tactilTotalHuevos" style="font-size: 24px; font-weight: bold; color: var(--azul-profundo); padding: 0 20px;">0</span>
-            </div>
-          </div>
-        </div>
-        </div>
+<!-- ================= PESTAÑA: MEDICACIÓN ================= -->
+<div id="tareaMedicacion" class="grid-tactil-nuevo" style="display:none;">
+  <div style="width: 100%; max-width: 100%; box-sizing: border-box;">
+    
+    <!-- Selector de medicina y cantidad -->
+    <div class="fila-tactil" style="flex-direction: column; align-items: stretch; gap: 15px;">
+      <select id="tactilMedSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: auto;">
+        <option value="">Seleccione un medicamento...</option>
+      </select>
+      
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <span class="label-tactil" style="flex: none;">DOSIS</span>
+        <input type="number" id="tactilMedCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+      </div>
+    </div>
+    
+    <button type="button" class="btn-add-med" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarMedicinaTactil()">+ Añadir a la lista</button>
+    
+    <div id="listaMedicinasTactil" style="margin-top: 20px;"></div>
+  </div>
+</div>
 
-        <!-- ================= PESTAÑA: MEDICACIÓN ================= -->
-        <div id="tareaMedicacion" class="grid-tactil-nuevo" style="display:none;">
-          
-          <!-- ESTE DIV SE OCULTARÁ CUANDO YA ESTÉ GUARDADO -->
-          <div id="zonaIngresoMedicacion">
-            <div class="fila-tactil">
-              <div class="label-tactil" style="flex: 1.5;">MEDICAMENTO</div>
-              <div class="label-tactil" style="text-align:center;">DOSIS</div>
-            </div>
-            <div class="fila-tactil">
-              <div class="selector-tactil">
-                <select id="tactilMedSelect">
-                  <option value="">Seleccione...</option>
-                </select>
-              </div>
-              <div class="botonera-tactil">
-                <button type="button" onclick="restarTactil('tactilMedCant', 100)">−</button>
-                <input type="number" id="tactilMedCant" value="0" step="100" inputmode="decimal">
-                <button type="button" onclick="sumarTactil('tactilMedCant', 100)">+</button>
-              </div>
-            </div>
-            <button type="button" class="btn-add-med" style="margin-top:10px; height: 45px; font-size:16px; width: 100%; border-radius: 8px;" onclick="agregarMedicinaTactil()">+ Añadir a la lista</button>
-          </div>
-
-          <div id="listaMedicinasTactil" style="margin-top: 15px;"></div>
-        </div>
-
-        <!-- ================= PESTAÑA: OTROS ================= -->
-        <div id="tareaOtros" class="grid-tactil-nuevo" style="display:none;">
-          <div class="fila-tactil">
-            <div class="label-tactil">PESO PROMEDIO (G)</div>
-            <div class="botonera-tactil">
-              <button type="button" onclick="restarTactil('tactilPeso', 50)">−</button>
-              <input type="number" id="tactilPeso" value="0" inputmode="numeric">
-              <button type="button" onclick="sumarTactil('tactilPeso', 50)">+</button>
-            </div>
-          </div>
-          <div class="fila-tactil">
-            <div class="label-tactil">TEMPERATURA °C</div>
-            <div class="botonera-tactil">
-              <button type="button" onclick="restarTactil('tactilTemp')">−</button>
-              <input type="number" id="tactilTemp" value="0" inputmode="numeric">
-              <button type="button" onclick="sumarTactil('tactilTemp')">+</button>
-            </div>
-          </div>
-          <div class="fila-tactil">
-            <div class="label-tactil">HUMEDAD %</div>
-            <div class="botonera-tactil">
-              <button type="button" onclick="restarTactil('tactilHumedad', 5)">−</button>
-              <input type="number" id="tactilHumedad" value="0" inputmode="numeric">
-              <button type="button" onclick="sumarTactil('tactilHumedad', 5)">+</button>
-            </div>
-          </div>
-        </div>
+<!-- ================= PESTAÑA: OTROS (Peso, Clima) ================= -->
+<div id="tareaOtros" class="grid-tactil-nuevo" style="display:none;">
+  <div class="fila-tactil">
+    <div class="label-tactil">PESO PROMEDIO (G)</div>
+    <input type="number" id="tactilPeso" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">TEMP. MÁXIMA (°C)</div>
+    <input type="number" id="tactilTemp" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">HUMEDAD (%)</div>
+    <input type="number" id="tactilHumedad" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  </div>
+</div>
 
         <!-- BOTONES DE ACCIÓN -->
-
-
-
-
         <div class="acciones-tactil" id="botonesAccionTactil" style="display:none;">
           <button class="btn-cancelar-tactil" onclick="volverAGalpones()">Cancelar</button>
           <button class="btn-guardar-tactil" onclick="guardarTactil()">Guardar</button>

@@ -1851,3 +1851,60 @@ body.modo-galponero .vista-tactil {
   max-width: 100% !important;
   box-sizing: border-box !important;
 }
+/* Estilo para inputs táctiles grandes y limpios */
+.input-grande-tactil {
+  width: 120px;
+  height: 55px;
+  font-size: 24px;
+  font-weight: bold;
+  text-align: center;
+  border-radius: 8px;
+  border: 2px solid var(--azul-principal);
+  background: var(--blanco);
+  color: var(--azul-profundo);
+  cursor: pointer;
+  -webkit-appearance: none; /* Quita las flechitas en navegadores webkit */
+  margin: 0;
+}
+
+/* Cuando el galponero está escribiendo, resaltamos el borde */
+.input-grande-tactil:focus {
+  outline: none;
+  border-color: var(--azul-claro);
+  box-shadow: 0 0 10px rgba(0, 123, 255, 0.3);
+}
+
+/* Aseguramos que el teclado numérico salga en iOS y Android */
+input[type=number]::-webkit-inner-spin-button, 
+input[type=number]::-webkit-outer-spin-button { 
+  -webkit-appearance: none; 
+  margin: 0; 
+}
+/* Estilo para inputs táctiles grandes y limpios */
+.input-grande-tactil {
+  width: 120px;
+  height: 55px;
+  font-size: 24px;
+  font-weight: bold;
+  text-align: center;
+  border-radius: 8px;
+  border: 2px solid var(--azul-principal);
+  background: var(--blanco);
+  color: var(--azul-profundo);
+  cursor: pointer;
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.input-grande-tactil:focus {
+  outline: none;
+  border-color: var(--azul-claro);
+  box-shadow: 0 0 10px rgba(0, 123, 255, 0.3);
+}
+
+/* Aseguramos que el teclado numérico salga en iOS y Android */
+input[type=number]::-webkit-inner-spin-button, 
+input[type=number]::-webkit-outer-spin-button { 
+  -webkit-appearance: none; 
+  margin: 0; 
+}
