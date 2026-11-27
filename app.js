@@ -798,10 +798,15 @@ async function cargarRegistrosDelLote(loteId) {
         cantidad: m.cantidad
       }));
 
+      // 🔥 NUEVO: Calculamos el total de consumo sumando los productos
+      const totalConsumoDia = consumos.reduce((sum, c) => sum + c.cantidad, 0);
+
       registrosSimple[loteId][reg.fecha] = {
         mort: (reg.mortalidad_h || 0) + (reg.mortalidad_m || 0),
         mortH: reg.mortalidad_h || 0,
         mortM: reg.mortalidad_m || 0,
+        salida: reg.salida_venta || 0, // También agregamos la salida que faltaba
+        cons: totalConsumoDia,         // <-- Agregamos el total para que el Admin lo vea
         peso: reg.peso_promedio_g,
         tempMax: reg.temp_max_c,
         humedad: reg.humedad_pct,
@@ -810,15 +815,15 @@ async function cargarRegistrosDelLote(loteId) {
         huevoFertil: reg.huevo_fertil || 0,
         huevoExtra: reg.huevo_extra || 0,
         huevoRoto: reg.huevo_roto || 0,
-        consumos: consumos,   // <-- ACÁ ESTÁ LA CLAVE
-        medicinas: medicinas  // <-- ACÁ ESTÁ LA CLAVE
+        consumos: consumos,   
+        medicinas: medicinas  
       };
     });
 
-    console.log(`Registros cargados para el lote ${loteId}:`, registrosSimple[loteId]);
+    console.log(`✅ Registros cargados para el lote ${loteId}:`, registrosSimple[loteId]);
 
   } catch (err) {
-    console.error("Error al cargar registros del lote:", err);
+    console.error("❌ Error al cargar registros del lote:", err);
     mostrarToast('Error al cargar el historial del lote.', 'error');
   }
 }
@@ -1401,6 +1406,19 @@ function renderSemanaTabla(container, dias, g) {
         ).join(' ');
       }
       const pct = esPonedora && d.saldoAcumulado > 0 ? ((d.data.postura/d.saldoAcumulado)*100).toFixed(1)+'%' : '—';
+      
+      // 🔥 NUEVO: Formateamos el detalle de los consumos
+      let consHtml = '—';
+      if (d.data.consumos && d.data.consumos.length > 0) {
+        // Si hay consumos en el array, mostramos el detalle
+        consHtml = d.data.consumos.map(c => 
+          `<div style="font-size:11px;">${c.cantidad}kg ${c.nombre}</div>`
+        ).join('');
+      } else if (d.data.cons) {
+        // Si es un dato viejo (solo total), mostramos el número
+        consHtml = d.data.cons + ' kg';
+      }
+
       html += `<tr class="fila-bloqueada">
         <td><span class="dia-label">☑ Día ${d.numDia}</span></td>
         <td>${d.fechaTxt}</td>
@@ -1408,12 +1426,13 @@ function renderSemanaTabla(container, dias, g) {
         <td>${d.data.salida||0}</td>
         <td>${d.saldoAcumulado.toLocaleString('es')}</td>
         <td>${d.data.ing||0}</td>
-        <td>${d.data.cons||0}</td>
+        <td>${consHtml}</td>  <!-- AQUÍ APLICAMOS EL CAMBIO -->
         <td>${d.saldoAlimAcumulado !== undefined ? d.saldoAlimAcumulado + ' kg' : '0 kg'}</td>
         <td>${d.data.peso ? d.data.peso+' g' : '—'}</td>
         ${esPonedora ? `<td>${d.data.postura||0}</td><td>${pct}</td>` : ''}
         <td>${medHtml}</td>
       </tr>`;
+      
       totMort += d.data.mort || 0;
       totSalida += d.data.salida || 0;
       totIng += d.data.ing || 0;
@@ -3146,7 +3165,7 @@ async function cargarDatosDesdeNube() {
       numInicial: l.aves_iniciales_h + l.aves_iniciales_m,
       fechaIngreso: l.fecha_ingreso,
       finalizado: l.finalizado,
-      semana: calcularSemanaDesdeIngreso(l.fecha_ingreso),
+      semana: calcularSemanaDesdeIngreso(l.fecha_ingreso)+1,
       semanaFinal: l.semana_final
     }));
     // Cargar los productos/insumos
