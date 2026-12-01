@@ -497,16 +497,28 @@
           <div><span>Tipo:</span> <strong id="tactilTipo">Engorde</strong></div>
         </div>
 
-       <!-- ================= PESTAÑA: CONSUMO ================= -->
+<!-- ================= PESTAÑA: CONSUMO ================= -->
 <div id="tareaConsumo" class="grid-tactil-nuevo" style="display:none;">
-  <div class="fila-tactil">
-    <div class="label-tactil">CONSUMO ALIMENTO A (KG)</div>
-    <input type="number" id="tactilCons" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+  
+  <!-- Zona de ingreso (se oculta al guardar) -->
+  <div id="zonaIngresoConsumo">
+    <div class="fila-tactil" style="flex-direction: column; align-items: stretch; gap: 15px;">
+      <select id="tactilConsumoSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: auto;">
+        <option value="">Seleccione un alimento...</option>
+      </select>
+      
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <span class="label-tactil" style="flex: none;">CANTIDAD (KG)</span>
+        <input type="number" id="tactilConsumoCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+      </div>
+    </div>
+    
+    <button type="button" class="btn-add-consumo" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarConsumoTactil()">+ Añadir a la lista</button>
   </div>
-  <div class="fila-tactil">
-    <div class="label-tactil">CONSUMO ALIMENTO B (KG)</div>
-    <input type="number" id="tactilCons2" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
-  </div>
+
+  <!-- Lista de consumos agregados -->
+  <div id="listaConsumosTactil" style="margin-top: 20px;"></div>
+
 </div>
 
 <!-- ================= PESTAÑA: MORTALIDAD ================= -->

@@ -1407,16 +1407,22 @@ function renderSemanaTabla(container, dias, g) {
       }
       const pct = esPonedora && d.saldoAcumulado > 0 ? ((d.data.postura/d.saldoAcumulado)*100).toFixed(1)+'%' : '—';
       
-      // 🔥 NUEVO: Formateamos el detalle de los consumos
+      // 🔥 Formateamos el detalle de los consumos
       let consHtml = '—';
+      let totalConsumoDia = 0; // Variable para acumular el total del día
+      
       if (d.data.consumos && d.data.consumos.length > 0) {
         // Si hay consumos en el array, mostramos el detalle
         consHtml = d.data.consumos.map(c => 
           `<div style="font-size:11px;">${c.cantidad}kg ${c.nombre}</div>`
         ).join('');
+        
+        // Sumamos las cantidades para el total de la fila
+        totalConsumoDia = d.data.consumos.reduce((sum, c) => sum + (parseFloat(c.cantidad) || 0), 0);
       } else if (d.data.cons) {
         // Si es un dato viejo (solo total), mostramos el número
         consHtml = d.data.cons + ' kg';
+        totalConsumoDia = d.data.cons;
       }
 
       html += `<tr class="fila-bloqueada">
@@ -1426,7 +1432,7 @@ function renderSemanaTabla(container, dias, g) {
         <td>${d.data.salida||0}</td>
         <td>${d.saldoAcumulado.toLocaleString('es')}</td>
         <td>${d.data.ing||0}</td>
-        <td>${consHtml}</td>  <!-- AQUÍ APLICAMOS EL CAMBIO -->
+        <td>${consHtml}</td>
         <td>${d.saldoAlimAcumulado !== undefined ? d.saldoAlimAcumulado + ' kg' : '0 kg'}</td>
         <td>${d.data.peso ? d.data.peso+' g' : '—'}</td>
         ${esPonedora ? `<td>${d.data.postura||0}</td><td>${pct}</td>` : ''}
@@ -1436,7 +1442,8 @@ function renderSemanaTabla(container, dias, g) {
       totMort += d.data.mort || 0;
       totSalida += d.data.salida || 0;
       totIng += d.data.ing || 0;
-      totCons += d.data.cons || 0;
+      totCons += totalConsumoDia; // <-- AQUÍ ACUMULAMOS EL TOTAL CORRECTO
+      
     } else if (d.estado === 'hoy' || d.estado === 'atrasado') {
       html += `<tr class="fila-hoy" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')">
         <td>${d.estado === 'hoy' ? '🔽' : '⚠️'} Día ${d.numDia}</td>
@@ -1460,7 +1467,7 @@ function renderSemanaTabla(container, dias, g) {
         <td>${totSalida}</td>
         <td></td>
         <td>${totIng}</td>
-        <td>${totCons}</td>
+        <td>${totCons}</td> <!-- El total ahora sí suma correctamente -->
         <td></td>
         <td></td>
         ${esPonedora ? '<td></td><td></td>' : ''}
@@ -2686,7 +2693,7 @@ function actualizarFechaTactil() {
   let texto = fechaObj.toLocaleDateString('es-ES', opciones);
   texto = texto.charAt(0).toUpperCase() + texto.slice(1);
   document.getElementById('fechaTactilHoy').textContent = texto;
-
+    inicializarConsumosTactiles();
   // Llenar cabecera
   const galpon = galponDeLote(g);
   document.getElementById('nombreGranjaTactil').textContent = granjaActual.nombre;
@@ -2774,25 +2781,6 @@ function cambiarPestanaTactil(pestana) {
   }
 }
 
-function sumarTactil(idInput, cantidad = 1) {
-  const input = document.getElementById(idInput);
-  if (!input) return;
-  let valor = parseFloat(input.value) || 0;
-  input.value = valor + cantidad;
-  
-  if (idInput.startsWith('tactilHuevo')) actualizarTotalHuevos();
-}
-
-function restarTactil(idInput, cantidad = 1) {
-  const input = document.getElementById(idInput);
-  if (!input) return;
-  let valor = parseFloat(input.value) || 0;
-  if (valor - cantidad >= 0) {
-    input.value = valor - cantidad;
-  }
-  
-  if (idInput.startsWith('tactilHuevo')) actualizarTotalHuevos();
-}
 
 function actualizarTotalHuevos() {
   let total = 0;
@@ -2981,12 +2969,10 @@ async function guardarTactil() {
     try {
       await supabaseClient.from('registros_consumos').delete().eq('registro_id', registroId);
       if (consumosTactilesTemp.length > 0) {
-        const consumosAInsertar = consumosTactilesTemp.map(c => {
-          const prod = productosDisponibles.find(p => p.nombre === c.nombre);
-          return {
-            registro_id: registroId,
-            producto_id: prod ? prod.id : null,
-            cantidad: c.cantidad
+        const consumosAInsertar = consumosTactilesTemp.map(c => ({
+          registro_id: registroId,
+          producto_id: c.producto_id, // <-- Usamos el ID que ya guardamos
+          cantidad: c.cantidad
           };
         });
         const { error: errCons } = await supabaseClient.from('registros_consumos').insert(consumosAInsertar);
@@ -3259,7 +3245,75 @@ async function sincronizarPendientes() {
     console.warn("Aún sin conexión, reintentaremos luego.", err);
   }
 }
+// ============================================================
+//  LÓGICA DE CONSUMOS EN LA VISTA TÁCTIL
+// ============================================================
+let consumosTactilesTemp = [];
 
+function inicializarConsumosTactiles() {
+  const select = document.getElementById('tactilConsumoSelect');
+  if (!select) return;
+  
+  // Filtramos los productos que sean de categoría "alimento"
+  // (Asegúrate de que en tu base de datos la categoría sea 'alimento')
+  const alimentos = productosDisponibles.filter(p => p.categoria === 'alimento');
+  
+  select.innerHTML = '<option value="">Seleccione un alimento...</option>' + 
+    alimentos.map(p => `<option value="${p.id}">${p.nombre}</option>`).join('');
+}
+
+function agregarConsumoTactil() {
+  const select = document.getElementById('tactilConsumoSelect');
+  const cantInput = document.getElementById('tactilConsumoCant');
+  
+  const prodId = parseInt(select.value);
+  const cantidad = parseFloat(cantInput.value) || 0;
+  
+  if (!prodId || cantidad <= 0) {
+    mostrarToast('Seleccione un alimento y una cantidad válida.', 'advertencia');
+    return;
+  }
+  
+  const producto = productosDisponibles.find(p => p.id === prodId);
+  if (!producto) return;
+  
+  // Agregamos al array temporal
+  consumosTactilesTemp.push({
+    producto_id: producto.id,
+    nombre: producto.nombre,
+    cantidad: cantidad
+  });
+  
+  // Limpiamos el formulario
+  select.value = '';
+  cantInput.value = '0';
+  
+  // Renderizamos la lista
+  renderizarConsumoTactil();
+}
+
+function renderizarConsumoTactil() {
+  const contenedor = document.getElementById('listaConsumosTactil');
+  if (!contenedor) return;
+  
+  if (consumosTactilesTemp.length === 0) {
+    contenedor.innerHTML = '<div class="empty-med">No hay consumos agregados</div>';
+    return;
+  }
+  
+  contenedor.innerHTML = consumosTactilesTemp.map((c, index) => `
+    <div class="fila-tactil" style="margin-bottom: 8px; padding: 10px 15px;">
+      <div style="flex: 1; font-weight: 500;">${c.nombre}</div>
+      <div style="font-weight: bold; font-size: 18px; color: var(--azul-principal); margin-right: 15px;">${c.cantidad} kg</div>
+      <button type="button" style="background: #E64A19; color: white; border: none; border-radius: 50%; width: 30px; height: 30px; font-weight: bold; cursor: pointer;" onclick="eliminarConsumoTactil(${index})">✕</button>
+    </div>
+  `).join('');
+}
+
+function eliminarConsumoTactil(index) {
+  consumosTactilesTemp.splice(index, 1);
+  renderizarConsumoTactil();
+}
 // Escuchar cuando el navegador recupera la conexión
 window.addEventListener('online', () => {
   mostrarToast('Conexión recuperada. Iniciando sincronización...', 'info');
