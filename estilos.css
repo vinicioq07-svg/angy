@@ -1995,3 +1995,26 @@ input[type=number]::-webkit-outer-spin-button {
 .item-lista-tactil .btn-eliminar:hover { 
   background: #ffcdd2; 
 }
+
+/* Forzar que la fila de Consumo y Medicación se mantenga horizontal en celulares */
+#zonaIngresoConsumo .fila-tactil,
+#zonaIngresoMedicacion .fila-tactil {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-end !important;
+  flex-wrap: nowrap !important; /* Evita que se apilen */
+  gap: 10px !important;
+}
+
+/* Ajustar el ancho del selector para que no se aplaste en móvil */
+#zonaIngresoConsumo .fila-tactil > div:first-child,
+#zonaIngresoMedicacion .fila-tactil > div:first-child {
+  flex: 1 !important;
+  min-width: 0 !important; /* Permite que el texto interno se ajuste */
+}
+
+/* Ajustar el input de cantidad para que se mantenga firme a la derecha */
+#zonaIngresoConsumo .fila-tactil > div:last-child,
+#zonaIngresoMedicacion .fila-tactil > div:last-child {
+  flex: 0 0 100px !important; /* Ancho fijo para el input de cantidad */
+}
