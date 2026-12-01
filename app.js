@@ -2845,25 +2845,34 @@ function eliminarConsumoTactil(index) {
 }
 
 function renderizarConsumoTactil() {
-  const cont = document.getElementById('listaConsumoTactil');
-  if (!cont) return;
+  const contenedor = document.getElementById('listaConsumosTactil');
+  if (!contenedor) return;
   
   if (consumosTactilesTemp.length === 0) {
-    cont.innerHTML = '<div class="sub" style="text-align:center;">No hay consumos agregados para este día.</div>';
+    contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay consumos agregados aún</div>';
     return;
   }
-
-  // Verificamos si el día ya está guardado
-  const entradas = registrosSimple[loteActual.id] || {};
-  const yaGuardado = !!entradas[fechaTactilActual];
-
-  cont.innerHTML = consumosTactilesTemp.map((c, i) => `
-    <div class="fila-tactil" style="background:var(--azul-claro); margin-bottom:5px;">
-      <div class="label-tactil" style="text-transform:none; font-weight:normal;">${c.nombre}</div>
-      <div style="font-weight:bold; font-size:18px; margin-right:15px;">${c.cantidad} kg</div>
-      ${!yaGuardado ? `<button type="button" onclick="eliminarConsumoTactil(${i})" style="background:var(--rojo); color:white; width:35px; height:35px; border-radius:50%; border:none; font-size:16px; cursor:pointer;">✕</button>` : ''}
+  
+  // 🔥 AQUÍ CREAMOS LA CABECERA
+  let html = `
+    <div style="display: flex; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-bottom: 10px;">
+      <span>Balanceado</span>
+      <span style="padding-right: 40px;">Cantidad</span>
+    </div>
+  `;
+  
+  // Luego los ítems (con el diseño limpio que te pasé antes)
+  html += consumosTactilesTemp.map((c, index) => `
+    <div class="item-lista-tactil">
+      <div class="nombre">${c.nombre}</div>
+      <div style="display:flex; align-items:center;">
+        <div class="cantidad">${c.cantidad} kg</div>
+        <button type="button" class="btn-eliminar" onclick="eliminarConsumoTactil(${index})" title="Eliminar">✕</button>
+      </div>
     </div>
   `).join('');
+  
+  contenedor.innerHTML = html;
 }
 function eliminarMedicinaTactil(index) {
   medicinasTactilesTemp.splice(index, 1);

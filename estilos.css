@@ -1948,3 +1948,50 @@ input[type=number]::-webkit-outer-spin-button {
   border-color: #007bff;
   box-shadow: 0 0 10px rgba(0, 123, 255, 0.3);
 }
+
+/* ============================================================
+   DISEÑO DE LISTAS TÁCTILES (Consumos y Medicinas)
+   ============================================================ */
+.item-lista-tactil {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: white;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 12px 15px;
+  margin-bottom: 8px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+}
+
+.item-lista-tactil .nombre { 
+  font-weight: 600; 
+  color: var(--texto); 
+  font-size: 15px; 
+}
+
+.item-lista-tactil .cantidad { 
+  font-weight: bold; 
+  color: var(--azul-principal); 
+  font-size: 18px; 
+  margin-right: 10px; 
+}
+
+.item-lista-tactil .btn-eliminar {
+  background: #ffebee; 
+  color: #d32f2f; 
+  border: none; 
+  border-radius: 50%;
+  width: 32px; 
+  height: 32px; 
+  font-size: 14px; 
+  display: flex; 
+  align-items: center; 
+  justify-content: center; 
+  cursor: pointer; 
+  transition: all 0.2s;
+}
+
+.item-lista-tactil .btn-eliminar:hover { 
+  background: #ffcdd2; 
+}
