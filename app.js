@@ -2973,8 +2973,8 @@ async function guardarTactil() {
           registro_id: registroId,
           producto_id: c.producto_id, // <-- Usamos el ID que ya guardamos
           cantidad: c.cantidad
-          };
-        });
+          }));
+        
         const { error: errCons } = await supabaseClient.from('registros_consumos').insert(consumosAInsertar);
         if (errCons) console.error("Error guardando consumos:", errCons);
       }
