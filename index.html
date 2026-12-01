@@ -500,7 +500,7 @@
 <!-- ================= PESTAÑA: CONSUMO ================= -->
 <div id="tareaConsumo" class="grid-tactil-nuevo" style="display:none;">
   
-  <!-- ZONA 1: Ingreso de datos (ESTO SE OCULTA AL GUARDAR) -->
+  <!-- ZONA DE INGRESO (SOLO ESTO SE OCULTA) -->
   <div id="zonaIngresoConsumo">
     <div class="fila-tactil" style="align-items: flex-end; gap: 15px;">
       <div style="flex: 1; display: flex; flex-direction: column; gap: 5px;">
@@ -516,6 +516,16 @@
     </div>
     <button type="button" class="btn-add-consumo" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarConsumoTactil()">+ Añadir a la lista</button>
   </div>
+
+  <!-- ENCABEZADO Y LISTA (ESTO SE QUEDA SIEMPRE VISIBLE) -->
+  <div id="encabezadoListaConsumo" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
+    <span>Balanceado</span>
+    <span style="padding-right: 40px;">Cantidad</span>
+  </div>
+
+  <div id="listaConsumosTactil"></div>
+
+</div>
 
   <!-- ZONA 2: Encabezado y Lista (ESTO SE QUEDA VISIBLE SIEMPRE) -->
   <div id="encabezadoListaConsumo" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
@@ -563,12 +573,24 @@
 <!-- ================= PESTAÑA: MEDICACIÓN ================= -->
 <div id="tareaMedicacion" class="grid-tactil-nuevo" style="display:none;">
   
+  <!-- ZONA DE INGRESO (SOLO ESTO SE OCULTA) -->
   <div id="zonaIngresoMedicacion">
-    <!-- ... (Select y input de dosis) ... -->
-    <button type="button" class="btn-add-med" ...>+ Añadir a la lista</button>
+    <div class="fila-tactil" style="align-items: flex-end; gap: 15px;">
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 5px;">
+        <label class="label-tactil" style="font-size: 11px;">MEDICAMENTO</label>
+        <select id="tactilMedSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px;">
+          <option value="">Seleccione un medicamento...</option>
+        </select>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 5px;">
+        <label class="label-tactil" style="font-size: 11px; text-align: center;">DOSIS</label>
+        <input type="number" id="tactilMedCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()" style="height: 55px;">
+      </div>
+    </div>
+    <button type="button" class="btn-add-med" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarMedicinaTactil()">+ Añadir a la lista</button>
   </div>
 
-  <!-- ENCABEZADO Y LISTA POR FUERA -->
+  <!-- ENCABEZADO Y LISTA (ESTO SE QUEDA SIEMPRE VISIBLE) -->
   <div id="encabezadoListaMedicacion" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
     <span>Medicamento</span>
     <span style="padding-right: 40px;">Dosis</span>

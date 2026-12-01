@@ -2881,14 +2881,12 @@ function renderizarMedicinasTactiles() {
   
   if (medicinasTactilesTemp.length === 0) {
     contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay medicinas agregadas aún</div>';
-    if (encabezado) encabezado.style.display = 'none'; // Ocultar encabezado si está vacío
+    if (encabezado) encabezado.style.display = 'none';
     return;
   }
   
-  // Si hay medicinas, mostramos el encabezado
   if (encabezado) encabezado.style.display = 'flex'; 
 
-  // Dibujamos los ítems (sin el encabezado interno)
   let html = medicinasTactilesTemp.map((m, index) => `
     <div class="item-lista-tactil">
       <div class="nombre">${m.nombre}</div>
@@ -3299,24 +3297,6 @@ function agregarConsumoTactil() {
   
   // Renderizamos la lista
   renderizarConsumoTactil();
-}
-
-function renderizarConsumoTactil() {
-  const contenedor = document.getElementById('listaConsumosTactil');
-  if (!contenedor) return;
-  
-  if (consumosTactilesTemp.length === 0) {
-    contenedor.innerHTML = '<div class="empty-med">No hay consumos agregados</div>';
-    return;
-  }
-  
-  contenedor.innerHTML = consumosTactilesTemp.map((c, index) => `
-    <div class="fila-tactil" style="margin-bottom: 8px; padding: 10px 15px;">
-      <div style="flex: 1; font-weight: 500;">${c.nombre}</div>
-      <div style="font-weight: bold; font-size: 18px; color: var(--azul-principal); margin-right: 15px;">${c.cantidad} kg</div>
-      <button type="button" style="background: #E64A19; color: white; border: none; border-radius: 50%; width: 30px; height: 30px; font-weight: bold; cursor: pointer;" onclick="eliminarConsumoTactil(${index})">✕</button>
-    </div>
-  `).join('');
 }
 
 function eliminarConsumoTactil(index) {
