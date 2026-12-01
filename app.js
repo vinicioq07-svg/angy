@@ -3248,7 +3248,6 @@ async function sincronizarPendientes() {
 // ============================================================
 //  LÓGICA DE CONSUMOS EN LA VISTA TÁCTIL
 // ============================================================
-let consumosTactilesTemp = [];
 
 function inicializarConsumosTactiles() {
   const select = document.getElementById('tactilConsumoSelect');
