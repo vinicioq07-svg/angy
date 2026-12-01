@@ -2846,23 +2846,18 @@ function eliminarConsumoTactil(index) {
 
 function renderizarConsumoTactil() {
   const contenedor = document.getElementById('listaConsumosTactil');
+  const encabezado = document.getElementById('encabezadoListaConsumo');
   if (!contenedor) return;
   
   if (consumosTactilesTemp.length === 0) {
     contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay consumos agregados aún</div>';
+    if (encabezado) encabezado.style.display = 'none';
     return;
   }
   
-  // 🔥 AQUÍ CREAMOS LA CABECERA
-  let html = `
-    <div style="display: flex; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-bottom: 10px;">
-      <span>Balanceado</span>
-      <span style="padding-right: 40px;">Cantidad</span>
-    </div>
-  `;
-  
-  // Luego los ítems (con el diseño limpio que te pasé antes)
-  html += consumosTactilesTemp.map((c, index) => `
+  if (encabezado) encabezado.style.display = 'flex'; 
+
+  let html = consumosTactilesTemp.map((c, index) => `
     <div class="item-lista-tactil">
       <div class="nombre">${c.nombre}</div>
       <div style="display:flex; align-items:center;">
@@ -2880,25 +2875,31 @@ function eliminarMedicinaTactil(index) {
 }
 
 function renderizarMedicinasTactiles() {
-  const cont = document.getElementById('listaMedicinasTactil');
-  if (!cont) return;
+  const contenedor = document.getElementById('listaMedicinasTactil');
+  const encabezado = document.getElementById('encabezadoListaMedicacion');
+  if (!contenedor) return;
   
   if (medicinasTactilesTemp.length === 0) {
-    cont.innerHTML = '<div class="sub" style="text-align:center;">No hay medicinas agregadas para este día.</div>';
+    contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay medicinas agregadas aún</div>';
+    if (encabezado) encabezado.style.display = 'none'; // Ocultar encabezado si está vacío
     return;
   }
+  
+  // Si hay medicinas, mostramos el encabezado
+  if (encabezado) encabezado.style.display = 'flex'; 
 
-  // Verificamos si el día ya está guardado
-  const entradas = registrosSimple[loteActual.id] || {};
-  const yaGuardado = !!entradas[fechaTactilActual];
-
-  cont.innerHTML = medicinasTactilesTemp.map((m, i) => `
-    <div class="fila-tactil" style="background:var(--azul-claro); margin-bottom:5px;">
-      <div class="label-tactil" style="text-transform:none; font-weight:normal;">${m.nombre}</div>
-      <div style="font-weight:bold; font-size:18px; margin-right:15px;">${m.cantidad}</div>
-      ${!yaGuardado ? `<button type="button" onclick="eliminarMedicinaTactil(${i})" style="background:var(--rojo); color:white; width:35px; height:35px; border-radius:50%; border:none; font-size:16px; cursor:pointer;">✕</button>` : ''}
+  // Dibujamos los ítems (sin el encabezado interno)
+  let html = medicinasTactilesTemp.map((m, index) => `
+    <div class="item-lista-tactil">
+      <div class="nombre">${m.nombre}</div>
+      <div style="display:flex; align-items:center;">
+        <div class="cantidad">${m.cantidad}</div>
+        <button type="button" class="btn-eliminar" onclick="eliminarMedicinaTactil(${index})" title="Eliminar">✕</button>
+      </div>
     </div>
   `).join('');
+  
+  contenedor.innerHTML = html;
 }
 
 async function guardarTactil() {

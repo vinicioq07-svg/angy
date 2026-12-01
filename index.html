@@ -561,26 +561,43 @@
   </div>
 </div>
 
+
+<!-- ================= PESTAÑA: MEDICACIÓN ================= -->
 <!-- ================= PESTAÑA: MEDICACIÓN ================= -->
 <div id="tareaMedicacion" class="grid-tactil-nuevo" style="display:none;">
-  <div style="width: 100%; max-width: 100%; box-sizing: border-box;">
-    
-    <!-- Selector de medicina y cantidad -->
-    <div class="fila-tactil" style="flex-direction: column; align-items: stretch; gap: 15px;">
-      <select id="tactilMedSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: auto;">
-        <option value="">Seleccione un medicamento...</option>
-      </select>
+  
+  <!-- Zona de ingreso (se oculta al guardar) -->
+  <div id="zonaIngresoMedicacion">
+    <div class="fila-tactil" style="align-items: flex-end; gap: 15px;">
       
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <span class="label-tactil" style="flex: none;">DOSIS</span>
-        <input type="number" id="tactilMedCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+      <!-- Columna del Selector -->
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 5px;">
+        <label class="label-tactil" style="font-size: 11px;">MEDICAMENTO</label>
+        <select id="tactilMedSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px;">
+          <option value="">Seleccione un medicamento...</option>
+        </select>
       </div>
+
+      <!-- Columna de la Cantidad -->
+      <div style="display: flex; flex-direction: column; gap: 5px;">
+        <label class="label-tactil" style="font-size: 11px; text-align: center;">DOSIS</label>
+        <input type="number" id="tactilMedCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()" style="height: 55px;">
+      </div>
+
     </div>
     
     <button type="button" class="btn-add-med" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarMedicinaTactil()">+ Añadir a la lista</button>
-    
-    <div id="listaMedicinasTactil" style="margin-top: 20px;"></div>
   </div>
+
+  <!-- 🔥 ENCABEZADO FIJO PARA LA LISTA -->
+  <div id="encabezadoListaMedicacion" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
+    <span>Medicamento</span>
+    <span style="padding-right: 40px;">Dosis</span>
+  </div>
+
+  <!-- Lista de medicinas agregadas -->
+  <div id="listaMedicinasTactil"></div>
+
 </div>
 
 <!-- ================= PESTAÑA: OTROS (Peso, Clima) ================= -->
