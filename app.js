@@ -127,6 +127,22 @@ function existenciaDe(bodegaId, productoId){
   return existenciasDB.find(e => String(e.bodega_id) === String(bodegaId) && String(e.producto_id) === String(productoId)) || null;
 }
 
+// Plural de la presentación: frasco → frascos, galón → galones
+function pluralPresentacion(p, n){
+  if (!p) return '';
+  if (n === 1) return p;
+  if (p === 'galón') return 'galones';
+  return /[aeiou]$/i.test(p) ? p + 's' : p + 'es';
+}
+// "2 frascos (1.000 ml)" / "1.000 ml"
+function textoCantidadProducto(p, cantidad, presentaciones){
+  const unidad = p && p.unidad_medida ? p.unidad_medida : 'unidad';
+  if (presentaciones != null && p && p.presentacion) {
+    return `${fmtNum(presentaciones, 2)} ${pluralPresentacion(p.presentacion, presentaciones)} (${fmtNum(cantidad)} ${unidad})`;
+  }
+  return `${fmtNum(cantidad)} ${unidad}`;
+}
+
 function fmtNum(n, dec = 1){
   return Number(n || 0).toLocaleString('es', { maximumFractionDigits: dec, minimumFractionDigits: 0 });
 }
@@ -193,6 +209,7 @@ function mapearRegistro(reg){
     huevoExtra: reg.huevo_extra || 0,
     huevoRoto: reg.huevo_roto || 0,
     agua: reg.agua_litros != null ? num(reg.agua_litros) : null,
+    soloVentas: !!reg.solo_ventas,   // día que solo tiene ventas de aves (falta el registro del galponero)
     pesosMuestra: Array.isArray(reg.pesos_muestra) ? reg.pesos_muestra.map(Number) : [],
     uniformidad: reg.uniformidad_pct != null ? num(reg.uniformidad_pct) : null,
     cv: reg.cv_pct != null ? num(reg.cv_pct) : null,
@@ -854,13 +871,15 @@ function renderGridGalpones(){
       div.innerHTML = `<h4>${esc(galpon.nombre)} ${badgeAlerta}</h4>
         <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
         <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
-        <button onclick="seleccionarLote(${lote.id})">Ir a registros →</button>`;
+        <button onclick="seleccionarLote(${lote.id})">Ir a registros →</button>
+        ${esStaff() ? `<button class="btn-secundario" onclick="verHistorialGalpon(${galpon.id})">📊 Historial</button>` : ''}`;
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
       if (esStaff()) {
         div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="sub">Sin lote activo</div>
-          <button id="btnNuevoLote-${galpon.id}" class="btn-nuevo-lote" onclick="toggleFormNuevoLote(${galpon.id})">+ Iniciar nuevo lote</button>`;
+          <button id="btnNuevoLote-${galpon.id}" class="btn-nuevo-lote" onclick="toggleFormNuevoLote(${galpon.id})">+ Iniciar nuevo lote</button>
+          ${lotesDeGalpon(galpon.id).length ? `<button class="btn-secundario" onclick="verHistorialGalpon(${galpon.id})">📊 Historial</button>` : ''}`;
       } else {
         div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="sub">Este galpón no tiene un lote vigente.</div>`;
@@ -869,45 +888,6 @@ function renderGridGalpones(){
     grid.appendChild(div);
   });
 }
-function verHistorialGalpon(galponId){
-  const galpon = galpones.find(g => g.id === galponId);
-  const historial = lotesDeGalpon(galponId).slice().sort((a,b) => a.numero - b.numero);
-  document.getElementById('tituloHistorialGalpon').textContent = `Historial de lotes — ${galpon.nombre}`;
-
-  const metricas = historial.map(lote => ({ lote, m: calcularMetricasLote(lote) }));
-  const compCont = document.getElementById('comparativaLotesGalpon');
-  if (metricas.length < 2){
-    compCont.innerHTML = '<div class="sub">Necesitas al menos 2 lotes para comparar.</div>';
-    document.getElementById('contenedorChartHistorialGalpon').style.display = 'none';
-  } else {
-    compCont.innerHTML = `<table style="width:100%; border-collapse:collapse; font-size:13px;">
-      <tr>
-        <th style="text-align:left; padding:6px; color:var(--texto-secundario); font-size:11px;">Lote</th>
-        <th style="text-align:left; padding:6px; color:var(--texto-secundario); font-size:11px;">Raza</th>
-        <th style="text-align:left; padding:6px; color:var(--texto-secundario); font-size:11px;">Estado</th>
-        <th style="text-align:right; padding:6px; color:var(--texto-secundario); font-size:11px;">Mortalidad</th>
-      </tr>` +
-      metricas.map(({lote, m}) => `<tr style="border-top:1px solid var(--borde);">
-        <td style="padding:6px;">Lote ${lote.numero}</td>
-        <td style="padding:6px;">${lote.raza}</td>
-        <td style="padding:6px;">${lote.finalizado ? 'Cerrado' : 'Vigente'}</td>
-        <td style="padding:6px; text-align:right;">${m.mortalidadPct != null ? m.mortalidadPct.toFixed(1)+'%' : '—'}</td>
-      </tr>`).join('') + '</table>';
-  }
-
-  const cont = document.getElementById('listaCerrados');
-  cont.className = '';
-  cont.innerHTML = historial.slice().reverse().map(lote => {
-    const aves = textoAves(lote);
-    const estado = lote.finalizado ? `Cerrado en semana ${esFechaCalculable(lote.fechaIngreso) ? (lote.semanaFinal ?? 0) + 1 : (lote.semanaFinal || lote.semana)}` : 'Vigente';
-    const clase = lote.finalizado ? 'cursor:pointer;' : 'color:var(--azul-principal); font-weight:500;';
-    return `<div style="padding:10px 0; border-bottom:1px solid var(--borde); font-size:13px; ${clase}" ${lote.finalizado ? `onclick="verDetalleLoteCerrado(${lote.id})"` : ''}>
-      <b>Lote ${lote.numero}</b> — <span class="pill ${lote.tipo}">${nombresTipo[lote.tipo]}</span> · Raza: ${lote.raza} · Aves inicial: ${aves} · ${estado}
-    </div>`;
-  }).join('');
-  document.getElementById('panelLotesCerrados').style.display = 'block';
-}
-
 async function verDetalleLoteCerrado(id){
   if (!esStaff()) return;
   const g = lotes.find(x => x.id === id);
@@ -957,29 +937,42 @@ async function verDetalleLoteCerrado(id){
     filas += '</table></div>';
   }
 
-  document.getElementById('contenidoDetalleCerrado').innerHTML = filas;
-  document.getElementById('panelDetalleCerrado').style.display = 'block';
+  // Liquidación guardada al cerrar el lote
+  let liquidacion = '';
+  const { data: liq } = await supabaseClient.from('liquidaciones').select('*').eq('lote_id', g.id).maybeSingle();
+  if (liq && liq.resumen){
+    const r = { ...liq.resumen, fecha_cierre: liq.fecha_cierre };
+    liquidacion = `<div class="seccion-titulo">Liquidación (cerrado el ${esc(liq.fecha_cierre)})</div>
+      <div class="kpis" style="margin-bottom:10px;">${htmlKpisEconomicos(r)}</div>${htmlResumenEconomico(r)}
+      <div class="seccion-titulo">Registros diarios</div>`;
+  }
+  document.getElementById('contenidoDetalleCerrado').innerHTML = liquidacion + filas;
+  const panelDet = document.getElementById('panelDetalleCerrado');
+  panelDet.style.display = 'block';
+  if (typeof panelDet.scrollIntoView === 'function') panelDet.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 async function finalizarLote(){
   if (!loteActual || rolActual !== 'admin') return;
-  if (!confirm('¿Finalizar este lote? Ya no se podrá capturar ni editar nada más.')) return;
-  // Semana guardada en base 0 (la pantalla le suma 1 al mostrarla)
-  const semanaFinal = calcularSemanaDesdeIngreso(loteActual.fechaIngreso);
-  const { error } = await supabaseClient
-    .from('lotes')
-    .update({ finalizado: true, semana_final: semanaFinal })
-    .eq('id', loteActual.id);
+  const g = loteActual;
+  if (!confirm('¿Finalizar este lote? Se guardará su liquidación (costos, ventas y rentabilidad) y ya no se podrá capturar ni editar nada más.')) return;
+  const { data, error } = await supabaseClient.rpc('finalizar_lote', { p_lote_id: g.id });
+  if (error && funcionNoExiste(error)){
+    mostrarToast('Para finalizar con liquidación, primero ejecuta en Supabase el archivo sql/08_costos_ventas_liquidacion.sql.', 'advertencia', 7000);
+    return;
+  }
   if (error){
     console.error(error);
     mostrarToast('No se pudo finalizar el lote: ' + mensajeError(error), 'error');
     return;
   }
-  loteActual.finalizado = true;
-  loteActual.semanaFinal = semanaFinal;
+  g.finalizado = true;
+  g.semanaFinal = calcularSemanaDesdeIngreso(g.fechaIngreso);
   renderGridGalpones();
   volverAGalpones();
-  mostrarToast('Lote finalizado. Pasó al historial de este galpón.', 'exito');
+  const util = data ? num(data.utilidad) : 0;
+  mostrarToast(`Lote finalizado. ${util >= 0 ? 'Utilidad' : 'Pérdida'}: ${fmtDinero(util)}. Quedó en el historial del galpón.`, 'exito', 8000);
+  verHistorialGalpon(g.galponId);
 }
 // ============================================================
 //  CARGAR REGISTROS DE UN LOTE DESDE SUPABASE
@@ -1047,6 +1040,8 @@ async function seleccionarLote(id){
     renderizarSemanas();
   }
   aplicarRol();
+  cerrarFormEconomia();
+  cargarEconomiaLote();
 }
 
 function actualizarEncabezados(){
@@ -1462,7 +1457,13 @@ function renderizarSemanas() {
       let estado = 'futuro';
       let data = null;
       
-      if (entradas[key]) {
+      const soloVentas = entradas[key] && entradas[key].soloVentas;
+      if (soloVentas) {
+        // ventas de aves de ese día: se descuentan del saldo, pero el día sigue pendiente
+        totalSalidaSemana += entradas[key].salida || 0;
+        saldoAvesSemana -= entradas[key].salida || 0;
+      }
+      if (entradas[key] && !soloVentas) {
         estado = 'guardado';
         data = entradas[key];
         totalMortSemana += data.mort || 0;
@@ -2261,7 +2262,7 @@ function renderListaProductos(){
       return `<tr>
         <td>${esc(p.nombre)}</td>
         <td>${esc(NOMBRES_CATEGORIA[p.categoria] || p.categoria || '—')}</td>
-        <td>${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}</td>
+        <td>${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}${p.categoria !== 'alimento' && p.presentacion ? ` · ${esc(p.presentacion)} de ${fmtNum(p.contenido_presentacion)} ${esc(p.unidad_medida || '')}` : ''}</td>
         <td>${tipos}</td>
         <td><button class="btn-secundario" style="padding:4px 10px; min-height:auto; font-size:12px;" onclick="toggleFormProducto('${esc(p.id)}')">✏️ Editar</button></td>
       </tr>`;
@@ -2291,7 +2292,9 @@ function toggleFormProducto(id){
   }
   selUni.value = prod ? (prod.unidad_medida || 'kg') : 'kg';
   document.getElementById('prodKgSaco').value = prod && prod.kg_por_saco ? prod.kg_por_saco : '';
-  document.getElementById('campoKgSaco').style.display = selCat.value === 'alimento' ? 'block' : 'none';
+  document.getElementById('prodPresentacion').value = prod && prod.presentacion ? prod.presentacion : '';
+  document.getElementById('prodContenido').value = prod && prod.contenido_presentacion ? prod.contenido_presentacion : '';
+  actualizarCamposProducto();
   const marcados = prod && Array.isArray(prod.tipos_crianza) ? prod.tipos_crianza : [];
   document.getElementById('prodTiposCrianza').innerHTML = tiposCrianza.map(t => `
     <label style="display:inline-flex; align-items:center; gap:6px; margin:4px 16px 4px 0; color:var(--texto);">
@@ -2299,6 +2302,18 @@ function toggleFormProducto(id){
       ${esc(nombresTipo[t] || t)}
     </label>`).join('');
   if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Alimentos: saco habitual. Medicinas e insumos: presentación de compra y su contenido
+function actualizarCamposProducto(){
+  const esAlimento = document.getElementById('prodCategoria').value === 'alimento';
+  const hayColumnas = productosDisponibles.length === 0 || 'presentacion' in productosDisponibles[0];
+  document.getElementById('campoKgSaco').style.display = esAlimento ? 'block' : 'none';
+  document.getElementById('campoPresentacion').style.display = !esAlimento && hayColumnas ? 'block' : 'none';
+  const pres = document.getElementById('prodPresentacion').value;
+  document.getElementById('campoContenido').style.display = !esAlimento && hayColumnas && pres ? 'block' : 'none';
+  const unidad = document.getElementById('prodUnidad').value;
+  document.getElementById('etqContenido').textContent = pres ? `Contenido de cada ${pres} (${unidad})` : 'Contenido de cada una';
 }
 
 async function guardarProducto(){
@@ -2319,6 +2334,14 @@ async function guardarProducto(){
   // Tamaño habitual del saco (solo alimentos; se guarda si la columna ya existe tras el SQL 05)
   const kgSaco = parseFloat(document.getElementById('prodKgSaco').value);
   if (fila.categoria === 'alimento' && inventarioDisponible) fila.kg_por_saco = kgSaco > 0 ? kgSaco : 40;
+  // Presentación de compra (solo si la base ya tiene las columnas del SQL 08)
+  if ('presentacion' in (productosDisponibles[0] || {})) {
+    const pres = fila.categoria !== 'alimento' ? document.getElementById('prodPresentacion').value : '';
+    const contenido = parseFloat(document.getElementById('prodContenido').value);
+    if (pres && !(contenido > 0)) { mostrarToast(`Indica cuánto contiene cada ${pres}.`, 'advertencia'); return; }
+    fila.presentacion = pres || null;
+    fila.contenido_presentacion = pres ? contenido : null;
+  }
   const consulta = _productoEnEdicion
     ? supabaseClient.from('productos').update(fila).eq('id', _productoEnEdicion.id).select().single()
     : supabaseClient.from('productos').insert([fila]).select().single();
@@ -2546,67 +2569,479 @@ function renderListaUsuarios(){
       <h4>${esc(u.nombre)}</h4>
       <div class="sub"><span class="pill ${u.rol === 'admin' ? 'engorde' : u.rol === 'supervisor' ? 'ponedora' : 'reproductora'}">${u.rol === 'admin' ? 'Administrador' : u.rol === 'supervisor' ? 'Supervisor' : 'Galponero'}</span></div>
       <div class="sub">${esc(u.email || '')}<br>Granja: ${esc(granja)}${u.rol === 'galponero' ? ' · Galpón: ' + esc(galponTxt) : ''}</div>
+      <button class="btn-secundario" onclick="toggleFormNuevoUsuario('${esc(u.id)}')">✏️ Editar</button>
     </div>`;
   }).join('');
 }
 
-function toggleFormNuevoUsuario(){
+let _usuarioEnEdicion = null;
+
+function toggleFormNuevoUsuario(id){
   if (rolActual !== 'admin') return;
   const panel = document.getElementById('panelNuevoUsuario');
-  const abrir = panel.style.display === 'none';
-  panel.style.display = abrir ? 'block' : 'none';
-  if (abrir){
-    document.getElementById('uNombre').value = '';
-    document.getElementById('uEmail').value = '';
-    document.getElementById('uGranja').innerHTML = granjas.map(g => `<option value="${g.id}" ${granjaActual && g.id === granjaActual.id ? 'selected' : ''}>${esc(g.nombre)}</option>`).join('');
-    actualizarCamposUsuario();
-  }
+  const usuario = id != null ? usuarios.find(u => String(u.id) === String(id)) : null;
+  // "+ Agregar usuario" con el formulario de alta ya abierto: se cierra
+  if (!usuario && panel.style.display !== 'none' && !_usuarioEnEdicion){ panel.style.display = 'none'; return; }
+  _usuarioEnEdicion = usuario;
+  panel.style.display = 'block';
+  const esYoMismo = usuario && (usuario.email || '').toLowerCase() === usuarioActualEmail;
+  document.getElementById('tituloUsuario').textContent = usuario ? `Editar usuario: ${usuario.nombre}` : 'Agregar usuario';
+  document.getElementById('uNombre').value = usuario ? usuario.nombre : '';
+  const email = document.getElementById('uEmail');
+  email.value = usuario ? (usuario.email || '') : '';
+  email.disabled = !!usuario;   // el correo enlaza con la cuenta de acceso: no se cambia aquí
+  const rol = document.getElementById('uRol');
+  rol.value = usuario ? usuario.rol : 'galponero';
+  rol.disabled = !!esYoMismo;   // nadie se quita a sí mismo el rol de administrador
+  document.getElementById('btnQuitarAcceso').style.display = usuario && !esYoMismo ? 'inline-flex' : 'none';
+  actualizarCamposUsuario(usuario ? usuario.galpones : []);
+  if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function actualizarCamposUsuario(){
+// Lista de galpones con casillas, agrupada por granja
+function actualizarCamposUsuario(seleccionados){
   const esGalponero = document.getElementById('uRol').value === 'galponero';
   document.getElementById('campoGalponUsuario').style.display = esGalponero ? 'block' : 'none';
-  actualizarGalponesUsuario();
-}
-
-function actualizarGalponesUsuario(){
-  const granjaId = document.getElementById('uGranja').value;
-  const select = document.getElementById('uGalpon');
-  const opciones = galpones.filter(g => String(g.granjaId) === String(granjaId));
-  select.innerHTML = opciones.map(g => `<option value="${g.id}">${esc(g.nombre)}</option>`).join('');
+  const cont = document.getElementById('uGalpones');
+  const marcados = Array.isArray(seleccionados)
+    ? seleccionados.map(String)
+    : [...cont.querySelectorAll('input:checked')].map(i => i.value);   // al cambiar el rol se respeta lo marcado
+  cont.innerHTML = granjas.map(gr => {
+    const suyos = galpones.filter(g => String(g.granjaId) === String(gr.id));
+    if (!suyos.length) return '';
+    return `<div class="sub" style="margin:8px 0 4px; font-weight:600;">${esc(gr.nombre)}</div>` +
+      suyos.map(g => `<label style="display:inline-flex; align-items:center; gap:6px; margin:4px 16px 4px 0; color:var(--texto);">
+        <input type="checkbox" value="${esc(g.id)}" ${marcados.includes(String(g.id)) ? 'checked' : ''} style="width:auto; min-height:auto;">
+        ${esc(g.nombre)}</label>`).join('');
+  }).join('') || '<div class="sub">Todavía no hay galpones creados.</div>';
 }
 
 async function guardarUsuario(){
   if (rolActual !== 'admin') return;
+  const editando = _usuarioEnEdicion;
   const nombre = document.getElementById('uNombre').value.trim();
-  const email = document.getElementById('uEmail').value.trim().toLowerCase();
+  const email = editando ? editando.email : document.getElementById('uEmail').value.trim().toLowerCase();
   if (!nombre){ mostrarToast('Ponle un nombre al usuario.', 'advertencia'); return; }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ mostrarToast('Escribe un correo válido.', 'advertencia'); return; }
-  if (usuarios.some(u => (u.email || '').toLowerCase() === email)){ mostrarToast('Ya existe un usuario con ese correo.', 'advertencia'); return; }
+  if (!editando){
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ mostrarToast('Escribe un correo válido.', 'advertencia'); return; }
+    if (usuarios.some(u => (u.email || '').toLowerCase() === email)){ mostrarToast('Ya existe un usuario con ese correo.', 'advertencia'); return; }
+  }
   const rol = document.getElementById('uRol').value;
-  const galponId = rol === 'galponero' ? (parseInt(document.getElementById('uGalpon').value) || null) : null;
-  if (rol === 'galponero' && !galponId){ mostrarToast('Elige el galpón asignado.', 'advertencia'); return; }
+  // Los ids se toman de la lista de galpones para conservar su tipo original
+  const marcados = [...document.querySelectorAll('#uGalpones input:checked')].map(i => i.value);
+  const galponIds = rol === 'galponero'
+    ? galpones.filter(g => marcados.includes(String(g.id))).map(g => g.id)
+    : [];
+  if (rol === 'galponero' && !galponIds.length){ mostrarToast('Marca al menos un galpón para el galponero.', 'advertencia'); return; }
 
-  const { data, error } = await supabaseClient
-    .from('usuarios')
-    .insert([{ nombre, email, rol }])
-    .select()
-    .single();
-  if (error){
-    console.error(error);
-    mostrarToast('No se pudo crear el usuario: ' + mensajeError(error), 'error');
+  // 1. Perfil
+  let usuarioId;
+  if (editando){
+    const { error } = await supabaseClient.from('usuarios').update({ nombre, rol }).eq('id', editando.id);
+    if (error){ console.error(error); mostrarToast('No se pudo actualizar el usuario: ' + mensajeError(error), 'error'); return; }
+    usuarioId = editando.id;
+  } else {
+    const { data, error } = await supabaseClient.from('usuarios').insert([{ nombre, email, rol }]).select().single();
+    if (error){ console.error(error); mostrarToast('No se pudo crear el usuario: ' + mensajeError(error), 'error'); return; }
+    usuarioId = data.id;
+  }
+
+  // 2. Galpones asignados: se quitan los desmarcados y se agregan los nuevos
+  const actuales = editando ? (editando.galpones || []).map(String) : [];
+  const quitar = actuales.filter(id => !galponIds.map(String).includes(id));
+  const agregar = galponIds.filter(id => !actuales.includes(String(id)));
+  let errorAsignacion = null;
+  if (quitar.length){
+    const idsQuitar = galpones.filter(g => quitar.includes(String(g.id))).map(g => g.id);
+    const { error } = await supabaseClient.from('usuario_galpones').delete().eq('usuario_id', usuarioId).in('galpon_id', idsQuitar);
+    if (error) errorAsignacion = error;
+  }
+  if (agregar.length && !errorAsignacion){
+    const { error } = await supabaseClient.from('usuario_galpones').insert(agregar.map(galpon_id => ({ usuario_id: usuarioId, galpon_id })));
+    if (error) errorAsignacion = error;
+  }
+  if (errorAsignacion){
+    console.error(errorAsignacion);
+    mostrarToast('El usuario se guardó, pero no se pudieron actualizar sus galpones: ' + mensajeError(errorAsignacion), 'error', 7000);
+  }
+
+  document.getElementById('panelNuevoUsuario').style.display = 'none';
+  _usuarioEnEdicion = null;
+  await cargarUsuarios();
+  if (errorAsignacion) return;
+  mostrarToast(editando
+    ? `Usuario "${nombre}" actualizado. Verá los cambios la próxima vez que abra la app.`
+    : `Perfil de "${nombre}" creado. Recuerda crear su cuenta de acceso en Supabase (Authentication → Users) con el correo ${email}.`,
+    'exito', 8000);
+}
+
+// Quita el perfil del usuario: ya no podrá entrar a Angy (su historial y la bitácora se conservan)
+async function quitarAccesoUsuario(){
+  const u = _usuarioEnEdicion;
+  if (rolActual !== 'admin' || !u) return;
+  if ((u.email || '').toLowerCase() === usuarioActualEmail){ mostrarToast('No puedes quitarte el acceso a ti mismo.', 'advertencia'); return; }
+  if (!confirm(`¿Quitar el acceso a ${u.nombre}? Ya no podrá entrar a Angy. Los registros que hizo se conservan.`)) return;
+  const { error: errA } = await supabaseClient.from('usuario_galpones').delete().eq('usuario_id', u.id);
+  if (errA){ mostrarToast('No se pudo quitar el acceso: ' + mensajeError(errA), 'error'); return; }
+  const { error } = await supabaseClient.from('usuarios').delete().eq('id', u.id);
+  if (error){ mostrarToast('No se pudo quitar el acceso: ' + mensajeError(error), 'error'); return; }
+  document.getElementById('panelNuevoUsuario').style.display = 'none';
+  _usuarioEnEdicion = null;
+  await cargarUsuarios();
+  mostrarToast(`${u.nombre} ya no tiene acceso a Angy. Si quieres, borra también su cuenta en Supabase (Authentication → Users).`, 'exito', 8000);
+}
+
+// ============================================================
+//  COSTOS, VENTAS Y RENTABILIDAD DEL LOTE (administrador y supervisor)
+// ============================================================
+const CATEGORIAS_COSTO = {
+  aves: 'Aves (pollito / pollita)', medicinas: 'Medicinas y vacunas', cama: 'Cama / viruta', gas: 'Gas / calefacción',
+  luz: 'Luz', agua: 'Agua', mano_obra: 'Mano de obra', transporte: 'Transporte', limpieza: 'Limpieza y desinfección', otro: 'Otros costos'
+};
+const NOMBRES_COSTO_RESUMEN = {
+  ...CATEGORIAS_COSTO,
+  aves_automatico: 'Aves (precio por ave × aves iniciales)', alimento: 'Alimento (inventario)', medicinas_inventario: 'Medicinas y vacunas (inventario)'
+};
+const TIPOS_VENTA = {
+  aves: 'Aves', huevos: 'Huevos', huevo_fertil: 'Huevo fértil (venta)', incubacion: 'Huevo fértil a incubación propia',
+  descarte: 'Aves de descarte', otro: 'Otros ingresos'
+};
+const CLASIFICACIONES_VENTA = {
+  aves: ['Machos', 'Hembras', 'Mixto'],
+  huevos: ['Jumbo', 'Extra', 'Grande', 'Mediano', 'Pequeño', 'Roto / sucio'],
+  huevo_fertil: ['Incubable', 'Doble yema'],
+  incubacion: ['Incubable'],
+  descarte: ['Gallinas', 'Gallos'],
+  otro: ['Gallinaza', 'Pollinaza', 'Sacos vacíos']
+};
+let economiaLote = { resumen: null, costos: [], ventas: [], disponible: true };
+let _formEconomia = null;
+
+function tiposVentaPara(tipoCrianza){
+  if (tipoCrianza === 'engorde') return ['aves', 'descarte', 'otro'];
+  if (tipoCrianza === 'ponedora') return ['huevos', 'descarte', 'otro'];
+  if (tipoCrianza === 'reproductora') return ['huevo_fertil', 'incubacion', 'huevos', 'descarte', 'otro'];
+  return Object.keys(TIPOS_VENTA);
+}
+
+function funcionNoExiste(error){
+  return /Could not find the function|does not exist|schema cache/i.test((error && error.message) || '');
+}
+
+async function cargarEconomiaLote(){
+  const panel = document.getElementById('panelEconomiaLote');
+  if (!panel) return;
+  if (!esStaff() || !loteActual){ panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const g = loteActual;
+  const [res, costos, ventas] = await Promise.all([
+    supabaseClient.rpc('resumen_lote', { p_lote_id: g.id }),
+    supabaseClient.from('costos_lote').select('*').eq('lote_id', g.id).order('fecha', { ascending: false }),
+    supabaseClient.from('ventas_lote').select('*').eq('lote_id', g.id).order('fecha', { ascending: false })
+  ]);
+  const errFalta = [res.error, costos.error, ventas.error].find(e => e && funcionNoExiste(e));
+  if (errFalta){
+    economiaLote = { resumen: null, costos: [], ventas: [], disponible: false };
+    document.getElementById('economiaKpis').innerHTML = '';
+    document.getElementById('economiaDetalle').innerHTML = '<div class="sub">Falta activar esta función: ejecuta en Supabase el archivo <b>sql/08_costos_ventas_liquidacion.sql</b>.</div>';
     return;
   }
-  if (galponId){
-    const { error: errA } = await supabaseClient.from('usuario_galpones').insert([{ usuario_id: data.id, galpon_id: galponId }]);
-    if (errA){
-      console.error(errA);
-      mostrarToast('El usuario se creó, pero no se pudo asignar el galpón: ' + mensajeError(errA), 'error', 6000);
+  if (res.error || costos.error || ventas.error){
+    const err = res.error || costos.error || ventas.error;
+    console.error(err);
+    if (!esErrorDeRed(err)) mostrarToast('No se pudo cargar costos y ventas: ' + mensajeError(err), 'error');
+    return;
+  }
+  if (loteActual !== g) return;   // el usuario ya cambió de lote
+  economiaLote = { resumen: res.data, costos: costos.data || [], ventas: ventas.data || [], disponible: true };
+  renderEconomiaLote();
+}
+
+// Tabla de resumen (se usa en el lote vigente y en la liquidación de lotes cerrados)
+function htmlResumenEconomico(r){
+  const costos = Object.entries(r.costos || {}).filter(([, v]) => num(v) > 0)
+    .sort((a, b) => num(b[1]) - num(a[1]));
+  const ingresos = Object.entries(r.ingresos || {}).filter(([, v]) => num(v) !== 0);
+  const indicadores = [
+    ['Aves iniciales', fmtNum(r.aves_iniciales, 0)],
+    ['Mortalidad', `${fmtNum(r.mortalidad, 0)} (${r.mortalidad_pct != null ? fmtNum(r.mortalidad_pct, 2) + '%' : '—'})`],
+    ['Aves vendidas', fmtNum(r.aves_vendidas, 0)],
+    ['Saldo de aves', fmtNum(r.saldo_aves, 0)],
+    ['Alimento consumido', fmtNum(r.kg_alimento, 0) + ' kg'],
+    r.kg_vendidos > 0 ? ['Kg vendidos (por peso)', fmtNum(r.kg_vendidos, 1) + ' kg'] : null,
+    r.huevos_producidos > 0 ? ['Huevos producidos', fmtNum(r.huevos_producidos, 0)] : null,
+    r.costo_por_ave_vendida != null ? ['Costo por ave vendida', fmtDinero(r.costo_por_ave_vendida)] : null,
+    r.costo_por_kg_vendido != null ? ['Costo por kg vendido', fmtDinero(r.costo_por_kg_vendido)] : null,
+    r.costo_por_huevo != null ? ['Costo por huevo', '$' + num(r.costo_por_huevo).toFixed(4)] : null,
+    ['Días del lote', fmtNum(r.dias, 0)]
+  ].filter(Boolean);
+  return `<div class="fila-campos" style="align-items:flex-start; gap:24px;">
+    <div style="flex:1; min-width:240px;">
+      <div class="seccion-titulo">Costos</div>
+      <table>${costos.map(([k, v]) => `<tr><td>${esc(NOMBRES_COSTO_RESUMEN[k] || k)}</td><td style="text-align:right;">${fmtDinero(v)}</td></tr>`).join('') || '<tr><td class="sub">Sin costos todavía</td></tr>'}
+        <tr class="fila-total"><td><b>Total</b></td><td style="text-align:right;"><b>${fmtDinero(r.costo_total)}</b></td></tr></table>
+    </div>
+    <div style="flex:1; min-width:240px;">
+      <div class="seccion-titulo">Ingresos</div>
+      <table>${ingresos.map(([k, v]) => `<tr><td>${esc(TIPOS_VENTA[k] || k)}</td><td style="text-align:right;">${fmtDinero(v)}</td></tr>`).join('') || '<tr><td class="sub">Sin ventas todavía</td></tr>'}
+        <tr class="fila-total"><td><b>Total</b></td><td style="text-align:right;"><b>${fmtDinero(r.ingreso_total)}</b></td></tr></table>
+    </div>
+    <div style="flex:1; min-width:240px;">
+      <div class="seccion-titulo">Indicadores</div>
+      <table>${indicadores.map(([k, v]) => `<tr><td>${esc(k)}</td><td style="text-align:right;">${v}</td></tr>`).join('')}</table>
+    </div>
+  </div>`;
+}
+
+function htmlKpisEconomicos(r){
+  const util = num(r.utilidad);
+  return `
+    <div class="kpi"><div class="label">Costo total</div><div class="valor">${fmtDinero(r.costo_total)}</div></div>
+    <div class="kpi"><div class="label">Ingresos</div><div class="valor">${fmtDinero(r.ingreso_total)}</div></div>
+    <div class="kpi"><div class="label">${util >= 0 ? 'Utilidad' : 'Pérdida'}</div><div class="valor" style="color:${util >= 0 ? 'var(--verde)' : 'var(--rojo)'};">${fmtDinero(util)}</div></div>
+    <div class="kpi"><div class="label">Rentabilidad</div><div class="valor" style="color:${util >= 0 ? 'var(--verde)' : 'var(--rojo)'};">${r.rentabilidad_pct != null ? fmtNum(r.rentabilidad_pct, 1) + '%' : '—'}</div><div class="delta" style="color:var(--texto-secundario);">utilidad / costo</div></div>`;
+}
+
+function renderEconomiaLote(){
+  const r = economiaLote.resumen;
+  if (!r) return;
+  document.getElementById('economiaKpis').innerHTML = htmlKpisEconomicos(r);
+  const puedeBorrar = !loteActual.finalizado || rolActual === 'admin';
+  const costos = economiaLote.costos, ventas = economiaLote.ventas;
+  document.getElementById('economiaDetalle').innerHTML = htmlResumenEconomico(r) + `
+    <div class="seccion-titulo">Ventas registradas</div>
+    ${ventas.length ? `<div class="tabla-scroll"><table>
+      <tr><th>Fecha</th><th>Tipo</th><th>Clasificación</th><th>Cantidad</th><th>Precio</th><th>Total</th><th>Cliente / doc.</th><th></th></tr>
+      ${ventas.map(v => `<tr>
+        <td style="white-space:nowrap;">${formatearFechaCorta(new Date(v.fecha + 'T00:00:00'))}</td>
+        <td>${esc(TIPOS_VENTA[v.tipo] || v.tipo)}</td>
+        <td>${esc(v.clasificacion || '—')}</td>
+        <td>${fmtNum(v.cantidad, 2)}${v.modalidad === 'peso' ? ` · ${fmtNum(v.peso_kg, 2)} kg` : ''}</td>
+        <td>${fmtDinero(v.precio_unitario)} ${v.modalidad === 'peso' ? '/kg' : '/u'}</td>
+        <td><b>${fmtDinero(v.total)}</b></td>
+        <td style="font-size:12px;">${esc([v.cliente, v.documento].filter(Boolean).join(' · ') || '—')}</td>
+        <td>${puedeBorrar ? `<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="anularVenta(${v.id})">Anular</button>` : ''}</td>
+      </tr>`).join('')}
+    </table></div>` : '<div class="sub">Todavía no hay ventas.</div>'}
+    <div class="seccion-titulo">Otros costos registrados</div>
+    ${costos.length ? `<div class="tabla-scroll"><table>
+      <tr><th>Fecha</th><th>Categoría</th><th>Descripción</th><th>Monto</th><th>Registró</th><th></th></tr>
+      ${costos.map(c => `<tr>
+        <td style="white-space:nowrap;">${formatearFechaCorta(new Date(c.fecha + 'T00:00:00'))}</td>
+        <td>${esc(CATEGORIAS_COSTO[c.categoria] || c.categoria)}</td>
+        <td>${esc(c.descripcion || '—')}</td>
+        <td><b>${fmtDinero(c.monto)}</b></td>
+        <td style="font-size:12px;">${esc(c.creado_por || '')}</td>
+        <td>${puedeBorrar ? `<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="eliminarCosto(${c.id})">Quitar</button>` : ''}</td>
+      </tr>`).join('')}
+    </table></div>` : '<div class="sub">Todavía no hay otros costos. Agrega cama, gas, luz, mano de obra, etc.</div>'}`;
+}
+
+function abrirFormEconomia(tipo){
+  if (!esStaff() || !loteActual) return;
+  if (!economiaLote.disponible){ mostrarToast('Primero ejecuta el SQL 08 en Supabase.', 'advertencia'); return; }
+  const cont = document.getElementById('economiaForm');
+  if (_formEconomia === tipo){ cerrarFormEconomia(); return; }   // segundo clic: se cierra
+  _formEconomia = tipo;
+  const fecha = `<div class="campo"><label>Fecha</label><input type="date" id="ecoFecha" value="${hoyISO()}" min="${esc(loteActual.fechaIngreso)}" max="${hoyISO()}"></div>`;
+  let html;
+  if (tipo === 'costo'){
+    html = `<div class="seccion-titulo">Registrar costo</div>
+      <div class="fila-campos">${fecha}
+        <div class="campo"><label>Categoría</label><select id="ecoCategoria">${Object.entries(CATEGORIAS_COSTO).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
+        <div class="campo"><label>Monto ($)</label><input type="number" id="ecoMonto" min="0" step="0.01"></div>
+      </div>
+      <div class="campo"><label>Descripción (opcional)</label><input type="text" id="ecoDescripcion" style="max-width:none;" placeholder="Ej: 20 sacos de viruta / Planilla de luz de noviembre"></div>`;
+  } else {
+    const tipos = tiposVentaPara(loteActual.tipo);
+    html = `<div class="seccion-titulo">Registrar venta</div>
+      <div class="fila-campos">${fecha}
+        <div class="campo"><label>Qué se vende</label><select id="ecoTipoVenta" onchange="actualizarFormVenta()">${tipos.map(t => `<option value="${t}">${esc(TIPOS_VENTA[t])}</option>`).join('')}</select></div>
+        <div class="campo"><label>Clasificación</label><input type="text" id="ecoClasificacion" list="ecoListaClasif" placeholder="Opcional"><datalist id="ecoListaClasif"></datalist></div>
+      </div>
+      <div class="fila-campos">
+        <div class="campo"><label id="ecoEtqCantidad">Cantidad</label><input type="number" id="ecoCantidad" min="0" step="1" oninput="actualizarTotalVenta()"></div>
+        <div class="campo"><label>Se vende</label><select id="ecoModalidad" onchange="actualizarFormVenta()"><option value="unidad">Por unidad</option><option value="peso">Por peso (kg)</option></select></div>
+        <div class="campo" id="ecoCampoPeso" style="display:none;"><label>Peso total (kg)</label><input type="number" id="ecoPeso" min="0" step="0.01" oninput="actualizarTotalVenta()"></div>
+        <div class="campo"><label id="ecoEtqPrecio">Precio por unidad ($)</label><input type="number" id="ecoPrecio" min="0" step="0.0001" oninput="actualizarTotalVenta()"></div>
+      </div>
+      <div class="fila-campos">
+        <div class="campo"><label>Cliente (opcional)</label><input type="text" id="ecoCliente"></div>
+        <div class="campo"><label>N.º factura / guía (opcional)</label><input type="text" id="ecoDocumento"></div>
+        <div class="campo campo-auto"><label>Total</label><input type="text" id="ecoTotal" disabled value="$0,00"></div>
+      </div>
+      <div class="rol-nota" id="ecoNotaVenta" style="margin-top:0;"></div>`;
+  }
+  cont.innerHTML = `<div style="border:1px dashed var(--borde); border-radius:10px; padding:12px 16px; margin:12px 0;">
+    <form onsubmit="event.preventDefault(); guardarEconomia();">${html}
+      <div class="botones-fila"><button type="submit" id="btnGuardarEconomia">Guardar</button>
+      <button type="button" class="btn-secundario" onclick="cerrarFormEconomia()">Cancelar</button></div>
+    </form></div>`;
+  if (tipo === 'venta') actualizarFormVenta();
+}
+
+function cerrarFormEconomia(){
+  _formEconomia = null;
+  const cont = document.getElementById('economiaForm');
+  if (cont) cont.innerHTML = '';
+}
+
+function actualizarFormVenta(){
+  const tipo = document.getElementById('ecoTipoVenta').value;
+  const porPeso = document.getElementById('ecoModalidad').value === 'peso';
+  const esAves = tipo === 'aves' || tipo === 'descarte';
+  document.getElementById('ecoListaClasif').innerHTML = (CLASIFICACIONES_VENTA[tipo] || []).map(c => `<option value="${esc(c)}">`).join('');
+  document.getElementById('ecoCampoPeso').style.display = porPeso ? 'block' : 'none';
+  document.getElementById('ecoEtqPrecio').textContent = porPeso ? 'Precio por kg ($)' : 'Precio por unidad ($)';
+  document.getElementById('ecoEtqCantidad').textContent = esAves ? 'Número de aves' : (tipo === 'otro' ? 'Cantidad' : 'Número de huevos');
+  document.getElementById('ecoCantidad').step = esAves || tipo !== 'otro' ? '1' : '0.01';
+  const nota = document.getElementById('ecoNotaVenta');
+  nota.style.display = 'block';
+  nota.textContent = esAves
+    ? 'Las aves vendidas se descuentan del saldo del galpón en esa fecha.'
+    : tipo === 'incubacion'
+      ? 'Huevo enviado a la incubadora propia: usa un valor interno por huevo para que el lote refleje su aporte.'
+      : (porPeso ? 'Se cobra por el peso total; el número de unidades queda como referencia.' : 'Total = cantidad × precio.');
+  actualizarTotalVenta();
+}
+
+function actualizarTotalVenta(){
+  const porPeso = document.getElementById('ecoModalidad').value === 'peso';
+  const base = porPeso ? num(document.getElementById('ecoPeso').value) : num(document.getElementById('ecoCantidad').value);
+  document.getElementById('ecoTotal').value = fmtDinero(base * num(document.getElementById('ecoPrecio').value));
+}
+
+async function guardarEconomia(){
+  if (!esStaff() || !loteActual || !_formEconomia) return;
+  const g = loteActual;
+  const btn = document.getElementById('btnGuardarEconomia');
+  const fecha = document.getElementById('ecoFecha').value;
+  if (!fecha){ mostrarToast('Indica la fecha.', 'advertencia'); return; }
+  let error;
+  btn.disabled = true;
+  if (_formEconomia === 'costo'){
+    const monto = parseFloat(document.getElementById('ecoMonto').value);
+    if (!(monto > 0)){ btn.disabled = false; mostrarToast('Indica el monto.', 'advertencia'); return; }
+    ({ error } = await supabaseClient.from('costos_lote').insert([{
+      lote_id: g.id, fecha, categoria: document.getElementById('ecoCategoria').value,
+      descripcion: document.getElementById('ecoDescripcion').value.trim() || null, monto
+    }]));
+  } else {
+    const tipo = document.getElementById('ecoTipoVenta').value;
+    const venta = {
+      lote_id: g.id, fecha, tipo,
+      clasificacion: document.getElementById('ecoClasificacion').value.trim() || null,
+      cantidad: parseFloat(document.getElementById('ecoCantidad').value) || 0,
+      modalidad: document.getElementById('ecoModalidad').value,
+      peso_kg: parseFloat(document.getElementById('ecoPeso').value) || null,
+      precio_unitario: parseFloat(document.getElementById('ecoPrecio').value),
+      cliente: document.getElementById('ecoCliente').value.trim() || null,
+      documento: document.getElementById('ecoDocumento').value.trim() || null
+    };
+    if (isNaN(venta.precio_unitario)){ btn.disabled = false; mostrarToast('Indica el precio.', 'advertencia'); return; }
+    ({ error } = await supabaseClient.rpc('registrar_venta', { p: venta }));
+    if (!error && (tipo === 'aves' || tipo === 'descarte')){
+      // las aves vendidas cambian el saldo: se recargan los registros del lote
+      await cargarRegistrosDelLote(g.id);
+      renderizarSemanas();
     }
   }
-  document.getElementById('panelNuevoUsuario').style.display = 'none';
-  await cargarUsuarios();
-  mostrarToast(`Perfil de "${nombre}" creado. Recuerda crear su cuenta de acceso en Supabase (Authentication → Users) con el correo ${email}.`, 'exito', 8000);
+  btn.disabled = false;
+  if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error', 6000); return; }
+  mostrarToast(_formEconomia === 'costo' ? 'Costo registrado.' : 'Venta registrada.', 'exito');
+  cerrarFormEconomia();
+  await cargarEconomiaLote();
+}
+
+async function eliminarCosto(id){
+  if (!esStaff() || !confirm('¿Quitar este costo? Quedará registrado en la bitácora.')) return;
+  const { error } = await supabaseClient.from('costos_lote').delete().eq('id', id);
+  if (error){ mostrarToast('No se pudo quitar: ' + mensajeError(error), 'error'); return; }
+  await cargarEconomiaLote();
+}
+
+async function anularVenta(id){
+  if (!esStaff() || !confirm('¿Anular esta venta? Si eran aves, vuelven al saldo del galpón. Quedará en la bitácora.')) return;
+  const venta = economiaLote.ventas.find(v => v.id === id);
+  const { error } = await supabaseClient.rpc('anular_venta', { p_id: id });
+  if (error){ mostrarToast('No se pudo anular: ' + mensajeError(error), 'error'); return; }
+  if (venta && (venta.tipo === 'aves' || venta.tipo === 'descarte') && loteActual){
+    await cargarRegistrosDelLote(loteActual.id);
+    renderizarSemanas();
+  }
+  mostrarToast('Venta anulada.', 'exito');
+  await cargarEconomiaLote();
+}
+
+// ============================================================
+//  HISTORIAL Y RENTABILIDAD POR GALPÓN
+// ============================================================
+async function verHistorialGalpon(galponId){
+  if (!esStaff()) return;
+  const galpon = galpones.find(g => String(g.id) === String(galponId));
+  if (!galpon) return;
+  const historial = lotesDeGalpon(galpon.id).slice().sort((a, b) => a.numero - b.numero);
+  document.getElementById('tituloHistorialGalpon').textContent = `Historial y rentabilidad — ${galpon.nombre}`;
+  document.getElementById('contenedorChartHistorialGalpon').style.display = 'none';
+  const panel = document.getElementById('panelLotesCerrados');
+  panel.style.display = 'block';
+  const resumenCont = document.getElementById('comparativaLotesGalpon');
+  const lista = document.getElementById('listaCerrados');
+  lista.className = '';
+  if (!historial.length){
+    resumenCont.innerHTML = '';
+    lista.innerHTML = '<div class="sub">Este galpón todavía no ha tenido lotes.</div>';
+    return;
+  }
+  resumenCont.innerHTML = '<div class="sub">Cargando...</div>';
+  lista.innerHTML = '';
+
+  // Liquidaciones guardadas (lotes cerrados) y resumen en vivo (lote vigente)
+  const ids = historial.map(l => l.id);
+  const { data: liqs, error } = await supabaseClient.from('liquidaciones').select('*').in('lote_id', ids);
+  if (error && funcionNoExiste(error)){
+    resumenCont.innerHTML = '<div class="sub">Para ver la rentabilidad, ejecuta en Supabase el archivo <b>sql/08_costos_ventas_liquidacion.sql</b>.</div>';
+  }
+  const resumenes = {};
+  (liqs || []).forEach(l => { resumenes[l.lote_id] = { ...l.resumen, fecha_cierre: l.fecha_cierre }; });
+  for (const l of historial.filter(x => !x.finalizado)){
+    const { data } = await supabaseClient.rpc('resumen_lote', { p_lote_id: l.id });
+    if (data) resumenes[l.id] = data;
+  }
+
+  const cerrados = historial.filter(l => l.finalizado && resumenes[l.id]);
+  const sum = k => cerrados.reduce((s, l) => s + num(resumenes[l.id][k]), 0);
+  const costoAcum = sum('costo_total'), ingresoAcum = sum('ingreso_total'), utilAcum = ingresoAcum - costoAcum;
+  const mortProm = cerrados.length ? cerrados.reduce((s, l) => s + num(resumenes[l.id].mortalidad_pct), 0) / cerrados.length : null;
+  if (!error){
+    resumenCont.innerHTML = cerrados.length ? `<div class="kpis" style="margin:12px 0;">
+      <div class="kpi"><div class="label">Lotes cerrados</div><div class="valor">${cerrados.length}</div></div>
+      <div class="kpi"><div class="label">${utilAcum >= 0 ? 'Utilidad acumulada' : 'Pérdida acumulada'}</div><div class="valor" style="color:${utilAcum >= 0 ? 'var(--verde)' : 'var(--rojo)'};">${fmtDinero(utilAcum)}</div></div>
+      <div class="kpi"><div class="label">Rentabilidad acumulada</div><div class="valor">${costoAcum > 0 ? fmtNum(100 * utilAcum / costoAcum, 1) + '%' : '—'}</div></div>
+      <div class="kpi"><div class="label">Mortalidad promedio</div><div class="valor">${mortProm != null ? fmtNum(mortProm, 2) + '%' : '—'}</div></div>
+    </div>` : '<div class="sub">Aún no hay lotes cerrados en este galpón. Al finalizar un lote, su liquidación aparecerá aquí.</div>';
+  }
+
+  lista.innerHTML = `<div class="tabla-scroll"><table>
+    <tr><th>Lote</th><th>Tipo · raza</th><th>Período</th><th>Aves</th><th>Mort.</th><th>Costo</th><th>Ingresos</th><th>Resultado</th><th>Rentab.</th></tr>
+    ${historial.slice().reverse().map(l => {
+      const r = resumenes[l.id];
+      const util = r ? num(r.utilidad) : null;
+      const periodo = `${esc(l.fechaIngreso)} → ${l.finalizado ? esc((r && r.fecha_cierre) || '—') : '<b>en curso</b>'}`;
+      return `<tr style="cursor:pointer;" onclick="${l.finalizado ? `verDetalleLoteCerrado(${l.id})` : `seleccionarLote(${l.id})`}" title="${l.finalizado ? 'Ver detalle y liquidación' : 'Ir al lote'}">
+        <td><b>Lote ${l.numero}</b></td>
+        <td>${esc(etiquetaTipo(l))} · ${esc(l.raza)}</td>
+        <td style="white-space:nowrap;">${periodo}</td>
+        <td>${textoAves(l)}</td>
+        <td>${r && r.mortalidad_pct != null ? fmtNum(r.mortalidad_pct, 2) + '%' : '—'}</td>
+        <td>${r ? fmtDinero(r.costo_total) : '—'}</td>
+        <td>${r ? fmtDinero(r.ingreso_total) : '—'}</td>
+        <td style="color:${util == null ? 'inherit' : util >= 0 ? 'var(--verde)' : 'var(--rojo)'}; font-weight:600;">${util == null ? '—' : fmtDinero(util)}</td>
+        <td>${r && r.rentabilidad_pct != null ? fmtNum(r.rentabilidad_pct, 1) + '%' : '—'}</td>
+      </tr>`;
+    }).join('')}
+  </table></div>`;
+  if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ============================================================
@@ -2706,7 +3141,8 @@ function renderInventario(){
           }
           return `<tr>
             <td>${esc(p ? p.nombre : 'Producto ' + e.producto_id)}</td>
-            <td><b>${esAlimento ? fmtNum(kg / kgSaco) + ' sacos' : fmtNum(kg) + ' ' + esc(unidad)}</b>${esAlimento ? `<div class="sub" style="margin:0;">${fmtNum(kg)} kg</div>` : ''}</td>
+            <td><b>${esAlimento ? fmtNum(kg / kgSaco) + ' sacos' : fmtNum(kg) + ' ' + esc(unidad)}</b>${esAlimento ? `<div class="sub" style="margin:0;">${fmtNum(kg)} kg</div>`
+              : (p && p.presentacion && p.contenido_presentacion ? `<div class="sub" style="margin:0;">≈ ${fmtNum(kg / num(p.contenido_presentacion))} ${esc(pluralPresentacion(p.presentacion, 2))}</div>` : '')}</td>
             <td>${e.costo_promedio != null ? fmtDinero(e.costo_promedio) + '/' + esc(unidad) : '—'}</td>
             <td>${fmtDinero(e.valor_total)}</td>
             <td>${alcance}</td>
@@ -2753,7 +3189,11 @@ function renderMovimientos(){
       const prov = proveedoresDB.find(x => String(x.id) === String(m.proveedor_id));
       const lote = lotes.find(l => String(l.id) === String(m.lote_id));
       const kg = num(m.cantidad_kg);
-      const cant = m.sacos ? `${kg > 0 ? '+' : '−'}${fmtNum(Math.abs(m.sacos), 2)} sacos (${fmtNum(Math.abs(kg))} kg)` : `${kg > 0 ? '+' : '−'}${fmtNum(Math.abs(kg))} ${esc(p && p.categoria !== 'alimento' && p.unidad_medida ? p.unidad_medida : 'kg')}`;
+      const signo = kg > 0 ? '+' : '−';
+      const esAlim = !p || p.categoria === 'alimento';
+      const cant = esAlim
+        ? (m.sacos ? `${signo}${fmtNum(Math.abs(m.sacos), 2)} sacos (${fmtNum(Math.abs(kg))} kg)` : `${signo}${fmtNum(Math.abs(kg))} kg`)
+        : signo + esc(textoCantidadProducto(p, Math.abs(kg), m.sacos ? Math.abs(m.sacos) : null));
       const detalle = [prov ? esc(prov.nombre) : '', m.documento ? 'Doc. ' + esc(m.documento) : '', m.observacion ? esc(m.observacion) : '',
         lote ? `Lote ${lote.numero} · ${esc((galponDeLote(lote) || {}).nombre || '')}` : ''].filter(Boolean).join(' · ');
       let anular = '';
@@ -2872,7 +3312,10 @@ function actualizarLineaMovimiento(el){
       const tamanos = [...new Set([habitual, 40, 45])].sort((a, b) => a - b);
       selUnidad.innerHTML = tamanos.map(t => `<option value="s:${t}" ${t === habitual ? 'selected' : ''}>Sacos de ${fmtNum(t)} kg</option>`).join('') + '<option value="kg">kg</option>';
     } else {
-      selUnidad.innerHTML = `<option value="u">${esc(p.unidad_medida || 'unidad')}</option>`;
+      const unidad = esc(p.unidad_medida || 'unidad');
+      selUnidad.innerHTML = (p.presentacion && p.contenido_presentacion
+        ? `<option value="p:${num(p.contenido_presentacion)}" selected>${esc(pluralPresentacion(p.presentacion, 2).replace(/^./, c => c.toUpperCase()))} de ${fmtNum(p.contenido_presentacion)} ${unidad}</option>`
+        : '') + `<option value="u">${unidad}</option>`;
     }
   } else if (valorPrevio) {
     selUnidad.value = valorPrevio;
@@ -2880,7 +3323,9 @@ function actualizarLineaMovimiento(el){
   const etq = linea.querySelector('.mov-etq-precio');
   if (etq && _tipoMovimiento !== 'ajuste'){
     const base = _tipoMovimiento === 'produccion' ? 'Costo' : 'Precio';
-    etq.textContent = selUnidad.value.startsWith('s:') ? `${base} por saco` : `${base} por ${p && p.categoria !== 'alimento' ? (p.unidad_medida || 'unidad') : 'kg'}`;
+    etq.textContent = selUnidad.value.startsWith('s:') ? `${base} por saco`
+      : selUnidad.value.startsWith('p:') ? `${base} por ${p.presentacion}`
+      : `${base} por ${p && p.categoria !== 'alimento' ? (p.unidad_medida || 'unidad') : 'kg'}`;
   }
 }
 
@@ -2909,19 +3354,20 @@ async function guardarMovimiento(){
     const precio = precioTxt === '' || precioTxt == null ? null : parseFloat(precioTxt);
     const l = { producto_id: productoId };
     let kg = cantidad;
-    if (unidad.startsWith('s:')){
+    // Sacos (alimento) o presentaciones (frascos, cajas...): se convierte a la unidad base
+    if (unidad.startsWith('s:') || unidad.startsWith('p:')){
       l.kg_por_saco = parseFloat(unidad.slice(2));
       kg = cantidad * l.kg_por_saco;
       if (tipo !== 'ajuste') l.sacos = cantidad;
     }
     if (tipo === 'ajuste'){
       l.cantidad_real = kg;
-      if (precio != null) l.costo_kg = unidad.startsWith('s:') ? precio / l.kg_por_saco : precio;
+      if (precio != null) l.costo_kg = l.kg_por_saco ? precio / l.kg_por_saco : precio;
     } else {
       l.cantidad_kg = kg;
       if (tipo === 'compra' || tipo === 'produccion'){
         if (precio == null || precio < 0){ mostrarToast('Indica el precio de cada producto.', 'advertencia'); return; }
-        l.costo_kg = unidad.startsWith('s:') ? precio / l.kg_por_saco : precio;
+        l.costo_kg = l.kg_por_saco ? precio / l.kg_por_saco : precio;
       }
     }
     lineas.push(l);
@@ -3300,7 +3746,8 @@ async function mostrarDetalleGalpon(id){
     const mortSerie = [], gramosAveSerie = [], posturaSerie = [], pesoSerie = [], tempMaxSerie = [], humedadSerie = [], aguaSerie = [], uniformidadSerie = [];
     let ultimaRelacion = null;
     dias.forEach(d => {
-      if (!d){
+      if (!d || d.soloVentas){
+        if (d) saldo -= d.salida || 0;
         [mortSerie, gramosAveSerie, posturaSerie, pesoSerie, tempMaxSerie, humedadSerie, aguaSerie, uniformidadSerie].forEach(sr => sr.push(null));
         return;
       }
@@ -3629,7 +4076,7 @@ function actualizarFechaTactil() {
   renderizarMedicinasTactiles();
 
   // 🔒 Si el día ya se guardó, queda bloqueado para el galponero
-  const yaGuardado = !!entradas[fechaTactilActual];
+  const yaGuardado = !!entradas[fechaTactilActual] && !entradas[fechaTactilActual].soloVentas;
   const zonaConsumo = document.getElementById('zonaIngresoConsumo');
   const zonaMedicacion = document.getElementById('zonaIngresoMedicacion');
   if (zonaConsumo) zonaConsumo.style.display = yaGuardado ? 'none' : 'block';
@@ -3768,7 +4215,7 @@ function renderizarMedicinasTactiles() {
     <div class="item-lista-tactil">
       <div class="nombre">${esc(m.nombre)}</div>
       <div style="display:flex; align-items:center;">
-        <div class="cantidad">${m.cantidad}</div>
+        <div class="cantidad">${fmtNum(m.cantidad, 2)} ${esc((productoPorId(m.producto_id) || {}).unidad_medida || '')}</div>
         <button type="button" class="btn-eliminar" onclick="eliminarMedicinaTactil(${index})" title="Eliminar">✕</button>
       </div>
     </div>
@@ -3954,6 +4401,8 @@ async function guardarTactil() {
   }
 
   if (!confirm('¿Guardar el registro de este día? Una vez guardado ya no podrás modificarlo.')) return;
+  // Si ese día ya tenía ventas de aves, se conservan como salida
+  const salidaPrevia = (entradas[fechaTactilActual] && entradas[fechaTactilActual].salida) || 0;
 
   const datos = {
     email: usuarioActualEmail,
@@ -3982,7 +4431,7 @@ async function guardarTactil() {
 
   try {
     await guardarDiaEnNube(datos.registro, datos.consumos, datos.medicinas);
-    entradas[fechaTactilActual] = registroLocalDesdeFormulario(datos);
+    entradas[fechaTactilActual] = { ...registroLocalDesdeFormulario(datos), salida: salidaPrevia };
     try { await cargarExistencias(); } catch (e) { console.warn(e); }
     guardarCacheLocal();
     mostrarToast('¡Guardado en la nube!', 'exito');
@@ -3993,7 +4442,7 @@ async function guardarTactil() {
         .filter(item => !(item.registro && item.registro.lote_id === g.id && item.registro.fecha === fechaTactilActual));
       cola.push(datos);
       localStorage.setItem(COLA_PENDIENTES, JSON.stringify(cola));
-      entradas[fechaTactilActual] = registroLocalDesdeFormulario({ ...datos, pendiente: true });
+      entradas[fechaTactilActual] = { ...registroLocalDesdeFormulario({ ...datos, pendiente: true }), salida: salidaPrevia };
       guardarCacheLocal();
       mostrarToast('Sin internet. Guardado en el celular; se subirá solo al volver la conexión.', 'advertencia', 6000);
     } else {
@@ -4358,13 +4807,21 @@ Object.assign(window, {
   agregarTipoCrianza,
   toggleFormNuevoUsuario,
   actualizarCamposUsuario,
-  actualizarGalponesUsuario,
   guardarUsuario,
+  quitarAccesoUsuario,
   cargarBitacora,
   toggleFormProducto,
   guardarProducto,
+  actualizarCamposProducto,
   cargarInventario,
   renderMovimientos,
+  abrirFormEconomia,
+  cerrarFormEconomia,
+  actualizarFormVenta,
+  actualizarTotalVenta,
+  guardarEconomia,
+  eliminarCosto,
+  anularVenta,
   abrirFormMovimiento,
   cerrarFormMovimiento,
   agregarLineaMovimiento,

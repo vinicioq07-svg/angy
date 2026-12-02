@@ -357,7 +357,7 @@
     </div>
 
     <div class="panel" id="panelNuevoUsuario" style="display:none; max-width:460px;">
-      <h3>Agregar usuario</h3>
+      <h3 id="tituloUsuario">Agregar usuario</h3>
       <form onsubmit="event.preventDefault(); guardarUsuario();">
         <div class="fila-campos">
           <div class="campo"><label>Nombre</label><input type="text" id="uNombre" placeholder="Ej: Juan Pérez"></div>
@@ -370,16 +370,15 @@
             </select>
           </div>
         </div>
-        <div class="fila-campos">
-          <div class="campo"><label>Granja</label>
-            <select id="uGranja" onchange="actualizarGalponesUsuario()"></select>
-          </div>
-          <div class="campo" id="campoGalponUsuario">
-            <label>Galpón asignado</label>
-            <select id="uGalpon"></select>
-          </div>
+        <div class="campo" id="campoGalponUsuario">
+          <label>Galpones que atiende (puede ser más de uno)</label>
+          <div id="uGalpones"></div>
         </div>
-        <button type="submit">Guardar usuario</button>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button type="submit">Guardar usuario</button>
+          <button type="button" class="btn-secundario" onclick="document.getElementById('panelNuevoUsuario').style.display='none'">Cancelar</button>
+          <button type="button" class="btn-peligro" id="btnQuitarAcceso" style="display:none;" onclick="quitarAccesoUsuario()">Quitar acceso</button>
+        </div>
       </form>
     </div>
 
@@ -396,7 +395,7 @@
         <div class="fila-campos">
           <div class="campo"><label>Nombre</label><input type="text" id="prodNombre" placeholder="Ej: Inicial Engorde"></div>
           <div class="campo"><label>Categoría</label>
-            <select id="prodCategoria" onchange="document.getElementById('campoKgSaco').style.display = this.value === 'alimento' ? 'block' : 'none'">
+            <select id="prodCategoria" onchange="actualizarCamposProducto()">
               <option value="alimento">Alimento</option>
               <option value="medicina">Medicina / vacuna</option>
               <option value="otro">Otro insumo</option>
@@ -405,7 +404,7 @@
         </div>
         <div class="fila-campos">
           <div class="campo"><label>Unidad de medida</label>
-            <select id="prodUnidad">
+            <select id="prodUnidad" onchange="actualizarCamposProducto()">
               <option value="kg">kg</option>
               <option value="ml">ml</option>
               <option value="dosis">dosis</option>
@@ -413,6 +412,17 @@
             </select>
           </div>
           <div class="campo" id="campoKgSaco"><label>Saco habitual (kg)</label><input type="number" id="prodKgSaco" min="1" step="0.5" placeholder="40"></div>
+          <div class="campo" id="campoPresentacion" style="display:none;"><label>Se compra en</label>
+            <select id="prodPresentacion">
+              <option value="">— Sin presentación —</option>
+              <option value="frasco">Frascos</option>
+              <option value="caja">Cajas</option>
+              <option value="sobre">Sobres</option>
+              <option value="ampolla">Ampollas</option>
+              <option value="galón">Galones</option>
+              <option value="bolsa">Bolsas</option>
+            </select></div>
+          <div class="campo" id="campoContenido" style="display:none;"><label id="etqContenido">Contenido de cada una</label><input type="number" id="prodContenido" min="0" step="any" placeholder="Ej: 500"></div>
           <div class="campo"><label>Descripción (opcional)</label><input type="text" id="prodDescripcion" placeholder="Ej: Alimento para etapa inicial"></div>
         </div>
         <div class="campo">
@@ -782,9 +792,23 @@
         <div id="contenidoCalendarioManejo"></div>
       </div>
 
+      <div class="panel" id="panelEconomiaLote" style="display:none;">
+        <div class="panel-header-con-boton">
+          <h3>Costos, ventas y rentabilidad</h3>
+          <div class="botones-fila" style="margin-top:0;">
+            <button onclick="abrirFormEconomia('venta')">+ Registrar venta</button>
+            <button class="btn-secundario" onclick="abrirFormEconomia('costo')">+ Registrar costo</button>
+          </div>
+        </div>
+        <div class="sub">El costo de las aves, del alimento y de las medicinas se calcula solo (precio por ave e inventario). Aquí agregas los demás costos y las ventas.</div>
+        <div id="economiaKpis" class="kpis"></div>
+        <div id="economiaForm"></div>
+        <div id="economiaDetalle"></div>
+      </div>
+
       <div class="panel" id="panelFinalizarSimple">
         <h3>Finalizar lote</h3>
-        <div class="sub">Cierra el ciclo por completo: ya no se podrá capturar ni editar nada de este lote.</div>
+        <div class="sub">Cierra el ciclo por completo y guarda su liquidación (costos, ventas y rentabilidad) en el historial del galpón. Ya no se podrá capturar ni editar nada de este lote.</div>
         <button onclick="finalizarLote()" class="btn-peligro">Finalizar lote</button>
       </div>
     </div>
