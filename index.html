@@ -124,10 +124,8 @@
 
   <header class="topbar">
     <div>
-      <div id="contenedorGranja"><h2>Granja Los Tíos</h2></div>
-      <div class="empresa" id="infoLote">
-        Galpón 4, Lado A · Lote 4 (reproductor) · Nacimiento 2019-09-26 · Aves inicial: 4,940 H + 490 M · <b>Semana <span class="semana-num">36</span></b>
-      </div>
+      <div id="contenedorGranja"><h2></h2></div>
+      <div class="empresa" id="infoLote"></div>
     </div>
          <!-- <div class="topbar-controles">
         <label id="labelGalponAsignado" class="label-inline" style="display:none;">Simular galponero:
@@ -151,7 +149,7 @@
   <!-- TAB DASHBOARD -->
   <section id="tab-dashboard" class="tab-content active">
     <div class="panel" id="panelResumenDashboard">
-      <h3>Resumen — <span id="nombreGranjaDashboard">Granja Los Tíos</span></h3>
+      <h3>Resumen — <span id="nombreGranjaDashboard"></span></h3>
       <div class="sub">Un vistazo rápido de cada galpón. Haz clic en uno para ver el detalle completo.</div>
       <div id="gridResumenDashboard" class="grid-cards"></div>
     </div>
@@ -359,7 +357,7 @@
     </div>
 
     <div class="panel" id="panelNuevoUsuario" style="display:none; max-width:460px;">
-      <h3>Agregar usuario</h3>
+      <h3 id="tituloUsuario">Agregar usuario</h3>
       <form onsubmit="event.preventDefault(); guardarUsuario();">
         <div class="fila-campos">
           <div class="campo"><label>Nombre</label><input type="text" id="uNombre" placeholder="Ej: Juan Pérez"></div>
@@ -372,16 +370,15 @@
             </select>
           </div>
         </div>
-        <div class="fila-campos">
-          <div class="campo"><label>Granja</label>
-            <select id="uGranja" onchange="actualizarGalponesUsuario()"></select>
-          </div>
-          <div class="campo" id="campoGalponUsuario">
-            <label>Galpón asignado</label>
-            <select id="uGalpon"></select>
-          </div>
+        <div class="campo" id="campoGalponUsuario">
+          <label>Galpones que atiende (puede ser más de uno)</label>
+          <div id="uGalpones"></div>
         </div>
-        <button type="submit">Guardar usuario</button>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button type="submit">Guardar usuario</button>
+          <button type="button" class="btn-secundario" onclick="document.getElementById('panelNuevoUsuario').style.display='none'">Cancelar</button>
+          <button type="button" class="btn-peligro" id="btnQuitarAcceso" style="display:none;" onclick="quitarAccesoUsuario()">Quitar acceso</button>
+        </div>
       </form>
     </div>
 
