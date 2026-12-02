@@ -122,13 +122,10 @@
           </select>
         </label>
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
-        
-        <!-- AGREGA EL BOTÓN DE CERRAR SESIÓN AQUÍ -->
+    <div class="topbar-controles">
         <button onclick="cerrarSesion()" style="background: #E53935; color: white; padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: none; cursor: pointer;">
           Cerrar Sesión
         </button>
-      </div> <!-- Este es el cierre del topbar-controles (antes línea 125) -->
-
     </div>
   </header>
 
@@ -268,6 +265,7 @@
       <form onsubmit="event.preventDefault(); guardarUsuario();">
         <div class="fila-campos">
           <div class="campo"><label>Nombre</label><input type="text" id="uNombre" placeholder="Ej: Juan Pérez"></div>
+          <div class="campo"><label>Correo (el mismo de su cuenta de acceso)</label><input type="email" id="uEmail" placeholder="ejemplo@correo.com"></div>
           <div class="campo"><label>Rol</label>
             <select id="uRol" onchange="actualizarCamposUsuario()">
               <option value="admin">Administrador</option>
@@ -345,6 +343,15 @@
           <button type="button" class="btn-secundario" onclick="document.getElementById('panelNuevaRaza').style.display='none'">Cancelar</button>
         </div>
       </form>
+    </div>
+
+    <div class="panel" id="panelBitacora">
+      <div class="panel-header-con-boton">
+        <h3>Bitácora de cambios</h3>
+        <button class="btn-secundario" onclick="cargarBitacora()">Actualizar</button>
+      </div>
+      <div class="sub">Ediciones hechas por supervisores y administradores (últimos 200 movimientos) — solo administradores</div>
+      <div class="tabla-scroll" id="contenidoBitacora"><div class="sub">Cargando...</div></div>
     </div>
   </section>
 
@@ -518,16 +525,6 @@
   </div>
 
   <!-- ENCABEZADO Y LISTA (ESTO SE QUEDA SIEMPRE VISIBLE) -->
-  <div id="encabezadoListaConsumo" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
-    <span>Balanceado</span>
-    <span style="padding-right: 40px;">Cantidad</span>
-  </div>
-
-  <div id="listaConsumosTactil"></div>
-
-</div>
-
-  <!-- ZONA 2: Encabezado y Lista (ESTO SE QUEDA VISIBLE SIEMPRE) -->
   <div id="encabezadoListaConsumo" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
     <span>Balanceado</span>
     <span style="padding-right: 40px;">Cantidad</span>

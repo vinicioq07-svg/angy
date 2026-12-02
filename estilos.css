@@ -1780,14 +1780,7 @@ body.modo-galponero .vista-tactil {
   max-width: 100% !important;
   box-sizing: border-box !important;
 }
-  // Bloqueo visual forzado para el prototipo
-  const contenedorInputs = document.getElementById('vistaGalponeroTactil');
-  if (yaGuardado) {
-    contenedorInputs.classList.add('input-bloqueado');
-  } else {
-    contenedorInputs.classList.remove('input-bloqueado');
-  }
-  /* Forzar a que la pestaña de medicación se quede dentro de la tarjeta */
+/* Forzar a que la pestaña de medicación se quede dentro de la tarjeta */
 #tareaMedicacion {
   width: 100% !important;
   max-width: 600px !important; /* El mismo ancho de la tarjeta principal */

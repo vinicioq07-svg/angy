@@ -18,7 +18,7 @@ let _razaEnEdicion = null;
 let chartsDetalleActivos = [];
 let _semanaExpandida = null;
 let _vistaSemanaActual = {};
-let _chartError = window._chartError || false;
+let _chartError = window._chartError || typeof Chart === 'undefined';
 
 const diasSemana = ['Sáb 06','Dom 07','Lun 08','Mar 09','Mié 10','Jue 11','Vie 12'];
 // INICIALIZACIÓN DE SUPABASE
@@ -71,16 +71,105 @@ let granjas = [];
 let galpones = [];
 let lotes = [];
 let granjaActual = null;
+let razasDB = [];            // [{id, nombre, tipo_crianza, guia_semanas, plan_manejo}]
+let usuarioActualEmail = null;
 
-registrosSimple[6] = {
-  '2026-07-17': { mort:5, salida:0, ing:100, cons:5, peso:null, medicinas: [{nombre:'Vitamina AD3E', cantidad:1000}] },
-  '2026-07-18': { mort:5, salida:0, ing:0, cons:6, peso:52, medicinas: [] },
-  '2026-07-19': { mort:3, salida:0, ing:0, cons:7, peso:null, medicinas: [] },
-  '2026-07-20': { mort:6, salida:0, ing:0, cons:8, peso:62, medicinas: [] },
-  '2026-07-21': { mort:0, salida:0, ing:0, cons:9, peso:null, medicinas: [] },
-  '2026-07-22': { mort:0, salida:0, ing:0, cons:9, peso:null, medicinas: [] },
-  '2026-07-23': { mort:0, salida:0, ing:0, cons:9, peso:null, medicinas: [] },
-};
+// ============================================================
+//  UTILIDADES GENERALES
+// ============================================================
+// Escapa texto antes de meterlo en innerHTML (evita que un nombre con < > rompa o inyecte código)
+function esc(v){
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+
+function esStaff(){ return rolActual === 'admin' || rolActual === 'supervisor'; }
+
+function num(v){ const n = parseFloat(v); return isNaN(n) ? 0 : n; }
+
+// Convierte una fila de registros_diarios (con sus consumos y medicinas) al formato que usa la app
+function mapearRegistro(reg){
+  const consumos = (reg.registros_consumos || []).map(c => ({
+    producto_id: c.producto_id,
+    nombre: c.productos ? c.productos.nombre : 'Desconocido',
+    cantidad: num(c.cantidad)
+  }));
+  const medicinas = (reg.medicinas_aplicadas || []).map(m => ({
+    producto_id: m.producto_id,
+    nombre: m.productos ? m.productos.nombre : 'Desconocido',
+    cantidad: num(m.cantidad)
+  }));
+  // El consumo total sale del detalle por producto; si no hay detalle, de las columnas antiguas
+  const totalDetalle = consumos.reduce((s, c) => s + c.cantidad, 0);
+  const cons = consumos.length ? totalDetalle : num(reg.consumo_alimento_a) + num(reg.consumo_alimento_b);
+  const mortH = reg.mortalidad_h || 0, mortM = reg.mortalidad_m || 0;
+  return {
+    mort: mortH + mortM, mortH, mortM,
+    salida: reg.salida_venta || 0,
+    ing: num(reg.ingreso_alimento_kg),
+    cons,
+    peso: reg.peso_promedio_g,
+    tempMin: reg.temp_min_c,
+    tempMax: reg.temp_max_c,
+    humedad: reg.humedad_pct,
+    postura: (reg.huevo_comercial || 0) + (reg.huevo_fertil || 0) + (reg.huevo_extra || 0) + (reg.huevo_roto || 0),
+    huevoComercial: reg.huevo_comercial || 0,
+    huevoFertil: reg.huevo_fertil || 0,
+    huevoExtra: reg.huevo_extra || 0,
+    huevoRoto: reg.huevo_roto || 0,
+    consumos, medicinas
+  };
+}
+
+const SELECT_REGISTRO = `*,
+  registros_consumos ( producto_id, cantidad, productos(nombre) ),
+  medicinas_aplicadas ( producto_id, cantidad, productos(nombre) )`;
+
+// ¿El error es por falta de internet (y vale la pena reintentar luego)?
+function esErrorDeRed(err){
+  if (!navigator.onLine) return true;
+  const msg = String((err && (err.message || err)) || '').toLowerCase();
+  return msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('network request failed') || msg.includes('load failed');
+}
+
+// Traduce los errores de la base de datos a mensajes claros
+function mensajeError(err){
+  const msg = String((err && err.message) || err || '');
+  const m = msg.match(/(YA_GUARDADO|SIN_PERMISO|DATOS_INVALIDOS|LOTE_FINALIZADO):\s*(.*)/);
+  if (m) return m[2];
+  if (msg.includes('row-level security')) return 'No tienes permiso para esta acción.';
+  return msg || 'Error desconocido';
+}
+
+// Guarda un día completo en la nube mediante la función segura de la base de datos
+async function guardarDiaEnNube(registro, consumos, medicinas){
+  const { data, error } = await supabaseClient.rpc('guardar_registro_dia', {
+    p_registro: registro,
+    p_consumos: consumos,
+    p_medicinas: medicinas
+  });
+  if (error) throw error;
+  return data;
+}
+
+// Copia local de los datos para poder abrir la app sin internet
+function guardarCacheLocal(){
+  try {
+    localStorage.setItem('angy_cache_datos', JSON.stringify({
+      email: usuarioActualEmail, granjas, galpones, lotes, productosDisponibles, razasDB, registrosSimple
+    }));
+  } catch (e) { console.warn('No se pudo guardar la copia local', e); }
+}
+
+function leerCacheLocal(){
+  try {
+    const c = JSON.parse(localStorage.getItem('angy_cache_datos') || 'null');
+    if (!c || c.email !== usuarioActualEmail) return false;
+    granjas = c.granjas || []; galpones = c.galpones || []; lotes = c.lotes || [];
+    productosDisponibles = c.productosDisponibles || []; razasDB = c.razasDB || [];
+    Object.assign(registrosSimple, c.registrosSimple || {});
+    return true;
+  } catch (e) { return false; }
+}
 
 const nombresTipo = { 
   engorde:'Engorde', 
@@ -183,10 +272,7 @@ const guiasRaza = {
   },
 };
 
-const usuarios = [
-  { id:1, nombre:'Admin Demo', rol:'admin', granjaId:null, galponId:null },
-  { id:2, nombre:'Carlos (galponero)', rol:'galponero', granjaId:1, galponId:1 },
-];
+let usuarios = [];   // se llena desde Supabase (solo para el administrador)
 
 // ============================================================
 //  SISTEMA DE TOAST
@@ -267,7 +353,7 @@ function esFuturo(fecha){
 }
 
 function opcionesCatalogoMedicinas(seleccionado){
-  return catalogoMedicinas.map(p => `<option value="${p}" ${p===seleccionado?'selected':''}>${p}</option>`).join('')
+  return catalogoMedicinas.map(p => `<option value="${esc(p)}" ${p===seleccionado?'selected':''}>${esc(p)}</option>`).join('')
     + `<option value="__otra__">+ Agregar producto nuevo...</option>`;
 }
 
@@ -279,10 +365,7 @@ function agregarProductoAlCatalogo(nombre){
 }
 
 function obtenerMortalidadSerie(lote){
-  if (lote.tipo === 'reproductora'){
-    const datos = semanas[lote.semana];
-    return datos ? datos.dias.filter(d=>d.estado==='guardado').map(d => d.mortH + d.mortM) : [];
-  } else if (esFechaCalculable(lote.fechaIngreso)){
+  if (esFechaCalculable(lote.fechaIngreso)){
     const entradas = registrosSimple[lote.id] || {};
     return Object.keys(entradas).sort().map(k => entradas[k].mort);
   } else {
@@ -499,12 +582,7 @@ function volverAResumenDashboard(){
 }
 
 function aplicarRol(){
-  // Obtenemos el rol del selector o de la sesión actual
-  const selectorRol = document.getElementById('selectorRol');
-  if (selectorRol && selectorRol.value) {
-    rolActual = selectorRol.value;
-  }
-  
+  // El rol SOLO viene de la sesión (tabla usuarios); nunca de un selector en pantalla
   const esAdmin = rolActual === 'admin';
   const esSupervisor = rolActual === 'supervisor';
   const esGalponero = rolActual === 'galponero';
@@ -526,7 +604,7 @@ function aplicarRol(){
   if (labelSimular) labelSimular.style.display = 'none'; // Lo ocultamos para todos en producción
 
   // ESCUDO 2: Si es galponero y está en la pantalla de configuración, lo pateamos al Dashboard
-  if (esGalponero && document.getElementById('tab-config').classList.contains('active')) {
+  if (!esAdmin && document.getElementById('tab-config').classList.contains('active')) {
     mostrarTab('dashboard', document.querySelector('.nav-item[data-tab="dashboard"]'));
   }
 
@@ -578,14 +656,14 @@ function actualizarSelectorGranja(){
     return;
   }
   if (rolActual === 'galponero' || granjas.length <= 1){
-    cont.innerHTML = `<h2>${granjaActual.nombre}</h2>`;
+    cont.innerHTML = `<h2>${esc(granjaActual.nombre)}</h2>`;
   } else {
     cont.innerHTML = `<div style="position:relative; display:inline-block;">
       <select id="selectorGranja" onchange="seleccionarGranja(parseInt(this.value))"
         style="appearance:none; -webkit-appearance:none; font-family:'Fraunces',serif; font-size:22px; font-weight:600;
         color:var(--texto); border:1px solid var(--borde); background:var(--blanco); border-radius:8px;
         padding:8px 40px 8px 14px; width:auto; cursor:pointer;">
-        ${granjas.map(g => `<option value="${g.id}" ${g.id===granjaActual.id?'selected':''}>${g.nombre}</option>`).join('')}
+        ${granjas.map(g => `<option value="${g.id}" ${g.id===granjaActual.id?'selected':''}>${esc(g.nombre)}</option>`).join('')}
       </select>
     </div>`;
   }
@@ -613,22 +691,22 @@ function renderGridGalpones(){
     if (lote){
       const aves = lote.tipo === 'reproductora' ? `${lote.numInicialH.toLocaleString('es')} H + ${lote.numInicialM.toLocaleString('es')} M` : lote.numInicial.toLocaleString('es');
       
-      // Ocultamos la alerta para el galponero (o la dejamos, pero sin que vea cosas de admin)
-      const alertas = rolActual === 'admin' ? evaluarAlertasLote(lote, obtenerMortalidadSerie(lote)) : [];
-      const badgeAlerta = alertas.length ? `<span class="badge-alerta" title="${alertas.join(' | ')}">⚠ Revisar (${alertas.length})</span>` : '';
-      
-      div.innerHTML = `<h4>${galpon.nombre} ${badgeAlerta}</h4>
-        <div class="sub"><span class="pill ${lote.tipo}">${nombresTipo[lote.tipo]}</span> · Lote ${lote.numero}</div>
-        <div class="sub">Raza: ${lote.raza}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
+      // Las alertas las ven administrador y supervisor
+      const alertas = esStaff() ? evaluarAlertasLote(lote, obtenerMortalidadSerie(lote)) : [];
+      const badgeAlerta = alertas.length ? `<span class="badge-alerta" title="${esc(alertas.join(' | '))}">⚠ Revisar (${alertas.length})</span>` : '';
+
+      div.innerHTML = `<h4>${esc(galpon.nombre)} ${badgeAlerta}</h4>
+        <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Lote ${lote.numero}</div>
+        <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
         <button onclick="seleccionarLote(${lote.id})">Ir a registros →</button>`;
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
       if (rolActual === 'admin') {
-        div.innerHTML = `<h4>${galpon.nombre}</h4>
+        div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="sub">Sin lote activo</div>
           <button id="btnNuevoLote-${galpon.id}" class="btn-nuevo-lote" onclick="toggleFormNuevoLote(${galpon.id})">+ Iniciar nuevo lote</button>`;
       } else {
-        div.innerHTML = `<h4>${galpon.nombre}</h4>
+        div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="sub">Este galpón no tiene un lote vigente.</div>`;
       }
     }
@@ -674,92 +752,75 @@ function verHistorialGalpon(galponId){
   document.getElementById('panelLotesCerrados').style.display = 'block';
 }
 
-function verDetalleLoteCerrado(id){
-  if (rolActual !== 'admin') return;
+async function verDetalleLoteCerrado(id){
+  if (!esStaff()) return;
   const g = lotes.find(x => x.id === id);
+  if (!g) return;
   const galpon = galponDeLote(g);
+  await cargarRegistrosDelLote(id);
   
   // Título dinámico
-  document.getElementById('tituloDetalleCerrado').textContent = `${galpon.nombre} · Lote ${g.numero} · ${nombresTipo[g.tipo]} · Raza: ${g.raza}`;
+  document.getElementById('tituloDetalleCerrado').textContent = `${galpon ? galpon.nombre : ''} · Lote ${g.numero} · ${nombresTipo[g.tipo] || g.tipo} · Raza: ${g.raza}`;
   
   let filas = '';
-
-  // --- CASO REPRODUCTORA (usa el modelo de semanas viejas) ---
-  if (g.tipo === 'reproductora'){
-    // Buscamos todas las semanas que tenga ese lote (en el prototipo solo guardamos la 36, pero acá dejamos la lógica)
-    const datos = semanas[g.semanaFinal] || semanas[36];
-    if (!datos){ 
-      filas = '<div class="sub">No hay datos capturados para este lote.</div>'; 
-    } else {
-      let saldoH = datos.saldoHInicial, saldoM = datos.saldoMInicial;
-      filas = `<div class="tabla-scroll"><table class="tabla-semana">
-        <tr><th>Día</th><th>Fecha</th><th>Mort. H</th><th>Saldo H</th><th>Mort. M</th><th>Saldo M</th><th>Fértil</th><th>Comercial</th></tr>`;
-      datos.dias.forEach((d,i) => {
-        if (d.estado !== 'guardado') return;
-        saldoH -= d.mortH + (d.salidaH||0); 
-        saldoM -= d.mortM + (d.salidaM||0);
-        const fechaTxt = esFechaCalculable(g.fechaIngreso) ? formatearFechaCorta(fechaDelDia(g.fechaIngreso, g.semanaFinal || 36, i)) : diasSemana[i];
-        filas += `<tr>
-          <td>${fechaTxt}</td>
-          <td>Día ${i+1}</td>
-          <td>${d.mortH}</td><td>${saldoH.toLocaleString('es')}</td>
-          <td>${d.mortM}</td><td>${saldoM.toLocaleString('es')}</td>
-          <td>${d.fer}</td><td>${d.com}</td>
-        </tr>`;
-      });
-      filas += '</table></div>';
-    }
-  } 
-  // --- CASO ENGORDE / PONEDORA (usa registrosSimple con fechas ISO) ---
-  else if (esFechaCalculable(g.fechaIngreso)){
-    const entradas = registrosSimple[g.id] || {};
-    const claves = Object.keys(entradas).sort(); // Ordena por fecha
+  const entradas = registrosSimple[g.id] || {};
+  const claves = Object.keys(entradas).sort(); // Ordena por fecha
+  
+  if (claves.length === 0){ 
+    filas = '<div class="sub">No hay datos capturados para este lote.</div>'; 
+  } else {
+    let saldo = g.numInicial;
+    const conHuevos = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+    filas = `<div class="tabla-scroll"><table class="tabla-semana">
+      <tr>
+        <th>Fecha</th><th>Mort.</th><th>Salida</th><th>Saldo aves</th>
+        <th>Ing. alim</th><th>Cons. alim</th><th>Peso (g)</th>${conHuevos ? '<th>Postura</th>' : ''}<th>Medicinas</th>
+      </tr>`;
     
-    if (claves.length === 0){ 
-      filas = '<div class="sub">No hay datos capturados para este lote.</div>'; 
-    } else {
-      let saldo = g.numInicial;
-      // Cabecera de la tabla
-      filas = `<div class="tabla-scroll"><table class="tabla-semana">
-        <tr>
-          <th>Fecha</th><th>Mort.</th><th>Salida</th><th>Saldo aves</th>
-          <th>Ing. alim</th><th>Cons. alim</th><th>Peso (g)</th><th>Medicinas</th>
-        </tr>`;
+    claves.forEach(key => {
+      const d = entradas[key];
+      saldo -= d.mort + (d.salida||0);
       
-      // Recorremos TODOS los días guardados
-      claves.forEach(key => {
-        const d = entradas[key];
-        saldo -= d.mort + (d.salida||0);
-        
-        let medHtml = '—';
-        if (d.medicinas && d.medicinas.length) {
-          medHtml = d.medicinas.map(m => `<span class="med-tag">${m.nombre} <span class="med-cant">${m.cantidad||0}</span></span>`).join(' ');
-        }
+      let medHtml = '—';
+      if (d.medicinas && d.medicinas.length) {
+        medHtml = d.medicinas.map(m => `<span class="med-tag">${esc(m.nombre)} <span class="med-cant">${m.cantidad||0}</span></span>`).join(' ');
+      }
 
-        filas += `<tr>
-          <td>${formatearFechaCorta(new Date(key+'T00:00:00'))}</td>
-          <td>${d.mort}</td>
-          <td>${d.salida||0}</td>
-          <td>${saldo.toLocaleString('es')}</td>
-          <td>${d.ing||0} kg</td>
-          <td>${d.cons||0} kg</td>
-          <td>${d.peso != null ? d.peso+' g' : '—'}</td>
-          <td>${medHtml}</td>
-        </tr>`;
-      });
-      filas += '</table></div>';
-    }
+      filas += `<tr>
+        <td>${formatearFechaCorta(new Date(key+'T00:00:00'))}</td>
+        <td>${d.mort}</td>
+        <td>${d.salida||0}</td>
+        <td>${saldo.toLocaleString('es')}</td>
+        <td>${d.ing||0} kg</td>
+        <td>${d.cons||0} kg</td>
+        <td>${d.peso != null ? d.peso+' g' : '—'}</td>
+        ${conHuevos ? `<td>${d.postura||0}</td>` : ''}
+        <td>${medHtml}</td>
+      </tr>`;
+    });
+    filas += '</table></div>';
   }
 
   document.getElementById('contenidoDetalleCerrado').innerHTML = filas;
   document.getElementById('panelDetalleCerrado').style.display = 'block';
 }
 
-function finalizarLote(){
-  if (!loteActual) return;
+async function finalizarLote(){
+  if (!loteActual || rolActual !== 'admin') return;
   if (!confirm('¿Finalizar este lote? Ya no se podrá capturar ni editar nada más.')) return;
+  // Semana guardada en base 0 (la pantalla le suma 1 al mostrarla)
+  const semanaFinal = calcularSemanaDesdeIngreso(loteActual.fechaIngreso);
+  const { error } = await supabaseClient
+    .from('lotes')
+    .update({ finalizado: true, semana_final: semanaFinal })
+    .eq('id', loteActual.id);
+  if (error){
+    console.error(error);
+    mostrarToast('No se pudo finalizar el lote: ' + mensajeError(error), 'error');
+    return;
+  }
   loteActual.finalizado = true;
-  loteActual.semanaFinal = semanaActual;
+  loteActual.semanaFinal = semanaFinal;
   renderGridGalpones();
   volverAGalpones();
   mostrarToast('Lote finalizado. Pasó al historial de este galpón.', 'exito');
@@ -769,76 +830,35 @@ function finalizarLote(){
 // ============================================================
 async function cargarRegistrosDelLote(loteId) {
   try {
-    // 1. Traemos el registro diario CON sus relaciones (consumos y medicinas)
     const { data, error } = await supabaseClient
       .from('registros_diarios')
-      .select(`
-        *,
-        registros_consumos ( producto_id, cantidad, productos(nombre) ),
-        medicinas_aplicadas ( producto_id, cantidad, productos(nombre) )
-      `)
+      .select(SELECT_REGISTRO)
       .eq('lote_id', loteId);
 
     if (error) throw error;
 
-    // 2. Vaciamos los datos viejos del lote
     registrosSimple[loteId] = {};
-
-    // 3. Formateamos los datos
-    data.forEach(reg => {
-      // Formateamos los consumos
-      const consumos = (reg.registros_consumos || []).map(c => ({
-        nombre: c.productos ? c.productos.nombre : 'Desconocido',
-        cantidad: c.cantidad
-      }));
-
-      // Formateamos las medicinas
-      const medicinas = (reg.medicinas_aplicadas || []).map(m => ({
-        nombre: m.productos ? m.productos.nombre : 'Desconocido',
-        cantidad: m.cantidad
-      }));
-
-      // 🔥 NUEVO: Calculamos el total de consumo sumando los productos
-      const totalConsumoDia = consumos.reduce((sum, c) => sum + c.cantidad, 0);
-
-      registrosSimple[loteId][reg.fecha] = {
-        mort: (reg.mortalidad_h || 0) + (reg.mortalidad_m || 0),
-        mortH: reg.mortalidad_h || 0,
-        mortM: reg.mortalidad_m || 0,
-        salida: reg.salida_venta || 0, // También agregamos la salida que faltaba
-        cons: totalConsumoDia,         // <-- Agregamos el total para que el Admin lo vea
-        peso: reg.peso_promedio_g,
-        tempMax: reg.temp_max_c,
-        humedad: reg.humedad_pct,
-        postura: (reg.huevo_comercial || 0) + (reg.huevo_fertil || 0) + (reg.huevo_extra || 0) + (reg.huevo_roto || 0),
-        huevoComercial: reg.huevo_comercial || 0,
-        huevoFertil: reg.huevo_fertil || 0,
-        huevoExtra: reg.huevo_extra || 0,
-        huevoRoto: reg.huevo_roto || 0,
-        consumos: consumos,   
-        medicinas: medicinas  
-      };
-    });
-
-    console.log(`✅ Registros cargados para el lote ${loteId}:`, registrosSimple[loteId]);
-
+    data.forEach(reg => { registrosSimple[loteId][reg.fecha] = mapearRegistro(reg); });
+    guardarCacheLocal();
   } catch (err) {
     console.error("❌ Error al cargar registros del lote:", err);
-    mostrarToast('Error al cargar el historial del lote.', 'error');
+    // Sin internet seguimos con la copia local que ya teníamos
+    if (!esErrorDeRed(err)) mostrarToast('Error al cargar el historial del lote.', 'error');
   }
 }
 async function seleccionarLote(id){
   const g = lotes.find(x => x.id === id);
+  if (!g) return;
   const galpon = galponDeLote(g);
 
   if (g.finalizado){
-    if (rolActual === 'admin') verDetalleLoteCerrado(id);
+    if (esStaff()) verDetalleLoteCerrado(id);
     return;
   }
-// 🔥 NUEVA LÍNEA: Traemos los datos reales de la nube antes de mostrar la pantalla
+  // Traemos los datos reales de la nube antes de mostrar la pantalla
   await cargarRegistrosDelLote(id);
   loteActual = g;
-  semanaActual = semanaDeGalpon(g);
+  semanaActual = semanaDeGalpon(g);   // ya viene contada desde 1
   actualizarEncabezados();
 
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -850,13 +870,14 @@ async function seleccionarLote(id){
   document.getElementById('modoSimple').style.display = 'block';
 
   const aves = esRepro ? `${g.numInicialH.toLocaleString('es')} H + ${g.numInicialM.toLocaleString('es')} M` : `${g.numInicial.toLocaleString('es')} aves`;
-  const offsetSemana = esFechaCalculable(g.fechaIngreso) ? 1 : 0;
-  document.getElementById('infoLote').innerHTML = `${galpon.nombre} · Lote ${g.numero} · ${nombresTipo[g.tipo]} · Raza: ${g.raza} · Ingreso: ${g.fechaIngreso} · Aves inicial: ${aves} · <b>Semana <span class="semana-num">${semanaActual + offsetSemana}</span></b>`;
+  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(nombresTipo[g.tipo] || g.tipo)} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
 
   // --- LÓGICA PARA MOSTRAR U OCULTAR LA VISTA TÁCTIL ---
   const vistaTactil = document.getElementById('vistaGalponeroTactil');
   const contenedorBotones = document.getElementById('botonesAccionTactil');
   const tablaSemanas = document.getElementById('semanasContainer');
+
+  document.getElementById('loteNombreTituloSimple').textContent = `${galpon.nombre} — Lote ${g.numero} (${nombresTipo[g.tipo] || g.tipo})`;
 
   if (rolActual === 'galponero') {
     if (tablaSemanas) tablaSemanas.style.display = 'none';
@@ -866,32 +887,15 @@ async function seleccionarLote(id){
     if (vistaTactil) vistaTactil.style.display = 'none';
     if (contenedorBotones) contenedorBotones.style.display = 'none';
     if (tablaSemanas) tablaSemanas.style.display = 'block';
+    // La misma tabla tipo papel para engorde, ponedora y reproductora
+    renderizarSemanas();
   }
-
-  // Aseguramos que si es reproductora, el título de la vista simple se actualice
-  if (esRepro) {
-    document.getElementById('loteNombreTituloSimple').textContent = `${galpon.nombre} — Lote ${g.numero} (${nombresTipo[g.tipo]})`;
-    renderizarSemana(); // La tabla de papel para el admin
-  } else {
-    document.getElementById('loteNombreTituloSimple').textContent = `${galpon.nombre} — Lote ${g.numero} (${nombresTipo[g.tipo]})`;
-    renderizarSemanas(); // La tabla de papel para engorde/ponedora
-  }
+  aplicarRol();
 }
-
-  //if (esRepro){
-    //document.getElementById('loteNombreTitulo').textContent = `${galpon.nombre} — Lote ${g.numero} (reproductor)`;
-    //renderizarSemana();//
-  //} else {
-    //document.getElementById('loteNombreTituloSimple').textContent = `${galpon.nombre} — Lote ${g.numero} (${nombresTipo[g.tipo]})`;
-    //renderizarSemanas();//
-  //}//
-
 
 function actualizarEncabezados(){
-  const offset = (loteActual && esFechaCalculable(loteActual.fechaIngreso)) ? 1 : 0;
-  document.querySelectorAll('.semana-num').forEach(el => el.textContent = semanaActual + offset);
+  document.querySelectorAll('.semana-num').forEach(el => el.textContent = semanaActual);
 }
-
 // ============================================================
 //  TOGGLES DE FORMULARIOS
 // ============================================================
@@ -902,13 +906,46 @@ function toggleFormNuevoGalpon(){
   document.getElementById('ngNombre').value = '';
 }
 
-function crearGalpon(){
+async function crearGalpon(){
+  if (rolActual !== 'admin' || !granjaActual) return;
   const nombre = document.getElementById('ngNombre').value.trim();
   if (!nombre){ mostrarToast('Ponle un nombre al galpón.', 'advertencia'); return; }
-  galpones.push({ id: Date.now(), granjaId: granjaActual.id, nombre });
+  const { data, error } = await supabaseClient
+    .from('galpones')
+    .insert([{ nombre, granja_id: granjaActual.id }])
+    .select()
+    .single();
+  if (error){
+    console.error(error);
+    mostrarToast('No se pudo crear el galpón: ' + mensajeError(error), 'error');
+    return;
+  }
+  galpones.push({ ...data, granjaId: data.granja_id });
   document.getElementById('panelNuevoGalpon').style.display = 'none';
   renderGridGalpones();
+  guardarCacheLocal();
   mostrarToast(`Galpón "${nombre}" agregado.`, 'exito');
+}
+
+// Devuelve el id de la raza en la base; si no existe, la crea (solo admin)
+async function obtenerOCrearRaza(nombre, tipo){
+  const existente = razasDB.find(r => r.nombre.toLowerCase() === nombre.toLowerCase());
+  if (existente) return existente.id;
+  const guia = guiasRaza[nombre];
+  const { data, error } = await supabaseClient
+    .from('razas')
+    .insert([{
+      nombre,
+      tipo_crianza: tipo,
+      guia_semanas: guia ? guia.semanas : null,
+      plan_manejo: guia ? guia.manejo : null
+    }])
+    .select()
+    .single();
+  if (error) throw error;
+  razasDB.push(data);
+  if (!guiasRaza[nombre]) guiasRaza[nombre] = { tipo, semanas: {}, manejo: [] };
+  return data.id;
 }
 
 function galponesDisponibles(){
@@ -919,7 +956,7 @@ function actualizarSelectRazas(){
   const tipo = document.getElementById('nlTipo').value;
   const select = document.getElementById('nlRaza');
   const razasDelTipo = Object.keys(guiasRaza).filter(nombre => guiasRaza[nombre].tipo === tipo);
-  select.innerHTML = razasDelTipo.map(r => `<option value="${r}">${r}</option>`).join('')
+  select.innerHTML = razasDelTipo.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('')
     + `<option value="__otra__">Otra raza...</option>`;
   document.getElementById('nlRazaOtra').style.display = 'none';
 }
@@ -982,48 +1019,44 @@ async function crearLote(){
   }
 
   // Obtenemos la Raza seleccionada
-  const razaSeleccionada = document.getElementById('nlRaza').value;
+  let razaSeleccionada = document.getElementById('nlRaza').value;
   if (razaSeleccionada === '__otra__') {
-    mostrarToast('Por favor, selecciona una raza de la lista para el prototipo.', 'advertencia');
-    return; // En el futuro, podríamos crear la raza al vuelo, pero por ahora pedimos que elijan una.
+    razaSeleccionada = document.getElementById('nlRazaOtra').value.trim();
+    if (!razaSeleccionada) { mostrarToast('Escribe el nombre de la raza nueva.', 'advertencia'); return; }
   }
+  if (!razaSeleccionada) { mostrarToast('Elige una raza.', 'advertencia'); return; }
 
   // Capturamos los números de aves
   let numH = 0, numM = 0;
   if (esRepro) {
-    numH = parseFloat(document.getElementById('nlNumHembras').value) || 0;
-    numM = parseFloat(document.getElementById('nlNumMachos').value) || 0;
+    numH = parseInt(document.getElementById('nlNumHembras').value) || 0;
+    numM = parseInt(document.getElementById('nlNumMachos').value) || 0;
   } else {
-    numH = parseFloat(document.getElementById('nlNumAves').value) || 0;
+    numH = parseInt(document.getElementById('nlNumAves').value) || 0;
   }
+  if (numH + numM <= 0) { mostrarToast('Ingresa el número de aves.', 'advertencia'); return; }
+  if (fechaIngreso > hoyISO()) { mostrarToast('La fecha de ingreso no puede ser futura.', 'advertencia'); return; }
 
-  // Calculamos el número de lote (cuántos lotes tiene ese galpón)
-  // Para el prototipo, simplemente le sumamos 1 al total de lotes actuales
-  const numeroLote = lotes.filter(l => l.galponId === galponId).length + 1;
+  const precioAve = parseFloat(document.getElementById(esRepro ? 'nlPrecioAveRepro' : 'nlPrecioAve').value);
 
-  // Buscamos el ID de la raza en Supabase
+  // Número de lote: el siguiente al mayor que tenga ese galpón
+  const numeroLote = lotes.filter(l => l.galponId === galponId).reduce((max, l) => Math.max(max, l.numero || 0), 0) + 1;
+
   try {
-    const { data: razaData, error: razaError } = await supabaseClient
-      .from('razas')
-      .select('id')
-      .eq('nombre', razaSeleccionada)
-      .single();
-      
-    if (razaError || !razaData) {
-      mostrarToast('Error: La raza no existe en la base de datos.', 'error');
-      return;
-    }
+    // Busca la raza en Supabase (o la crea si es nueva)
+    const razaId = await obtenerOCrearRaza(razaSeleccionada, tipo);
 
     // Insertamos el lote en Supabase
     const { data, error } = await supabaseClient
       .from('lotes')
       .insert([{
         galpon_id: galponId,
-        raza_id: razaData.id,
+        raza_id: razaId,
         numero_lote: numeroLote,
         fecha_ingreso: fechaIngreso,
         aves_iniciales_h: numH,
         aves_iniciales_m: numM,
+        precio_ave: isNaN(precioAve) ? null : precioAve,
         finalizado: false
       }])
       .select();
@@ -1044,7 +1077,7 @@ async function crearLote(){
 
   } catch (err) {
     console.error("Error creando lote:", err);
-    mostrarToast('No se pudo crear el lote en la nube. Revisá la consola.', 'error');
+    mostrarToast('No se pudo crear el lote: ' + mensajeError(err), 'error');
   }
 }
 
@@ -1377,7 +1410,7 @@ function renderizarSemanas() {
 }
 
 function renderSemanaTabla(container, dias, g) {
-  const esPonedora = g.tipo === 'ponedora';
+  const esPonedora = g.tipo === 'ponedora' || g.tipo === 'reproductora';
   let html = `
     <table class="tabla-semana">
       <tr>
@@ -1402,7 +1435,7 @@ function renderSemanaTabla(container, dias, g) {
       let medHtml = '—';
       if (d.data.medicinas && d.data.medicinas.length) {
         medHtml = d.data.medicinas.map(m => 
-          `<span class="med-tag">${m.nombre} <span class="med-cant">${m.cantidad||0}</span></span>`
+          `<span class="med-tag">${esc(m.nombre)} <span class="med-cant">${m.cantidad||0}</span></span>`
         ).join(' ');
       }
       const pct = esPonedora && d.saldoAcumulado > 0 ? ((d.data.postura/d.saldoAcumulado)*100).toFixed(1)+'%' : '—';
@@ -1414,7 +1447,7 @@ function renderSemanaTabla(container, dias, g) {
       if (d.data.consumos && d.data.consumos.length > 0) {
         // Si hay consumos en el array, mostramos el detalle
         consHtml = d.data.consumos.map(c => 
-          `<div style="font-size:11px;">${c.cantidad}kg ${c.nombre}</div>`
+          `<div style="font-size:11px;">${c.cantidad}kg ${esc(c.nombre)}</div>`
         ).join('');
         
         // Sumamos las cantidades para el total de la fila
@@ -1425,7 +1458,9 @@ function renderSemanaTabla(container, dias, g) {
         totalConsumoDia = d.data.cons;
       }
 
-      html += `<tr class="fila-bloqueada">
+      // Administrador y supervisor pueden abrir un día guardado para corregirlo (queda en la bitácora)
+      const editable = esStaff() ? ` style="cursor:pointer;" title="Clic para editar" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : '';
+      html += `<tr class="fila-bloqueada"${editable}>
         <td><span class="dia-label">☑ Día ${d.numDia}</span></td>
         <td>${d.fechaTxt}</td>
         <td>${d.data.mort}</td>
@@ -1480,7 +1515,7 @@ function renderSemanaTabla(container, dias, g) {
 }
 
 function renderSemanaTarjetas(container, dias, g) {
-  const esPonedora = g.tipo === 'ponedora';
+  const esPonedora = g.tipo === 'ponedora' || g.tipo === 'reproductora';
   let html = '<div class="registros-grid">';
   
   dias.forEach(d => {
@@ -1488,13 +1523,14 @@ function renderSemanaTarjetas(container, dias, g) {
       let medHtml = '—';
       if (d.data.medicinas && d.data.medicinas.length) {
         medHtml = d.data.medicinas.map(m => 
-          `<span class="med-tag">${m.nombre} <span class="cant">${m.cantidad||0}</span></span>`
+          `<span class="med-tag">${esc(m.nombre)} <span class="cant">${m.cantidad||0}</span></span>`
         ).join(' ');
       }
       const pct = esPonedora && d.saldoAcumulado > 0 ? ((d.data.postura/d.saldoAcumulado)*100).toFixed(1)+'%' : '—';
       
+      const editable = esStaff() ? ` style="cursor:pointer;" title="Clic para editar" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : '';
       html += `
-        <div class="registro-card">
+        <div class="registro-card"${editable}>
           <div class="card-header">
             <span class="dia">📌 Día ${d.numDia}</span>
             <span class="fecha">${d.fechaTxt}</span>
@@ -1621,6 +1657,7 @@ let _keyEditando = null;
 
 function abrirModalEdicion(numDia, key) {
   const g = loteActual;
+  if (!g || !esStaff()) return;   // el galponero usa su propia vista táctil
   _diaEditando = numDia;
   _keyEditando = key;
   _medicinasEditando = [];
@@ -1632,11 +1669,21 @@ function abrirModalEdicion(numDia, key) {
     cantidad: 0,
     sugerida: true
   }));
+
+  // Si el día ya tiene medicinas guardadas, se cargan para no perderlas al editar
+  const existentes = (registrosSimple[g.id] || {})[key];
+  if (existentes && existentes.medicinas && existentes.medicinas.length){
+    _medicinasEditando = _medicinasEditando.filter(s => !existentes.medicinas.some(m => m.nombre === s.nombre));
+    existentes.medicinas.forEach(m => {
+      if (!catalogoMedicinas.includes(m.nombre)) catalogoMedicinas.push(m.nombre);
+      _medicinasEditando.push({ nombre: m.nombre, cantidad: m.cantidad, sugerida: false });
+    });
+  }
   
   const modal = document.getElementById('modalEdicion');
   const titulo = document.getElementById('modalTitulo');
   
-  titulo.textContent = `✏️ Editando Día ${numDia}`;
+  titulo.textContent = existentes ? `✏️ Editando Día ${numDia} (ya guardado)` : `✏️ Registrando Día ${numDia}`;
   
   const esPonedora = g.tipo === 'ponedora';
   const guia = guiasRaza[g.raza];
@@ -1666,7 +1713,7 @@ function renderModalBody(g, esPonedora, badgePeso, datosExistentes) {
       medHtml += `
         <div class="sugerencia-medicina">
           <span class="badge-sugerencia">📋 Sugerida</span>
-          <span style="font-weight:500;">${med.nombre}</span>
+          <span style="font-weight:500;">${esc(med.nombre)}</span>
           <span style="font-size:10px; color:var(--texto-secundario);">(programada para este día)</span>
           <input type="number" class="med-cantidad" data-idx="${realIdx}" value="${med.cantidad || 0}" placeholder="Cant." min="0" step="0.01" onchange="guardarMedicinaValor(${realIdx}, 'cantidad', this.value)">
           <span class="med-label">unidad</span>
@@ -1695,15 +1742,17 @@ function renderModalBody(g, esPonedora, badgePeso, datosExistentes) {
     medHtml = `<div class="empty-med">No hay medicinas agregadas</div>`;
   }
   
-  const mortVal = datosExistentes ? datosExistentes.mort : 0;
-  const salidaVal = datosExistentes ? (datosExistentes.salida || 0) : 0;
-  const ingVal = datosExistentes ? (datosExistentes.ing || 0) : 0;
-  const consVal = datosExistentes ? (datosExistentes.cons || 0) : Math.round((g.numInicial || 0) * 0.005);
-  const pesoVal = datosExistentes && datosExistentes.peso ? datosExistentes.peso : '';
-  const posturaVal = datosExistentes ? (datosExistentes.postura || 0) : 0;
-  const tempMinVal = datosExistentes && datosExistentes.tempMin ? datosExistentes.tempMin : '';
-  const tempMaxVal = datosExistentes && datosExistentes.tempMax ? datosExistentes.tempMax : '';
-  const humedadVal = datosExistentes && datosExistentes.humedad ? datosExistentes.humedad : '';
+  // Si el usuario ya escribió algo (y se redibuja al agregar/quitar medicinas), se respeta lo escrito
+  const v = (campo, porDefecto) => (_valoresEditando[campo] !== undefined ? _valoresEditando[campo] : porDefecto);
+  const mortVal = v('editMort', datosExistentes ? datosExistentes.mort : 0);
+  const salidaVal = v('editSalida', datosExistentes ? (datosExistentes.salida || 0) : 0);
+  const ingVal = v('editIng', datosExistentes ? (datosExistentes.ing || 0) : 0);
+  const consVal = v('editCons', datosExistentes ? (datosExistentes.cons || 0) : Math.round((g.numInicial || 0) * 0.005));
+  const pesoVal = v('editPeso', datosExistentes && datosExistentes.peso ? datosExistentes.peso : '');
+  const posturaVal = v('editPostura', datosExistentes ? (datosExistentes.postura || 0) : 0);
+  const tempMinVal = v('climaMinModal', datosExistentes && datosExistentes.tempMin ? datosExistentes.tempMin : '');
+  const tempMaxVal = v('climaMaxModal', datosExistentes && datosExistentes.tempMax ? datosExistentes.tempMax : '');
+  const humedadVal = v('climaHumedadModal', datosExistentes && datosExistentes.humedad ? datosExistentes.humedad : '');
   
   body.innerHTML = `
     <div class="editando-grid">
@@ -1801,7 +1850,16 @@ function marcarNoSugerida(idx) {
   }
 }
 
+// Guarda lo que el usuario ya escribió en el modal antes de redibujarlo
+function capturarValoresModal(){
+  ['editMort','editSalida','editIng','editCons','editPeso','editPostura','climaMinModal','climaMaxModal','climaHumedadModal'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) _valoresEditando[id] = el.value;
+  });
+}
+
 function agregarMedicinaModal() {
+  capturarValoresModal();
   _medicinasEditando.push({ 
     nombre: catalogoMedicinas[0] || 'Vitamina AD3E', 
     cantidad: 0, 
@@ -1822,6 +1880,7 @@ function agregarMedicinaModal() {
 }
 
 function eliminarMedicinaModal(idx) {
+  capturarValoresModal();
   _medicinasEditando.splice(idx, 1);
   if (_diaEditando !== null) {
     const g = loteActual;
@@ -1836,18 +1895,25 @@ function eliminarMedicinaModal(idx) {
   }
 }
 
-function guardarEdicionModal() {
+async function guardarEdicionModal() {
   const g = loteActual;
   const key = _keyEditando;
+  if (!g || !key || !esStaff()) return;
   const entradas = registrosSimple[g.id] || (registrosSimple[g.id] = {});
+  const previo = entradas[key] || null;
   
-  const mort = parseFloat(document.getElementById('editMort')?.value) || 0;
-  const salida = parseFloat(document.getElementById('editSalida')?.value) || 0;
+  const mort = parseInt(document.getElementById('editMort')?.value) || 0;
+  const salida = parseInt(document.getElementById('editSalida')?.value) || 0;
   const ing = parseFloat(document.getElementById('editIng')?.value) || 0;
   const cons = parseFloat(document.getElementById('editCons')?.value) || 0;
-  const postura = parseFloat(document.getElementById('editPostura')?.value) || 0;
+  const posturaInput = document.getElementById('editPostura');
   const peso = parseFloat(document.getElementById('editPeso')?.value) || null;
   
+  if (mort < 0 || salida < 0 || ing < 0 || cons < 0){
+    mostrarToast('Los valores no pueden ser negativos.', 'advertencia');
+    return;
+  }
+
   const medicinas = [];
   const container = document.getElementById('modalBody');
   
@@ -1882,20 +1948,54 @@ function guardarEdicionModal() {
   const tempMin = parseFloat(document.getElementById('climaMinModal')?.value) || null;
   const tempMax = parseFloat(document.getElementById('climaMaxModal')?.value) || null;
   const humedad = parseFloat(document.getElementById('climaHumedadModal')?.value) || null;
-  
+
+  // Mortalidad: en reproductoras el modal maneja el total, así que se conservan los machos ya registrados
+  let mortH = mort, mortM = 0;
+  if (g.tipo === 'reproductora' && previo){
+    mortM = Math.min(previo.mortM || 0, mort);
+    mortH = mort - mortM;
+  }
+
   const registro = {
-    mort, salida, ing, cons,
-    postura, rotos: 0,
-    peso,
-    medicinas,
-    tempMin, tempMax, humedad
+    lote_id: g.id,
+    fecha: key,
+    mortalidad_h: mortH,
+    mortalidad_m: mortM,
+    salida_venta: salida,
+    ingreso_alimento_kg: ing,
+    peso_promedio_g: peso,
+    temp_min_c: tempMin,
+    temp_max_c: tempMax,
+    humedad_pct: humedad
   };
-  
-  entradas[key] = registro;
-  
-  cerrarModal();
-  renderizarSemanas();
-  mostrarToast(`Registro guardado (${medicinas.length} medicinas aplicadas).`, 'exito');
+  // Postura: en ponedora es huevo comercial (las reproductoras conservan su desglose)
+  if (g.tipo === 'ponedora' && posturaInput) registro.huevo_comercial = parseInt(posturaInput.value) || 0;
+
+  // Consumo de alimento: el detalle por producto se respeta
+  let consumos = null;   // null = no tocar el detalle existente
+  const detalle = previo && previo.consumos ? previo.consumos : [];
+  const totalDetalle = detalle.reduce((s, c) => s + c.cantidad, 0);
+  if (detalle.length === 0){
+    registro.consumo_alimento_a = cons;   // sin detalle: se guarda como total
+    registro.consumo_alimento_b = 0;
+  } else if (Math.abs(totalDetalle - cons) > 0.0001){
+    if (detalle.length === 1 && detalle[0].producto_id != null){
+      consumos = [{ producto_id: detalle[0].producto_id, cantidad: cons }];
+    } else {
+      mostrarToast('Este día tiene varios alimentos registrados; el consumo total no se cambió. El resto sí se guardará.', 'advertencia', 6000);
+    }
+  }
+
+  try {
+    await guardarDiaEnNube(registro, consumos, medicinas);
+    await cargarRegistrosDelLote(g.id);
+    cerrarModal();
+    renderizarSemanas();
+    mostrarToast(previo ? 'Cambios guardados (quedaron en la bitácora).' : `Registro guardado (${medicinas.length} medicinas aplicadas).`, 'exito');
+  } catch (err) {
+    console.error(err);
+    mostrarToast('No se pudo guardar: ' + mensajeError(err), 'error', 6000);
+  }
 }
 
 // ============================================================
@@ -1905,25 +2005,41 @@ function renderListaTiposCrianza(){
   const cont = document.getElementById('listaTiposCrianza');
   if (!cont) return;
   cont.innerHTML = tiposCrianza.map(t =>
-    `<span class="pill ${nombresTipo[t] ? t : 'engorde'}" style="margin:3px 6px 3px 0; display:inline-block;">${nombresTipo[t] || t}</span>`
+    `<span class="pill ${nombresTipo[t] && ['engorde','ponedora','reproductora'].includes(t) ? t : 'engorde'}" style="margin:3px 6px 3px 0; display:inline-block;">${esc(nombresTipo[t] || t)}</span>`
   ).join('');
   actualizarSelectTipos();
 }
 
+// Agrega a los selectores los tipos nuevos (los existentes se dejan tal cual)
 function actualizarSelectTipos(){
-  const select = document.getElementById('nlTipo');
-  if (!select) return;
-  const valorActual = select.value;
-  select.innerHTML = tiposCrianza.map(t => `<option value="${t}">${nombresTipo[t] || t}</option>`).join('');
-  if (tiposCrianza.includes(valorActual)) select.value = valorActual;
+  ['nlTipo', 'razaTipo'].forEach(idSelect => {
+    const select = document.getElementById(idSelect);
+    if (!select) return;
+    const presentes = [...select.options].map(o => o.value);
+    tiposCrianza.forEach(t => {
+      if (!presentes.includes(t)){
+        const opt = document.createElement('option');
+        opt.value = t;
+        opt.textContent = nombresTipo[t] || t;
+        select.appendChild(opt);
+      }
+    });
+  });
 }
 
-function agregarTipoCrianza(){
+async function agregarTipoCrianza(){
+  if (rolActual !== 'admin') return;
   const input = document.getElementById('nuevoTipoCrianza');
   const nombre = input.value.trim();
   if (!nombre) return;
-  const id = nombre.toLowerCase().replace(/[^a-z0-9]+/g,'-');
-  if (tiposCrianza.includes(id)){ mostrarToast('Ese tipo ya existe.', 'advertencia'); return; }
+  const id = nombre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g, '');
+  if (!id || tiposCrianza.includes(id)){ mostrarToast('Ese tipo ya existe.', 'advertencia'); return; }
+  const { error } = await supabaseClient.from('tipos_crianza').insert([{ id, nombre }]);
+  if (error){
+    console.error(error);
+    mostrarToast('No se pudo guardar el tipo: ' + mensajeError(error), 'error');
+    return;
+  }
   tiposCrianza.push(id);
   nombresTipo[id] = nombre;
   input.value = '';
@@ -1949,8 +2065,8 @@ function renderListaRazas(){
       const numManejo = (r.manejo || []).length;
       const nombreEscapado = nombre.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
       return `<div class="card-galpon" style="margin-bottom:10px;">
-        <h4>${nombre}</h4>
-        <div class="sub"><span class="pill ${r.tipo}">${nombresTipo[r.tipo] || r.tipo}</span></div>
+        <h4>${esc(nombre)}</h4>
+        <div class="sub"><span class="pill ${esc(r.tipo)}">${esc(nombresTipo[r.tipo] || r.tipo)}</span></div>
         <div class="sub">${numSemanas} semana(s) de guía · ${numManejo} aplicación(es) de manejo</div>
         <button class="btn-secundario" onclick="toggleFormNuevaRaza('${nombreEscapado}')">✏️ Editar</button>
       </div>`;
@@ -2047,7 +2163,8 @@ function agregarFilaManejo(){
   tabla.appendChild(tr);
 }
 
-function guardarNuevaRaza(){
+async function guardarNuevaRaza(){
+  if (rolActual !== 'admin') return;
   const nombre = document.getElementById('razaNombre').value.trim();
   const tipo = document.getElementById('razaTipo').value;
   if (!nombre){ mostrarToast('Ponle un nombre a la raza.', 'advertencia'); return; }
@@ -2076,6 +2193,24 @@ function guardarNuevaRaza(){
     manejoData.push({ diaVida, producto, dosis });
   });
   
+  // Guardar en Supabase (si la raza ya existe se actualiza; si no, se crea)
+  const nombreOriginal = _razaEnEdicion || nombre;
+  const existente = razasDB.find(r => r.nombre.toLowerCase() === nombreOriginal.toLowerCase())
+                 || razasDB.find(r => r.nombre.toLowerCase() === nombre.toLowerCase());
+  const filaRaza = { nombre, tipo_crianza: tipo, guia_semanas: semanasData, plan_manejo: manejoData };
+  const consulta = existente
+    ? supabaseClient.from('razas').update(filaRaza).eq('id', existente.id).select().single()
+    : supabaseClient.from('razas').insert([filaRaza]).select().single();
+  const { data, error } = await consulta;
+  if (error){
+    console.error(error);
+    mostrarToast('No se pudo guardar la raza: ' + mensajeError(error), 'error');
+    return;
+  }
+  if (existente) Object.assign(existente, data); else razasDB.push(data);
+  // Si se renombró, los lotes que la usan muestran el nombre nuevo
+  if (existente && nombreOriginal !== nombre) lotes.forEach(l => { if (l.raza === nombreOriginal) l.raza = nombre; });
+
   if (_razaEnEdicion && _razaEnEdicion !== nombre) delete guiasRaza[_razaEnEdicion];
   guiasRaza[nombre] = { tipo, semanas: semanasData, manejo: manejoData };
   
@@ -2088,28 +2223,52 @@ function guardarNuevaRaza(){
 // ============================================================
 //  USUARIOS
 // ============================================================
+// Carga los perfiles de usuario y sus galpones asignados (solo admin)
+async function cargarUsuarios(){
+  if (rolActual !== 'admin') return;
+  try {
+    const { data: dbUsuarios, error } = await supabaseClient.from('usuarios').select('*').order('nombre');
+    if (error) throw error;
+    const { data: asignaciones, error: errA } = await supabaseClient.from('usuario_galpones').select('usuario_id, galpon_id');
+    if (errA) throw errA;
+    usuarios = (dbUsuarios || []).map(u => ({
+      id: u.id, nombre: u.nombre, email: u.email, rol: u.rol,
+      galpones: (asignaciones || []).filter(a => a.usuario_id === u.id).map(a => a.galpon_id)
+    }));
+  } catch (err) {
+    console.error('Error cargando usuarios', err);
+  }
+  renderListaUsuarios();
+}
+
 function renderListaUsuarios(){
   const cont = document.getElementById('listaUsuarios');
   if (!cont) return;
   if (usuarios.length === 0){ cont.innerHTML = '<div class="sub">Todavía no hay usuarios.</div>'; return; }
   cont.innerHTML = usuarios.map(u => {
-    const granja = u.granjaId ? granjas.find(g => g.id === u.granjaId)?.nombre : 'Todas';
-    const galpon = u.galponId ? galpones.find(g => g.id === u.galponId)?.nombre : '—';
+    const susGalpones = (u.galpones || []).map(id => galpones.find(g => g.id === id)).filter(Boolean);
+    const granjasIds = [...new Set(susGalpones.map(g => g.granjaId))];
+    const granja = u.rol === 'galponero'
+      ? (granjasIds.map(id => granjas.find(g => g.id === id)?.nombre).filter(Boolean).join(', ') || '—')
+      : 'Todas';
+    const galponTxt = susGalpones.map(g => g.nombre).join(', ') || '—';
     return `<div class="card-galpon" style="margin-bottom:10px;">
-      <h4>${u.nombre}</h4>
+      <h4>${esc(u.nombre)}</h4>
       <div class="sub"><span class="pill ${u.rol === 'admin' ? 'engorde' : u.rol === 'supervisor' ? 'ponedora' : 'reproductora'}">${u.rol === 'admin' ? 'Administrador' : u.rol === 'supervisor' ? 'Supervisor' : 'Galponero'}</span></div>
-      <div class="sub">Granja: ${granja}${u.rol === 'galponero' ? ' · Galpón: ' + galpon : ''}</div>
+      <div class="sub">${esc(u.email || '')}<br>Granja: ${esc(granja)}${u.rol === 'galponero' ? ' · Galpón: ' + esc(galponTxt) : ''}</div>
     </div>`;
   }).join('');
 }
 
 function toggleFormNuevoUsuario(){
+  if (rolActual !== 'admin') return;
   const panel = document.getElementById('panelNuevoUsuario');
   const abrir = panel.style.display === 'none';
   panel.style.display = abrir ? 'block' : 'none';
   if (abrir){
     document.getElementById('uNombre').value = '';
-    document.getElementById('uGranja').innerHTML = granjas.map(g => `<option value="${g.id}">${g.nombre}</option>`).join('');
+    document.getElementById('uEmail').value = '';
+    document.getElementById('uGranja').innerHTML = granjas.map(g => `<option value="${g.id}">${esc(g.nombre)}</option>`).join('');
     actualizarCamposUsuario();
   }
 }
@@ -2124,30 +2283,101 @@ function actualizarGalponesUsuario(){
   const granjaId = parseInt(document.getElementById('uGranja').value);
   const select = document.getElementById('uGalpon');
   const opciones = galpones.filter(g => g.granjaId === granjaId);
-  select.innerHTML = opciones.map(g => `<option value="${g.id}">${g.nombre}</option>`).join('');
+  select.innerHTML = opciones.map(g => `<option value="${g.id}">${esc(g.nombre)}</option>`).join('');
 }
 
-function guardarUsuario(){
+async function guardarUsuario(){
+  if (rolActual !== 'admin') return;
   const nombre = document.getElementById('uNombre').value.trim();
+  const email = document.getElementById('uEmail').value.trim().toLowerCase();
   if (!nombre){ mostrarToast('Ponle un nombre al usuario.', 'advertencia'); return; }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ mostrarToast('Escribe un correo válido.', 'advertencia'); return; }
+  if (usuarios.some(u => (u.email || '').toLowerCase() === email)){ mostrarToast('Ya existe un usuario con ese correo.', 'advertencia'); return; }
   const rol = document.getElementById('uRol').value;
-  const granjaId = parseInt(document.getElementById('uGranja').value) || null;
   const galponId = rol === 'galponero' ? (parseInt(document.getElementById('uGalpon').value) || null) : null;
-  usuarios.push({ id: Date.now(), nombre, rol, granjaId: rol === 'admin' ? null : granjaId, galponId });
+  if (rol === 'galponero' && !galponId){ mostrarToast('Elige el galpón asignado.', 'advertencia'); return; }
+
+  const { data, error } = await supabaseClient
+    .from('usuarios')
+    .insert([{ nombre, email, rol }])
+    .select()
+    .single();
+  if (error){
+    console.error(error);
+    mostrarToast('No se pudo crear el usuario: ' + mensajeError(error), 'error');
+    return;
+  }
+  if (galponId){
+    const { error: errA } = await supabaseClient.from('usuario_galpones').insert([{ usuario_id: data.id, galpon_id: galponId }]);
+    if (errA){
+      console.error(errA);
+      mostrarToast('El usuario se creó, pero no se pudo asignar el galpón: ' + mensajeError(errA), 'error', 6000);
+    }
+  }
   document.getElementById('panelNuevoUsuario').style.display = 'none';
-  renderListaUsuarios();
-  actualizarSelectorUsuariosGalponero();
-  mostrarToast(`Usuario "${nombre}" agregado.`, 'exito');
+  await cargarUsuarios();
+  mostrarToast(`Perfil de "${nombre}" creado. Recuerda crear su cuenta de acceso en Supabase (Authentication → Users) con el correo ${email}.`, 'exito', 8000);
 }
 
-function actualizarSelectorUsuariosGalponero(){
-  const select = document.getElementById('selectorGalponAsignado');
-  if (!select) return;
-  const galponeros = usuarios.filter(u => u.rol === 'galponero' && u.galponId);
-  select.innerHTML = galponeros.map(u => {
-    const galpon = galpones.find(g => g.id === u.galponId);
-    return `<option value="${u.galponId}">${u.nombre} — ${galpon ? galpon.nombre : ''}</option>`;
-  }).join('');
+// ============================================================
+//  BITÁCORA (solo administrador)
+// ============================================================
+const NOMBRES_CAMPOS_BITACORA = {
+  mortalidad_h: 'Mort. H', mortalidad_m: 'Mort. M', salida_venta: 'Salida',
+  peso_promedio_g: 'Peso', temp_min_c: 'T° mín', temp_max_c: 'T° máx', humedad_pct: 'Humedad',
+  huevo_comercial: 'H. comercial', huevo_fertil: 'H. fértil', huevo_extra: 'H. extra', huevo_roto: 'H. roto',
+  ingreso_alimento_kg: 'Ing. alim', consumo_alimento_a: 'Cons. alim', consumo_alimento_b: 'Cons. alim B',
+  consumos: 'Consumos', medicinas: 'Medicinas', finalizado: 'Finalizado', semana_final: 'Semana final',
+  nombre: 'Nombre', rol: 'Rol', email: 'Correo'
+};
+const CAMPOS_IGNORADOS_BITACORA = ['id', 'creado_en', 'creado_por', 'actualizado_en', 'actualizado_por'];
+
+function textoValorBitacora(v){
+  if (v == null) return '—';
+  if (Array.isArray(v)) return v.length ? v.map(x => x && x.producto ? `${x.producto} ${x.cantidad}` : JSON.stringify(x)).join(', ') : 'ninguno';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+}
+
+function resumenCambiosBitacora(antes, despues){
+  if (!antes && despues) return 'Creado';
+  if (antes && !despues) return 'Eliminado';
+  if (!antes || !despues) return '—';
+  const cambios = [];
+  Object.keys({ ...antes, ...despues }).forEach(k => {
+    if (CAMPOS_IGNORADOS_BITACORA.includes(k)) return;
+    const a = JSON.stringify(antes[k] ?? null), d = JSON.stringify(despues[k] ?? null);
+    if (a !== d) cambios.push(`<b>${esc(NOMBRES_CAMPOS_BITACORA[k] || k)}</b>: ${esc(textoValorBitacora(antes[k]))} → ${esc(textoValorBitacora(despues[k]))}`);
+  });
+  return cambios.length ? cambios.join('<br>') : 'Sin cambios en los datos';
+}
+
+async function cargarBitacora(){
+  const cont = document.getElementById('contenidoBitacora');
+  if (!cont || rolActual !== 'admin') return;
+  cont.innerHTML = '<div class="sub">Cargando...</div>';
+  const { data, error } = await supabaseClient
+    .from('bitacora')
+    .select('*')
+    .order('creado_en', { ascending: false })
+    .limit(200);
+  if (error){
+    console.error(error);
+    cont.innerHTML = `<div class="sub">No se pudo cargar la bitácora: ${esc(mensajeError(error))}</div>`;
+    return;
+  }
+  if (!data.length){ cont.innerHTML = '<div class="sub">Todavía no hay movimientos.</div>'; return; }
+  const acciones = { INSERT: 'Creó', UPDATE: 'Editó', DELETE: 'Eliminó' };
+  cont.innerHTML = `<table>
+    <tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Qué</th><th>Cambios</th></tr>
+    ${data.map(b => `<tr>
+      <td style="white-space:nowrap;">${esc(new Date(b.creado_en).toLocaleString('es-EC'))}</td>
+      <td>${esc(b.usuario_email || 'sistema')}<br><span class="sub">${esc(b.usuario_rol || '')}</span></td>
+      <td>${esc(acciones[b.accion] || b.accion)}</td>
+      <td>${esc(b.tabla)}${b.referencia ? '<br>' + esc(b.referencia) : ''}</td>
+      <td style="font-size:12px;">${resumenCambiosBitacora(b.antes, b.despues)}</td>
+    </tr>`).join('')}
+  </table>`;
 }
 
 // ============================================================
@@ -2195,7 +2425,7 @@ function renderRanking(){
       const mortPct = avesIniciales ? (totalMuertas / avesIniciales * 100) : 0;
       return { lote, galpon, mortPct };
     }).sort((a,b) => a.mortPct - b.mortPct);
-    html += `<div class="sub" style="font-weight:600; margin:14px 0 6px;">${nombresTipo[tipo] || tipo}</div>
+    html += `<div class="sub" style="font-weight:600; margin:14px 0 6px;">${esc(nombresTipo[tipo] || tipo)}</div>
       <table style="width:100%; font-size:13px; border-collapse:collapse;">
         <tr><th style="text-align:left; padding:6px; color:var(--texto-secundario); font-size:11px;">Galpón</th>
             <th style="text-align:left; padding:6px; color:var(--texto-secundario); font-size:11px;">Raza</th>
@@ -2204,8 +2434,8 @@ function renderRanking(){
     filas.forEach((f, i) => {
       const medalla = i === 0 ? '🏆 ' : (i === filas.length - 1 && filas.length > 2 ? '⚠ ' : '');
       html += `<tr style="cursor:pointer;" onclick="mostrarDetalleGalpon(${f.lote.id})">
-        <td style="padding:6px; border-top:1px solid var(--borde);">${medalla}${f.galpon.nombre} · Lote ${f.lote.numero}</td>
-        <td style="padding:6px; border-top:1px solid var(--borde);">${f.lote.raza}</td>
+        <td style="padding:6px; border-top:1px solid var(--borde);">${medalla}${esc(f.galpon ? f.galpon.nombre : '')} · Lote ${f.lote.numero}</td>
+        <td style="padding:6px; border-top:1px solid var(--borde);">${esc(f.lote.raza)}</td>
         <td style="padding:6px; border-top:1px solid var(--borde);">${semanaDeGalpon(f.lote)}</td>
         <td style="padding:6px; border-top:1px solid var(--borde); text-align:right; font-weight:500;">${f.mortPct.toFixed(1)}%</td>
       </tr>`;
@@ -2249,12 +2479,12 @@ function renderDashboardResumen(){
     if (g.tipo === 'reproductora') kpiTexto = kpiTexto || `${(g.numInicialH + g.numInicialM).toLocaleString('es')} aves inicial`;
     else kpiTexto = kpiTexto || `${g.numInicial.toLocaleString('es')} aves inicial`;
     const alertas = evaluarAlertasLote(g, mortalidadSerie);
-    const badgeAlerta = alertas.length ? `<span class="badge-alerta" title="${alertas.join(' | ')}">⚠ Revisar (${alertas.length})</span>` : '';
+    const badgeAlerta = alertas.length ? `<span class="badge-alerta" title="${esc(alertas.join(' | '))}">⚠ Revisar (${alertas.length})</span>` : '';
     const div = document.createElement('div');
     div.className = 'card-galpon';
     div.style.cursor = 'pointer';
-    div.innerHTML = `<h4>${galpon.nombre} ${badgeAlerta}</h4>
-      <div class="sub"><span class="pill ${g.tipo}">${nombresTipo[g.tipo]}</span> · Lote ${g.numero}</div>
+    div.innerHTML = `<h4>${esc(galpon ? galpon.nombre : '')} ${badgeAlerta}</h4>
+      <div class="sub"><span class="pill ${esc(g.tipo)}">${esc(nombresTipo[g.tipo] || g.tipo)}</span> · Lote ${g.numero}</div>
       <div class="sub" style="margin-bottom:8px;">${kpiTexto} · Semana ${semanaDeGalpon(g)}</div>
       ${sparklineSVG(mortalidadSerie, '#E53935')}
       <div class="sub" style="margin-top:4px;">Tendencia de mortalidad diaria</div>`;
@@ -2269,6 +2499,7 @@ function renderDashboardResumen(){
 // ============================================================
 function crearChartDetalle(canvasId, tipo, labels, datasets, tituloEjeY, onBarClick){
   // 🔥 LIMPIEZA: Destruimos cualquier gráfico previo en este mismo canvas
+  if (_chartError || typeof Chart === 'undefined') return null;
   const canvasExistente = document.getElementById(canvasId);
   if (canvasExistente) {
     const chartExistente = Chart.getChart(canvasExistente);
@@ -2321,39 +2552,8 @@ async function mostrarDetalleGalpon(id){
   
   window._galponDetalleActual = g;
   
-  // 🔥 NUEVO: Traer los registros reales de Supabase antes de graficar
-  if (typeof supabaseClient !== 'undefined') {
-    try {
-      const { data, error } = await supabaseClient
-        .from('registros_diarios')
-        .select('*')
-        .eq('lote_id', g.id);
-        
-      if (!error && data) {
-        registrosSimple[g.id] = {};
-        data.forEach(reg => {
-          registrosSimple[g.id][reg.fecha] = {
-            mort: (reg.mortalidad_h || 0) + (reg.mortalidad_m || 0),
-            mortH: reg.mortalidad_h || 0,
-            mortM: reg.mortalidad_m || 0,
-            cons: (reg.consumo_alimento_a || 0) + (reg.consumo_alimento_b || 0),
-            cons2: reg.consumo_alimento_b || 0,
-            peso: reg.peso_promedio_g,
-            tempMax: reg.temp_max_c,
-            humedad: reg.humedad_pct,
-            postura: (reg.huevo_comercial || 0) + (reg.huevo_fertil || 0) + (reg.huevo_extra || 0) + (reg.huevo_roto || 0),
-            huevoComercial: reg.huevo_comercial || 0,
-            huevoFertil: reg.huevo_fertil || 0,
-            huevoExtra: reg.huevo_extra || 0,
-            huevoRoto: reg.huevo_roto || 0,
-            medicinas: []
-          };
-        });
-      }
-    } catch (err) {
-      console.warn("No se pudieron cargar los datos frescos para las gráficas", err);
-    }
-  }
+  // Traer los registros reales (con consumos y medicinas) antes de graficar
+  await cargarRegistrosDelLote(g.id);
 
   document.getElementById('panelResumenDashboard').style.display = 'none';
   document.getElementById('panelDetalleDashboard').style.display = 'block';
@@ -2369,38 +2569,22 @@ async function mostrarDetalleGalpon(id){
     return;
   }
 
-  if (g.tipo === 'reproductora'){
-    const datos = semanas[g.semana];
-    const dias = datos ? datos.dias.filter(d=>d.estado==='guardado') : [];
-    let saldoH = datos ? datos.saldoHInicial : 0, saldoM = datos ? datos.saldoMInicial : 0;
-    const mortSerie = [], gramosAveSerie = [], fertilSerie = [];
-    dias.forEach(d => {
-      saldoH -= d.mortH + (d.salidaH||0); saldoM -= d.mortM + (d.salidaM||0);
-      const saldoTotal = saldoH + saldoM;
-      mortSerie.push(d.mortH + d.mortM);
-      gramosAveSerie.push(saldoTotal > 0 ? Math.round((d.cons*1000)/saldoTotal) : 0);
-      fertilSerie.push(d.fer);
-    });
-    kpis.innerHTML = `
-      <div class="kpi"><div class="label">Saldo hembras</div><div class="valor">${saldoH.toLocaleString('es')}</div></div>
-      <div class="kpi"><div class="label">Saldo machos</div><div class="valor">${saldoM.toLocaleString('es')}</div></div>
-      <div class="kpi"><div class="label">Raza</div><div class="valor" style="font-size:16px;">${g.raza}</div></div>
-      <div class="kpi"><div class="label">Semana</div><div class="valor">${semanaDeGalpon(g)}</div></div>`;
-    cont.innerHTML = `<div class="volver" id="volverVistaSemanal" style="display:none;" onclick="renderVistaSemanalGeneral()">← Volver a vista semanal</div>` +
-      panelGrafica('chartD1','Mortalidad','Por semana — haz clic en una barra para ver el detalle diario','#E53935','Mortalidad (H+M)') +
-      panelGrafica('chartD2','Consumo de alimento','Gramos por ave al día, por semana','#F57C00','g/ave/día') +
-      panelGrafica('chartD3','Producción de huevos fértiles','Por semana','#7E57C2','Fértiles');
-    iniciarVistaSemanal([
-      { id:'chartD1', serie:mortSerie, modo:'suma', color:'#E53935', label:'Mortalidad', eje:'aves' },
-      { id:'chartD2', serie:gramosAveSerie, modo:'promedio', color:'#F57C00', label:'g/ave/día', eje:'g/ave/día' },
-      { id:'chartD3', serie:fertilSerie, modo:'suma', color:'#7E57C2', label:'Fértiles', eje:'huevos' },
-    ], g.numInicialH + g.numInicialM);
-  } else {
+  {
     let dias, saldoInicial;
     if (esFechaCalculable(g.fechaIngreso)){
+      // Un elemento por día calendario desde el ingreso (null = día sin registro),
+      // así las semanas de las gráficas coinciden con las semanas reales del lote
       const entradas = registrosSimple[g.id] || {};
       const claves = Object.keys(entradas).sort();
-      dias = claves.map(k => entradas[k]);
+      dias = [];
+      if (claves.length){
+        const ingreso = new Date(g.fechaIngreso + 'T00:00:00');
+        const ultimo = new Date(claves[claves.length - 1] + 'T00:00:00');
+        for (let f = new Date(ingreso); f <= ultimo; f.setDate(f.getDate() + 1)){
+          const key = f.getFullYear() + '-' + String(f.getMonth()+1).padStart(2,'0') + '-' + String(f.getDate()).padStart(2,'0');
+          dias.push(entradas[key] || null);
+        }
+      }
       saldoInicial = g.numInicial;
     } else {
       dias = [];
@@ -2409,6 +2593,10 @@ async function mostrarDetalleGalpon(id){
     let saldo = saldoInicial;
     const mortSerie = [], gramosAveSerie = [], posturaSerie = [], pesoSerie = [], tempMaxSerie = [], humedadSerie = [];
     dias.forEach(d => {
+      if (!d){
+        [mortSerie, gramosAveSerie, posturaSerie, pesoSerie, tempMaxSerie, humedadSerie].forEach(sr => sr.push(null));
+        return;
+      }
       saldo -= (d.mort || 0) + (d.salida||0);
       mortSerie.push(d.mort || 0);
       gramosAveSerie.push(saldo > 0 ? Math.round((d.cons*1000)/saldo) : 0);
@@ -2419,7 +2607,7 @@ async function mostrarDetalleGalpon(id){
     });
     kpis.innerHTML = `
       <div class="kpi"><div class="label">Saldo de aves</div><div class="valor">${saldo.toLocaleString('es')}</div></div>
-      <div class="kpi"><div class="label">Raza</div><div class="valor" style="font-size:16px;">${g.raza}</div></div>
+      <div class="kpi"><div class="label">Raza</div><div class="valor" style="font-size:16px;">${esc(g.raza)}</div></div>
       <div class="kpi"><div class="label">Tipo</div><div class="valor" style="font-size:16px;">${nombresTipo[g.tipo]}</div></div>
       <div class="kpi"><div class="label">Semana</div><div class="valor">${semanaDeGalpon(g)}</div></div>`;
     let html = `<div class="volver" id="volverVistaSemanal" style="display:none;" onclick="renderVistaSemanalGeneral()">← Volver a vista semanal</div>` +
@@ -2435,7 +2623,7 @@ async function mostrarDetalleGalpon(id){
       { id:'chartD5', serie:tempMaxSerie, modo:'ultimo', color:'#FB8C00', label:'Temp. máx (°C)', eje:'°C' },
       { id:'chartD6', serie:humedadSerie, modo:'ultimo', color:'#00897B', label:'Humedad (%)', eje:'%' },
     ];
-    if (g.tipo === 'ponedora'){
+    if (g.tipo === 'ponedora' || g.tipo === 'reproductora'){
       html += panelGrafica('chartD3','Producción de huevos','Por semana','#7E57C2','Postura');
       series.push({ id:'chartD3', serie:posturaSerie, modo:'suma', color:'#7E57C2', label:'Postura', eje:'huevos' });
     }
@@ -2450,7 +2638,8 @@ function agregarSemanal(serie, modo){
   for (let s = 0; s < numSemanas; s++){
     const bloque = serie.slice(s*7, s*7+7);
     if (modo === 'promedio'){ 
-      resultado.push(bloque.length ? Math.round(bloque.reduce((a,b)=>a+b,0)/bloque.length) : 0); 
+      const conDato = bloque.filter(v => v != null);
+      resultado.push(conDato.length ? Math.round(conDato.reduce((a,b)=>a+b,0)/conDato.length) : null); 
     } else if (modo === 'ultimo'){ 
       const noNulos = bloque.filter(v => v != null); 
       resultado.push(noNulos.length ? noNulos[noNulos.length - 1] : null); 
@@ -2557,6 +2746,13 @@ function renderVistaDiariaGeneral(indiceSemana){
 let fechaTactilActual = null;
 let medicinasTactilesTemp = [];
 let tareaActivaTactil = 'consumo';
+let _guardandoTactil = false;
+
+const COLA_PENDIENTES = 'angy_cola_pendientes';
+
+function fechaISO(d){
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
 
 function inicializarVistaTactil() {
   const g = loteActual;
@@ -2566,144 +2762,104 @@ function inicializarVistaTactil() {
   document.getElementById('vistaGalponeroTactil').style.display = 'block';
   document.getElementById('semanasContainer').style.display = 'none'; 
 
-    // Llenar el select de Consumo (Solo categoría 'alimento')
-  const selectConsumo = document.getElementById('tactilConsumoSelect');
-  if (selectConsumo) {
-    const alimentos = productosDisponibles.filter(p => p.categoria === 'alimento');
-    selectConsumo.innerHTML = '<option value="">Seleccione...</option>' + 
-      alimentos.map(p => `<option value="${p.nombre}">${p.nombre}</option>`).join('');
-  }
-
-  // Llenar el select de Medicinas (Solo categoría 'medicina')
+  // Llenar el select de Medicinas (solo categoría 'medicina'); el valor es el id del producto
   const selectMed = document.getElementById('tactilMedSelect');
   if (selectMed) {
     const medicinas = productosDisponibles.filter(p => p.categoria === 'medicina');
     selectMed.innerHTML = '<option value="">Seleccione...</option>' + 
-      medicinas.map(p => `<option value="${p.nombre}">${p.nombre}</option>`).join('');
+      medicinas.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
   }
 
   // 1. Generar dinámicamente las pestañas según el tipo de crianza
   const tabsTareas = document.getElementById('tabsTareasTactil');
+  const conProduccion = g.tipo === 'ponedora' || g.tipo === 'reproductora';
   let botonesHTML = '';
-  
   botonesHTML += `<button class="tab-tactil" id="tabBtnConsumo" onclick="cambiarTareaTactil('consumo')">Consumo</button>`;
   botonesHTML += `<button class="tab-tactil" id="tabBtnMortalidad" onclick="cambiarTareaTactil('mortalidad')">Mortalidad</button>`;
-  
-  if (g.tipo === 'ponedora' || g.tipo === 'reproductora') {
+  if (conProduccion) {
     botonesHTML += `<button class="tab-tactil" id="tabBtnProduccion" onclick="cambiarTareaTactil('produccion')">Producción</button>`;
   }
-  
   botonesHTML += `<button class="tab-tactil" id="tabBtnMedicacion" onclick="cambiarTareaTactil('medicacion')">Medicación</button>`;
   botonesHTML += `<button class="tab-tactil" id="tabBtnOtros" onclick="cambiarTareaTactil('otros')">Otros</button>`;
-  
   tabsTareas.innerHTML = botonesHTML;
-    // Mostrar u ocultar mortalidad de machos según el tipo
-  const filaMachos = document.getElementById('filaMortMachos');
-  if (filaMachos) {
-    filaMachos.style.display = (g.tipo === 'reproductora') ? 'flex' : 'none';
-  }
 
-  // 2. Generar los inputs de Producción si es Ponedora o Reproductora
-  if (g.tipo === 'ponedora' || g.tipo === 'reproductora') {
-    generarInputsProduccion(g.tipo);
-  }
+  // Mortalidad de machos solo en reproductoras
+  const filaMachos = document.getElementById('filaMortMachos');
+  if (filaMachos) filaMachos.style.display = (g.tipo === 'reproductora') ? 'flex' : 'none';
+
+  // 2. Producción: la ponedora solo registra huevo comercial; la reproductora, los cuatro tipos
+  const visiblesPorTipo = {
+    ponedora: ['tactilHuevoComercial'],
+    reproductora: ['tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto']
+  };
+  ['tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto'].forEach(id => {
+    const input = document.getElementById(id);
+    const fila = input ? input.closest('.fila-tactil') : null;
+    if (fila) fila.style.display = (visiblesPorTipo[g.tipo] || []).includes(id) ? 'flex' : 'none';
+  });
 
   // 3. Activar la primera pestaña por defecto
   cambiarTareaTactil('consumo');
 
-  // 4. Configurar fecha inicial
+  // 4. Fecha inicial: hoy
   const hoy = new Date(); hoy.setHours(0,0,0,0);
-  fechaTactilActual = hoy.getFullYear() + '-' + String(hoy.getMonth()+1).padStart(2,'0') + '-' + String(hoy.getDate()).padStart(2,'0');
-  
+  fechaTactilActual = fechaISO(hoy);
   actualizarFechaTactil();
-}
-
-function generarInputsProduccion(tipo) {
-  const cont = document.getElementById('contenedorHuevos');
-  let html = '';
-  
-  if (tipo === 'ponedora') {
-    html += crearFilaHuevo('tactilHuevoComercial', 'HUEVO COMERCIAL');
-  } else if (tipo === 'reproductora') {
-    html += crearFilaHuevo('tactilHuevoFertil', 'HUEVO FÉRTIL');
-    html += crearFilaHuevo('tactilHuevoComercial', 'HUEVO COMERCIAL');
-    html += crearFilaHuevo('tactilHuevoExtra', 'HUEVO EXTRA');
-    html += crearFilaHuevo('tactilHuevoRoto', 'HUEVOS ROTOS');
-  }
-  cont.innerHTML = html;
-}
-
-function crearFilaHuevo(id, label) {
-  return `
-    <div class="fila-tactil">
-      <div class="label-tactil">${label}</div>
-      <div class="botonera-tactil">
-        <button type="button" onclick="restarTactil('${id}', 10)">−</button>
-        <input type="number" id="${id}" value="0" inputmode="numeric">
-        <button type="button" onclick="sumarTactil('${id}', 10)">+</button>
-      </div>
-    </div>
-  `;
 }
 
 function cambiarTareaTactil(tarea) {
   tareaActivaTactil = tarea;
-  
-  // Apagar todos los botones y ocultar todos los paneles
   document.querySelectorAll('#tabsTareasTactil .tab-tactil').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.grid-tactil-nuevo').forEach(p => p.style.display = 'none');
 
-  // Encender el botón y panel seleccionado
-  const btn = document.getElementById(`tabBtn${tarea.charAt(0).toUpperCase() + tarea.slice(1)}`);
+  const sufijo = tarea.charAt(0).toUpperCase() + tarea.slice(1);
+  const btn = document.getElementById(`tabBtn${sufijo}`);
   if (btn) btn.classList.add('active');
-  
-  const panel = document.getElementById(`tarea${tarea.charAt(0).toUpperCase() + tarea.slice(1)}`);
+  const panel = document.getElementById(`tarea${sufijo}`);
   if (panel) panel.style.display = 'flex';
 }
 
-
-
 function cambiarDiaTactil(dias) {
   const hoy = new Date(); hoy.setHours(0,0,0,0);
-  let fechaActual = new Date(fechaTactilActual + 'T00:00:00');
+  const fechaActual = new Date(fechaTactilActual + 'T00:00:00');
   fechaActual.setDate(fechaActual.getDate() + dias);
   
-  // Validación: No permitir fechas futuras
   if (fechaActual > hoy) {
     mostrarToast('No puedes registrar a futuro.', 'advertencia');
     return;
   }
-  
-  // Validación: No permitir fechas anteriores al ingreso del lote
   const ingreso = new Date(loteActual.fechaIngreso + 'T00:00:00');
-  if (fechaActual < ingreso) return;
+  if (fechaActual < ingreso) {
+    mostrarToast('Esa fecha es anterior al ingreso del lote.', 'advertencia');
+    return;
+  }
 
-  fechaTactilActual = fechaActual.getFullYear() + '-' + String(fechaActual.getMonth()+1).padStart(2,'0') + '-' + String(fechaActual.getDate()).padStart(2,'0');
+  fechaTactilActual = fechaISO(fechaActual);
   actualizarFechaTactil();
 }
 
 function actualizarFechaTactil() {
   const g = loteActual;
+  if (!g) return;
   const fechaObj = new Date(fechaTactilActual + 'T00:00:00');
   const contenedorBotones = document.getElementById('botonesAccionTactil');
   if (contenedorBotones) contenedorBotones.style.display = 'flex'; 
   
-  // Formatear fecha
-  const opciones = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
-  let texto = fechaObj.toLocaleDateString('es-ES', opciones);
+  let texto = fechaObj.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   texto = texto.charAt(0).toUpperCase() + texto.slice(1);
   document.getElementById('fechaTactilHoy').textContent = texto;
-    inicializarConsumosTactiles();
-  // Llenar cabecera
+  inicializarConsumosTactiles();
+
+  // Cabecera
   const galpon = galponDeLote(g);
-  document.getElementById('nombreGranjaTactil').textContent = granjaActual.nombre;
-  document.getElementById('tactilGalponNombre').textContent = galpon.nombre;
+  document.getElementById('nombreGranjaTactil').textContent = granjaActual ? granjaActual.nombre : '';
+  document.getElementById('tactilGalponNombre').textContent = galpon ? galpon.nombre : '';
   document.getElementById('tactilLoteNum').textContent = g.numero;
   document.getElementById('tactilNumAves').textContent = g.numInicial.toLocaleString('es');
   document.getElementById('tactilRaza').textContent = g.raza;
-  document.getElementById('tactilTipo').textContent = nombresTipo[g.tipo];
+  document.getElementById('tactilTipo').textContent = nombresTipo[g.tipo] || g.tipo;
   
-  // Cargar datos existentes de este día
+  // Datos existentes de este día
   const entradas = registrosSimple[g.id] || {};
   const datos = entradas[fechaTactilActual] || {};
   
@@ -2712,24 +2868,26 @@ function actualizarFechaTactil() {
   document.getElementById('tactilPeso').value = datos.peso || 0;
   document.getElementById('tactilTemp').value = datos.tempMax || 0;
   document.getElementById('tactilHumedad').value = datos.humedad || 0;
+  const huevos = { tactilHuevoComercial: datos.huevoComercial, tactilHuevoFertil: datos.huevoFertil, tactilHuevoExtra: datos.huevoExtra, tactilHuevoRoto: datos.huevoRoto };
+  Object.keys(huevos).forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = huevos[id] || 0;
+  });
   
-  // 🔥 Cargar consumos y medicinas
-  consumosTactilesTemp = datos.consumos ? [...datos.consumos] : [];
+  consumosTactilesTemp = datos.consumos ? datos.consumos.map(c => ({ ...c })) : [];
   renderizarConsumoTactil();
-  
-  medicinasTactilesTemp = datos.medicinas ? [...datos.medicinas] : [];
+  medicinasTactilesTemp = datos.medicinas ? datos.medicinas.map(m => ({ ...m })) : [];
   renderizarMedicinasTactiles();
 
-  // 🔒 LÓGICA DE BLOQUEO (SI YA SE GUARDÓ)
+  // 🔒 Si el día ya se guardó, queda bloqueado para el galponero
   const yaGuardado = !!entradas[fechaTactilActual];
-    // 🔥 OCULTAR LAS ZONAS DE INGRESO
   const zonaConsumo = document.getElementById('zonaIngresoConsumo');
   const zonaMedicacion = document.getElementById('zonaIngresoMedicacion');
-  
   if (zonaConsumo) zonaConsumo.style.display = yaGuardado ? 'none' : 'block';
   if (zonaMedicacion) zonaMedicacion.style.display = yaGuardado ? 'none' : 'block';
-  // Inputs numéricos que se bloquean
-  const inputs = ['tactilMortH', 'tactilMortM', 'tactilPeso', 'tactilTemp', 'tactilHumedad'];
+
+  const inputs = ['tactilMortH', 'tactilMortM', 'tactilPeso', 'tactilTemp', 'tactilHumedad',
+                  'tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto'];
   inputs.forEach(id => {
     const el = document.getElementById(id);
     if (el) {
@@ -2738,18 +2896,15 @@ function actualizarFechaTactil() {
     }
   });
 
-  // Selectores de Consumo y Medicación
-  const selectConsumo = document.getElementById('tactilConsumoSelect');
-  const cantConsumo = document.getElementById('tactilConsumoCant');
-  const selectMed = document.getElementById('tactilMedSelect');
-  const cantMed = document.getElementById('tactilMedCant');
-  
-  if (selectConsumo) selectConsumo.disabled = yaGuardado;
-  if (cantConsumo) cantConsumo.disabled = yaGuardado;
-  if (selectMed) selectMed.disabled = yaGuardado;
-  if (cantMed) cantMed.disabled = yaGuardado;
+  ['tactilConsumoSelect', 'tactilConsumoCant', 'tactilMedSelect', 'tactilMedCant'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = yaGuardado;
+  });
 
-  // Ocultar los botones de + y - y los de añadir
+  // Ocultar los botones de eliminar de las listas cuando el día está bloqueado
+  document.querySelectorAll('#listaConsumosTactil .btn-eliminar, #listaMedicinasTactil .btn-eliminar').forEach(btn => {
+    btn.style.display = yaGuardado ? 'none' : 'flex';
+  });
   document.querySelectorAll('.botonera-tactil button').forEach(btn => {
     btn.style.display = yaGuardado ? 'none' : 'flex';
   });
@@ -2760,82 +2915,99 @@ function actualizarFechaTactil() {
   const btnGuardar = document.querySelector('.btn-guardar-tactil');
   if (btnGuardar) {
     btnGuardar.style.display = yaGuardado ? 'none' : 'block';
-    btnGuardar.textContent = yaGuardado ? 'Día guardado' : 'Guardar';
+    btnGuardar.textContent = 'Guardar';
   }
 
-  // Al final de todo, actualizamos el total
   actualizarTotalHuevos();
 }
 
-function cambiarPestanaTactil(pestana) {
-  document.querySelectorAll('.tab-tactil').forEach(b => b.classList.remove('active'));
-  
-  if (pestana === 'primario') {
-    document.getElementById('tabBtnPrimario').classList.add('active');
-    document.getElementById('contenidoPrimario').style.display = 'flex';
-    document.getElementById('contenidoMedicacion').style.display = 'none';
-  } else if (pestana === 'medicacion') {
-    document.getElementById('tabBtnMedicacion').classList.add('active');
-    document.getElementById('contenidoPrimario').style.display = 'none';
-    document.getElementById('contenidoMedicacion').style.display = 'flex';
-  }
-}
-
-
 function actualizarTotalHuevos() {
   let total = 0;
-  const camposHuevos = ['tactilHuevoFertil', 'tactilHuevoComercial', 'tactilHuevoExtra', 'tactilHuevoRoto'];
-  
-  camposHuevos.forEach(id => {
+  ['tactilHuevoFertil', 'tactilHuevoComercial', 'tactilHuevoExtra', 'tactilHuevoRoto'].forEach(id => {
     const input = document.getElementById(id);
     if (input) total += parseInt(input.value) || 0;
   });
-
   const spanTotal = document.getElementById('tactilTotalHuevos');
   if (spanTotal) spanTotal.textContent = total;
 }
+
+// ============================================================
+//  MEDICACIÓN TÁCTIL
+// ============================================================
 function agregarMedicinaTactil() {
   const select = document.getElementById('tactilMedSelect');
   const cantInput = document.getElementById('tactilMedCant');
-  const med = select.value;
+  const producto = productosDisponibles.find(p => String(p.id) === select.value);
   const cant = parseFloat(cantInput.value) || 0;
 
-  if (!med) { mostrarToast('Selecciona un medicamento.', 'advertencia'); return; }
+  if (!producto) { mostrarToast('Selecciona un medicamento.', 'advertencia'); return; }
   if (cant <= 0) { mostrarToast('La dosis debe ser mayor a 0.', 'advertencia'); return; }
 
-  // Evitar duplicados
-  const existente = medicinasTactilesTemp.findIndex(m => m.nombre === med);
-  if (existente !== -1) {
-    medicinasTactilesTemp[existente].cantidad += cant;
-  } else {
-    medicinasTactilesTemp.push({ nombre: med, cantidad: cant });
-  }
+  const existente = medicinasTactilesTemp.find(m => String(m.producto_id) === String(producto.id));
+  if (existente) existente.cantidad += cant;
+  else medicinasTactilesTemp.push({ producto_id: producto.id, nombre: producto.nombre, cantidad: cant });
 
   select.value = '';
   cantInput.value = 0;
   renderizarMedicinasTactiles();
 }
+
+function eliminarMedicinaTactil(index) {
+  medicinasTactilesTemp.splice(index, 1);
+  renderizarMedicinasTactiles();
+}
+
+function renderizarMedicinasTactiles() {
+  const contenedor = document.getElementById('listaMedicinasTactil');
+  const encabezado = document.getElementById('encabezadoListaMedicacion');
+  if (!contenedor) return;
+  
+  if (medicinasTactilesTemp.length === 0) {
+    contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay medicinas agregadas aún</div>';
+    if (encabezado) encabezado.style.display = 'none';
+    return;
+  }
+  if (encabezado) encabezado.style.display = 'flex'; 
+
+  contenedor.innerHTML = medicinasTactilesTemp.map((m, index) => `
+    <div class="item-lista-tactil">
+      <div class="nombre">${esc(m.nombre)}</div>
+      <div style="display:flex; align-items:center;">
+        <div class="cantidad">${m.cantidad}</div>
+        <button type="button" class="btn-eliminar" onclick="eliminarMedicinaTactil(${index})" title="Eliminar">✕</button>
+      </div>
+    </div>
+  `).join('');
+}
+
 // ============================================================
-//  FUNCIONES DE CONSUMO TÁCTIL
+//  CONSUMO TÁCTIL
 // ============================================================
-function agregarConsumoATactil() {
+function inicializarConsumosTactiles() {
+  const select = document.getElementById('tactilConsumoSelect');
+  if (!select) return;
+  const alimentos = productosDisponibles.filter(p => p.categoria === 'alimento');
+  select.innerHTML = '<option value="">Seleccione un alimento...</option>' + 
+    alimentos.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
+}
+
+function agregarConsumoTactil() {
   const select = document.getElementById('tactilConsumoSelect');
   const cantInput = document.getElementById('tactilConsumoCant');
-  const prod = select.value;
-  const cant = parseFloat(cantInput.value) || 0;
-
-  if (!prod) { mostrarToast('Selecciona un producto.', 'advertencia'); return; }
-  if (cant <= 0) { mostrarToast('La cantidad debe ser mayor a 0.', 'advertencia'); return; }
-
-  const existente = consumosTactilesTemp.findIndex(c => c.nombre === prod);
-  if (existente !== -1) {
-    consumosTactilesTemp[existente].cantidad += cant;
-  } else {
-    consumosTactilesTemp.push({ nombre: prod, cantidad: cant });
+  const producto = productosDisponibles.find(p => String(p.id) === select.value);
+  const cantidad = parseFloat(cantInput.value) || 0;
+  
+  if (!producto || cantidad <= 0) {
+    mostrarToast('Seleccione un alimento y una cantidad válida.', 'advertencia');
+    return;
   }
-
+  
+  const existente = consumosTactilesTemp.find(c => String(c.producto_id) === String(producto.id));
+  if (existente) existente.cantidad += cantidad;
+  else consumosTactilesTemp.push({ producto_id: producto.id, nombre: producto.nombre, cantidad });
+  
   select.value = '';
-  cantInput.value = 0;
+  cantInput.value = '0';
   renderizarConsumoTactil();
 }
 
@@ -2854,59 +3026,46 @@ function renderizarConsumoTactil() {
     if (encabezado) encabezado.style.display = 'none';
     return;
   }
-  
   if (encabezado) encabezado.style.display = 'flex'; 
 
-  let html = consumosTactilesTemp.map((c, index) => `
+  contenedor.innerHTML = consumosTactilesTemp.map((c, index) => `
     <div class="item-lista-tactil">
-      <div class="nombre">${c.nombre}</div>
+      <div class="nombre">${esc(c.nombre)}</div>
       <div style="display:flex; align-items:center;">
         <div class="cantidad">${c.cantidad} kg</div>
         <button type="button" class="btn-eliminar" onclick="eliminarConsumoTactil(${index})" title="Eliminar">✕</button>
       </div>
     </div>
   `).join('');
-  
-  contenedor.innerHTML = html;
-}
-function eliminarMedicinaTactil(index) {
-  medicinasTactilesTemp.splice(index, 1);
-  renderizarMedicinasTactiles();
 }
 
-function renderizarMedicinasTactiles() {
-  const contenedor = document.getElementById('listaMedicinasTactil');
-  const encabezado = document.getElementById('encabezadoListaMedicacion');
-  if (!contenedor) return;
-  
-  if (medicinasTactilesTemp.length === 0) {
-    contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay medicinas agregadas aún</div>';
-    if (encabezado) encabezado.style.display = 'none';
-    return;
-  }
-  
-  if (encabezado) encabezado.style.display = 'flex'; 
-
-  let html = medicinasTactilesTemp.map((m, index) => `
-    <div class="item-lista-tactil">
-      <div class="nombre">${m.nombre}</div>
-      <div style="display:flex; align-items:center;">
-        <div class="cantidad">${m.cantidad}</div>
-        <button type="button" class="btn-eliminar" onclick="eliminarMedicinaTactil(${index})" title="Eliminar">✕</button>
-      </div>
-    </div>
-  `).join('');
-  
-  contenedor.innerHTML = html;
+// ============================================================
+//  GUARDAR (GALPONERO)
+// ============================================================
+// Registro local para que el día se vea como guardado en la pantalla
+function registroLocalDesdeFormulario(datos){
+  const r = datos.registro;
+  return {
+    mort: (r.mortalidad_h || 0) + (r.mortalidad_m || 0),
+    mortH: r.mortalidad_h || 0, mortM: r.mortalidad_m || 0,
+    salida: 0, ing: 0,
+    cons: datos.consumos.reduce((s, c) => s + c.cantidad, 0),
+    peso: r.peso_promedio_g, tempMax: r.temp_max_c, humedad: r.humedad_pct,
+    postura: (r.huevo_comercial || 0) + (r.huevo_fertil || 0) + (r.huevo_extra || 0) + (r.huevo_roto || 0),
+    huevoComercial: r.huevo_comercial || 0, huevoFertil: r.huevo_fertil || 0,
+    huevoExtra: r.huevo_extra || 0, huevoRoto: r.huevo_roto || 0,
+    consumos: datos.consumos.map(c => ({ ...c })),
+    medicinas: datos.medicinas.map(m => ({ ...m })),
+    pendiente: !!datos.pendiente
+  };
 }
 
 async function guardarTactil() {
   const g = loteActual;
-  if (!g) return;
+  if (!g || _guardandoTactil) return;
 
-  // 1. Capturar valores principales
   const mortH = parseInt(document.getElementById('tactilMortH')?.value) || 0;
-  const mortM = parseInt(document.getElementById('tactilMortM')?.value) || 0;
+  const mortM = g.tipo === 'reproductora' ? (parseInt(document.getElementById('tactilMortM')?.value) || 0) : 0;
   const peso = parseFloat(document.getElementById('tactilPeso')?.value) || null;
   const temp = parseFloat(document.getElementById('tactilTemp')?.value) || null;
   const humedad = parseFloat(document.getElementById('tactilHumedad')?.value) || null;
@@ -2914,115 +3073,79 @@ async function guardarTactil() {
   let huevoComercial = 0, huevoFertil = 0, huevoExtra = 0, huevoRoto = 0;
   if (g.tipo === 'ponedora' || g.tipo === 'reproductora') {
     huevoComercial = parseInt(document.getElementById('tactilHuevoComercial')?.value) || 0;
+  }
+  if (g.tipo === 'reproductora') {
     huevoFertil = parseInt(document.getElementById('tactilHuevoFertil')?.value) || 0;
     huevoExtra = parseInt(document.getElementById('tactilHuevoExtra')?.value) || 0;
     huevoRoto = parseInt(document.getElementById('tactilHuevoRoto')?.value) || 0;
   }
 
-  // 2. Validación de saldo
+  if ([mortH, mortM, huevoComercial, huevoFertil, huevoExtra, huevoRoto].some(n => n < 0) || (peso != null && peso < 0)) {
+    mostrarToast('Los valores no pueden ser negativos.', 'advertencia');
+    return;
+  }
+
+  // Validación de saldo (la base de datos también lo valida)
   const entradas = registrosSimple[g.id] || (registrosSimple[g.id] = {});
-  let saldoActual = g.tipo === 'reproductora' ? (g.numInicialH + g.numInicialM) : g.numInicial;
-  const claves = Object.keys(entradas).filter(k => k < fechaTactilActual).sort();
-  claves.forEach(k => {
+  let saldoActual = g.numInicial;
+  Object.keys(entradas).filter(k => k !== fechaTactilActual).forEach(k => {
     saldoActual -= (entradas[k].mortH || 0) + (entradas[k].mortM || 0) + (entradas[k].salida || 0);
   });
-
   if ((mortH + mortM) > saldoActual) {
     mostrarToast(`Error: El saldo es de ${saldoActual} aves.`, 'error');
     return;
   }
 
-  // 3. Objeto de registro
-  const nuevoRegistro = {
-    lote_id: g.id,
-    fecha: fechaTactilActual,
-    mortalidad_h: mortH,
-    mortalidad_m: mortM,
-    peso_promedio_g: peso,
-    temp_max_c: temp,
-    humedad_pct: humedad,
-    huevo_comercial: huevoComercial,
-    huevo_fertil: huevoFertil,
-    huevo_extra: huevoExtra,
-    huevo_roto: huevoRoto
+  if (!confirm('¿Guardar el registro de este día? Una vez guardado ya no podrás modificarlo.')) return;
+
+  const datos = {
+    email: usuarioActualEmail,
+    registro: {
+      lote_id: g.id,
+      fecha: fechaTactilActual,
+      mortalidad_h: mortH,
+      mortalidad_m: mortM,
+      peso_promedio_g: peso,
+      temp_max_c: temp,
+      humedad_pct: humedad,
+      huevo_comercial: huevoComercial,
+      huevo_fertil: huevoFertil,
+      huevo_extra: huevoExtra,
+      huevo_roto: huevoRoto
+    },
+    consumos: consumosTactilesTemp.map(c => ({ producto_id: c.producto_id, nombre: c.nombre, cantidad: c.cantidad })),
+    medicinas: medicinasTactilesTemp.map(m => ({ producto_id: m.producto_id, nombre: m.nombre, cantidad: m.cantidad }))
   };
 
-  // 🔥 PASO CLAVE: Guardar en local ANTES de ir a la nube (para que no desaparezca)
-  const previo = entradas[fechaTactilActual] || {};
-  entradas[fechaTactilActual] = {
-    ...previo, 
-    mortH, mortM, peso, tempMax: temp, humedad,
-    consumos: [...consumosTactilesTemp], // <-- GUARDAMOS LOS CONSUMOS
-    medicinas: [...medicinasTactilesTemp], 
-    huevoComercial, huevoFertil, huevoExtra, huevoRoto
-  };
-  
-  actualizarFechaTactil(); 
-  mostrarToast('Guardando...', 'info');
+  _guardandoTactil = true;
+  const btnGuardar = document.querySelector('.btn-guardar-tactil');
+  if (btnGuardar) { btnGuardar.disabled = true; btnGuardar.textContent = 'Guardando...'; }
 
-  // 4. Intentar guardar en SUPABASE
   try {
-    // A. Guardar registro diario
-    const { data: regData, error: regError } = await supabaseClient
-      .from('registros_diarios')
-      .upsert([nuevoRegistro], { onConflict: 'lote_id, fecha' })
-      .select()
-      .single();
-
-    if (regError) throw regError;
-
-    const registroId = regData.id;
-
-    // B. Guardar consumos (con try/catch interno para no romper todo si falla)
-    try {
-      await supabaseClient.from('registros_consumos').delete().eq('registro_id', registroId);
-      if (consumosTactilesTemp.length > 0) {
-        const consumosAInsertar = consumosTactilesTemp.map(c => ({
-          registro_id: registroId,
-          producto_id: c.producto_id, // <-- Usamos el ID que ya guardamos
-          cantidad: c.cantidad
-          }));
-        
-        const { error: errCons } = await supabaseClient.from('registros_consumos').insert(consumosAInsertar);
-        if (errCons) console.error("Error guardando consumos:", errCons);
-      }
-    } catch (e) {
-      console.error("Fallo en consumos, pero el registro diario se guardó:", e);
-    }
-
-    // C. Guardar medicinas
-    try {
-      await supabaseClient.from('medicinas_aplicadas').delete().eq('registro_id', registroId);
-      if (medicinasTactilesTemp.length > 0) {
-        const medicinasAInsertar = medicinasTactilesTemp.map(m => {
-          const prod = productosDisponibles.find(p => p.nombre === m.nombre);
-          return {
-            registro_id: registroId,
-            producto_id: prod ? prod.id : null,
-            cantidad: m.cantidad
-          };
-        });
-        await supabaseClient.from('medicinas_aplicadas').insert(medicinasAInsertar);
-      }
-    } catch (e) {
-      console.error("Fallo en medicinas, pero el registro diario se guardó:", e);
-    }
-
-    mostrarToast('¡Sincronizado con la nube exitosamente!', 'exito');
-
+    await guardarDiaEnNube(datos.registro, datos.consumos, datos.medicinas);
+    entradas[fechaTactilActual] = registroLocalDesdeFormulario(datos);
+    guardarCacheLocal();
+    mostrarToast('¡Guardado en la nube!', 'exito');
   } catch (err) {
-    console.warn("Sin conexión o error. Guardando en cola.", err);
-    
-    let colaPendientes = JSON.parse(localStorage.getItem('angy_cola_pendientes') || '[]');
-    colaPendientes = colaPendientes.filter(item => !(item.lote_id === g.id && item.fecha === fechaTactilActual));
-    colaPendientes.push({
-      ...nuevoRegistro,
-      consumos: consumosTactilesTemp,
-      medicinas: medicinasTactilesTemp
-    });
-    localStorage.setItem('angy_cola_pendientes', JSON.stringify(colaPendientes));
-    
-    mostrarToast('Sin internet. Guardado seguro en el celular.', 'advertencia', 5000);
+    if (esErrorDeRed(err)) {
+      // Sin internet: queda en el celular y se sube solo al volver la conexión
+      const cola = JSON.parse(localStorage.getItem(COLA_PENDIENTES) || '[]')
+        .filter(item => !(item.registro && item.registro.lote_id === g.id && item.registro.fecha === fechaTactilActual));
+      cola.push(datos);
+      localStorage.setItem(COLA_PENDIENTES, JSON.stringify(cola));
+      entradas[fechaTactilActual] = registroLocalDesdeFormulario({ ...datos, pendiente: true });
+      guardarCacheLocal();
+      mostrarToast('Sin internet. Guardado en el celular; se subirá solo al volver la conexión.', 'advertencia', 6000);
+    } else {
+      console.error(err);
+      mostrarToast('No se pudo guardar: ' + mensajeError(err), 'error', 6000);
+      // Si alguien ya lo había guardado, traemos lo que hay en la nube
+      if (String(err.message || '').includes('YA_GUARDADO')) await cargarRegistrosDelLote(g.id);
+    }
+  } finally {
+    _guardandoTactil = false;
+    if (btnGuardar) btnGuardar.disabled = false;
+    actualizarFechaTactil();
   }
 }
 
@@ -3033,29 +3156,96 @@ function salirModoGalponero() {
   volverAGalpones();
 }
 
-// Modificar seleccionarLote para activar la vista táctil
-const seleccionarLoteOriginal = seleccionarLote;
-seleccionarLote = function(id) {
-  seleccionarLoteOriginal(id);
-  
-  setTimeout(() => {
-    if (rolActual === 'galponero' && loteActual) {
-      inicializarVistaTactil();
+// ============================================================
+//  SINCRONIZACIÓN AUTOMÁTICA (MODO OFFLINE)
+// ============================================================
+let _sincronizando = false;
+
+// Convierte registros de la cola guardados por la versión anterior de la app
+function normalizarItemCola(item){
+  if (item.registro) return item;
+  const { consumos, medicinas, ...registro } = item;
+  return {
+    email: usuarioActualEmail,
+    registro,
+    consumos: (consumos || []).map(c => {
+      const prod = c.producto_id != null ? null : productosDisponibles.find(p => p.nombre === c.nombre);
+      return { producto_id: c.producto_id != null ? c.producto_id : (prod ? prod.id : null), cantidad: c.cantidad };
+    }).filter(c => c.producto_id != null),
+    medicinas: (medicinas || []).map(m => ({ producto_id: m.producto_id ?? null, nombre: m.nombre, cantidad: m.cantidad }))
+  };
+}
+
+async function sincronizarPendientes() {
+  if (_sincronizando || !usuarioActualEmail || !navigator.onLine) return;
+  let cola;
+  try { cola = JSON.parse(localStorage.getItem(COLA_PENDIENTES) || '[]').map(normalizarItemCola); }
+  catch (e) { cola = []; }
+  const mios = cola.filter(i => !i.email || i.email === usuarioActualEmail);
+  if (mios.length === 0) return;
+
+  _sincronizando = true;
+  mostrarToast(`Sincronizando ${mios.length} registro(s) pendiente(s)...`, 'info');
+  const restantes = cola.filter(i => !mios.includes(i));
+  let subidos = 0, conError = 0;
+
+  for (let idx = 0; idx < mios.length; idx++) {
+    const item = mios[idx];
+    try {
+      await guardarDiaEnNube(item.registro, item.consumos, item.medicinas);
+      subidos++;
+    } catch (err) {
+      if (esErrorDeRed(err)) {
+        restantes.push(...mios.slice(idx));   // se reintenta más tarde
+        break;
+      }
+      if (String(err.message || '').includes('YA_GUARDADO')) { subidos++; continue; }   // ya estaba en la nube
+      console.error('Registro pendiente rechazado:', item, err);
+      conError++;
+      restantes.push({ ...item, error: mensajeError(err) });
     }
-  }, 100);
-};
-  
-  // Si es galponero, activar la vista táctil después de que cargue el lote
-  setTimeout(() => {
-    if (rolActual === 'galponero' && loteActual) {
-      inicializarVistaTactil();
-    }
-  }, 100);
+  }
+
+  localStorage.setItem(COLA_PENDIENTES, JSON.stringify(restantes));
+  _sincronizando = false;
+
+  if (subidos) {
+    mostrarToast(`¡${subidos} registro(s) pendiente(s) sincronizado(s)!`, 'exito');
+    const lotesAfectados = [...new Set(mios.map(i => i.registro.lote_id))];
+    for (const id of lotesAfectados) await cargarRegistrosDelLote(id);
+    if (loteActual && rolActual === 'galponero') actualizarFechaTactil();
+  }
+  if (conError) mostrarToast(`${conError} registro(s) no se pudieron subir. Avisa al administrador.`, 'error', 7000);
+}
+
 // ============================================================
 //  SISTEMA DE LOGIN
 // ============================================================
+// Busca el perfil (rol y nombre) del usuario en la tabla 'usuarios'
+async function obtenerPerfil(email){
+  const { data, error } = await supabaseClient
+    .from('usuarios')
+    .select('nombre, rol, email')
+    .ilike('email', email)
+    .limit(1);
+  if (error) throw error;
+  const perfil = (data || []).find(u => (u.email || '').toLowerCase() === email.toLowerCase());
+  return perfil || null;
+}
+
+function guardarRolEnCache(email, perfil){
+  try { localStorage.setItem('angy_perfil', JSON.stringify({ email, rol: perfil.rol, nombre: perfil.nombre })); } catch (e) {}
+}
+
+function leerRolDeCache(email){
+  try {
+    const c = JSON.parse(localStorage.getItem('angy_perfil') || 'null');
+    return c && c.email === email ? c : null;
+  } catch (e) { return null; }
+}
+
 async function iniciarSesion() {
-  const email = document.getElementById('loginEmail').value;
+  const email = document.getElementById('loginEmail').value.trim().toLowerCase();
   const password = document.getElementById('loginPassword').value;
 
   if (!email || !password) {
@@ -3069,249 +3259,199 @@ async function iniciarSesion() {
   btn.disabled = true;
 
   try {
-    // 1. Autenticamos con Supabase
-    const { data: authData, error: authError } = await supabaseClient.auth.signInWithPassword({
-      email: email,
-      password: password,
-    });
-
+    const { error: authError } = await supabaseClient.auth.signInWithPassword({ email, password });
     if (authError) throw authError;
 
-    // 2. Buscamos el perfil del usuario en nuestra tabla 'usuarios'
-    const { data: userData, error: userError } = await supabaseClient
-      .from('usuarios')
-      .select('*')
-      .eq('email', email)
-      .maybeSingle();
-
-    let rolFinal = 'admin'; // Por defecto
-
-    if (userData) {
-      rolFinal = userData.rol;
-      mostrarToast(`¡Bienvenido, ${userData.nombre}!`, 'exito');
-    } else {
-      mostrarToast('Usuario autenticado (perfil no encontrado, entrando como Admin).', 'info');
+    const perfil = await obtenerPerfil(email);
+    if (!perfil || !['admin', 'supervisor', 'galponero'].includes(perfil.rol)) {
+      // Sin perfil no se entra: nunca se asume un rol por defecto
+      await supabaseClient.auth.signOut();
+      mostrarToast('Tu cuenta no tiene un perfil asignado en Angy. Contacta al administrador.', 'error', 6000);
+      return;
     }
 
-    completarLogin(rolFinal);
+    guardarRolEnCache(email, perfil);
+    mostrarToast(`¡Bienvenido, ${perfil.nombre}!`, 'exito');
+    await completarLogin(perfil.rol, email);
 
   } catch (err) {
     console.error(err);
-    mostrarToast('Error al iniciar sesión: ' + (err.message || 'Credenciales incorrectas'), 'error');
+    const msg = String(err.message || '');
+    const texto = msg.includes('Invalid login credentials') ? 'Correo o contraseña incorrectos.'
+      : esErrorDeRed(err) ? 'Sin conexión a internet. El primer inicio de sesión necesita internet.'
+      : msg;
+    mostrarToast('Error al iniciar sesión: ' + texto, 'error');
   } finally {
     btn.textContent = textoOriginal;
     btn.disabled = false;
   }
 }
-async function completarLogin(rol) {
-  // 🔥 TRUCO: En lugar de mostrar el dashboard, mostramos un mensaje de "Cargando..."
+
+async function completarLogin(rol, email) {
   document.getElementById('pantallaLogin').style.display = 'none';
-  
-  // Creamos una pantalla de carga rápida (o simplemente usamos un toast)
   mostrarToast('Preparando tu espacio de trabajo...', 'info', 1500);
 
-  // 1. Asignamos el rol
   rolActual = rol;
+  usuarioActualEmail = email;
   
-  // 2. Cargamos los datos y aplicamos los permisos ANTES de mostrar nada
+  // Cargamos los datos y aplicamos los permisos ANTES de mostrar nada
   await cargarDatosDesdeNube();
   aplicarRol(); 
   
-  // 3. Ahora sí, mostramos la vista correcta
   if (rolActual === 'galponero') {
     volverAGalpones();
   } else {
     mostrarTab('dashboard', document.querySelector('.nav-item[data-tab="dashboard"]'));
     renderDashboardResumen();
   }
-}// ============================================================
-//  INICIALIZACIÓN Y EXPOSICIÓN GLOBAL
-// ============================================================
+
+  sincronizarPendientes();
+}
+
+async function cerrarSesion() {
+  const cola = JSON.parse(localStorage.getItem(COLA_PENDIENTES) || '[]');
+  const pendientes = cola.filter(i => !i.email || i.email === usuarioActualEmail).length;
+  const aviso = pendientes
+    ? `Tienes ${pendientes} registro(s) sin subir. Se subirán cuando vuelvas a iniciar sesión con internet. ¿Cerrar sesión de todos modos?`
+    : '¿Cerrar sesión?';
+  if (!confirm(aviso)) return;
+  try { await supabaseClient.auth.signOut(); } catch (e) { console.warn(e); }
+  localStorage.removeItem('angy_cache_datos');
+  localStorage.removeItem('angy_perfil');
+  location.reload();
+}
+
 // ============================================================
 //  CARGA DE DATOS DESDE SUPABASE
 // ============================================================
+// Mezcla las razas guardadas en la base con las guías que trae la app
+function aplicarRazasDesdeBD(){
+  razasDB.forEach(r => {
+    const previa = guiasRaza[r.nombre];
+    guiasRaza[r.nombre] = {
+      tipo: r.tipo_crianza || (previa ? previa.tipo : 'engorde'),
+      semanas: (r.guia_semanas && Object.keys(r.guia_semanas).length) ? r.guia_semanas : (previa ? previa.semanas : {}),
+      manejo: (r.plan_manejo && r.plan_manejo.length) ? r.plan_manejo : (previa ? previa.manejo : [])
+    };
+  });
+  // Catálogo de medicinas: productos de la base + productos de los planes de manejo
+  productosDisponibles.filter(p => p.categoria === 'medicina').forEach(p => {
+    if (!catalogoMedicinas.includes(p.nombre)) catalogoMedicinas.push(p.nombre);
+  });
+}
+
 async function cargarDatosDesdeNube() {
   try {
-    // 1. Traer Granjas
     const { data: dbGranjas, error: errG } = await supabaseClient.from('granjas').select('*');
     if (errG) throw errG;
-    granjas = dbGranjas;
 
-    // 2. Traer Galpones
     const { data: dbGalpones, error: errGal } = await supabaseClient.from('galpones').select('*');
     if (errGal) throw errGal;
-    galpones = dbGalpones.map(g => ({ ...g, granjaId: g.granja_id }));
 
-    // 3. Traer Lotes (con sus razas)
     const { data: dbLotes, error: errL } = await supabaseClient
       .from('lotes')
       .select('*, razas(nombre, tipo_crianza)');
     if (errL) throw errL;
-    
-    lotes = dbLotes.map(l => ({
+
+    const { data: dbProductos, error: errP } = await supabaseClient.from('productos').select('*');
+    if (errP) throw errP;
+
+    const { data: dbRazas, error: errR } = await supabaseClient.from('razas').select('*');
+    if (errR) throw errR;
+
+    // Tipos de crianza personalizados (si la tabla aún no existe, se usan los de siempre)
+    const { data: dbTipos } = await supabaseClient.from('tipos_crianza').select('*');
+
+    granjas = dbGranjas || [];
+    galpones = (dbGalpones || []).map(g => ({ ...g, granjaId: g.granja_id }));
+    productosDisponibles = dbProductos || [];
+    razasDB = dbRazas || [];
+    (dbTipos || []).forEach(t => {
+      if (!tiposCrianza.includes(t.id)) tiposCrianza.push(t.id);
+      if (!nombresTipo[t.id]) nombresTipo[t.id] = t.nombre;
+    });
+
+    lotes = (dbLotes || []).map(l => ({
       id: l.id,
       galponId: l.galpon_id,
       numero: l.numero_lote,
-      tipo: l.razas.tipo_crianza,
-      raza: l.razas.nombre,
-      numInicialH: l.aves_iniciales_h,
-      numInicialM: l.aves_iniciales_m,
-      numInicial: l.aves_iniciales_h + l.aves_iniciales_m,
+      tipo: l.razas ? l.razas.tipo_crianza : 'engorde',
+      raza: l.razas ? l.razas.nombre : '—',
+      numInicialH: l.aves_iniciales_h || 0,
+      numInicialM: l.aves_iniciales_m || 0,
+      numInicial: (l.aves_iniciales_h || 0) + (l.aves_iniciales_m || 0),
       fechaIngreso: l.fecha_ingreso,
       finalizado: l.finalizado,
-      semana: calcularSemanaDesdeIngreso(l.fecha_ingreso)+1,
+      semana: calcularSemanaDesdeIngreso(l.fecha_ingreso) + 1,
       semanaFinal: l.semana_final
     }));
-    // Cargar los productos/insumos
-    const { data: dbProductos } = await supabaseClient.from('productos').select('*');
-    if (dbProductos) {
-      productosDisponibles = dbProductos;
-    }
-    // 4. LÓGICA EXCLUSIVA PARA GALPONERO
+
+    // Galponero: solo sus galpones asignados (la base de datos también lo hace cumplir)
     if (rolActual === 'galponero') {
-      const { data: { user } } = await supabaseClient.auth.getUser();
-      
-      if (user) {
-        // Buscamos su ID en la tabla usuarios
-        const { data: userData, error: errUser } = await supabaseClient
-          .from('usuarios')
-          .select('id')
-          .eq('email', user.email)
-          .single();
-
-        if (errUser || !userData) {
-          console.error("❌ No se encontró el usuario en la tabla 'usuarios'", errUser);
-          galpones = [];
-          return;
-        }
-
-        console.log("✅ Usuario encontrado. ID:", userData.id);
-
-        // Buscamos las asignaciones
+      const { data: perfil } = await supabaseClient
+        .from('usuarios').select('id, email').ilike('email', usuarioActualEmail).limit(1);
+      const usuarioId = perfil && perfil[0] ? perfil[0].id : null;
+      let misGalponesIds = [];
+      if (usuarioId != null) {
         const { data: asignaciones, error: errAsig } = await supabaseClient
-          .from('usuario_galpones')
-          .select('galpon_id')
-          .eq('usuario_id', userData.id);
-
-        if (errAsig) {
-          console.error("❌ Error al buscar asignaciones:", errAsig);
-        }
-
-        console.log("✅ Asignaciones encontradas:", asignaciones);
-
-        if (asignaciones && asignaciones.length > 0) {
-          const misGalponesIds = asignaciones.map(a => a.galpon_id);
-          galpones = galpones.filter(g => misGalponesIds.includes(g.id));
-        } else {
-          console.warn("⚠️ El usuario no tiene galpones asignados en 'usuario_galpones'.");
-          galpones = [];
-        }
+          .from('usuario_galpones').select('galpon_id').eq('usuario_id', usuarioId);
+        if (errAsig) throw errAsig;
+        misGalponesIds = (asignaciones || []).map(a => a.galpon_id);
       }
+      galpones = galpones.filter(g => misGalponesIds.includes(g.id));
+      lotes = lotes.filter(l => misGalponesIds.includes(l.galponId));
     }
 
-    // 5. Establecer granja actual
-    if (granjas.length > 0) {
-      granjaActual = granjas[0];
+    // Registros de los lotes vigentes (para alertas y tendencias del dashboard)
+    const idsVigentes = lotes.filter(l => !l.finalizado).map(l => l.id);
+    if (idsVigentes.length) {
+      const { data: dbRegistros, error: errReg } = await supabaseClient
+        .from('registros_diarios').select(SELECT_REGISTRO).in('lote_id', idsVigentes);
+      if (errReg) throw errReg;
+      idsVigentes.forEach(id => { registrosSimple[id] = {}; });
+      (dbRegistros || []).forEach(reg => { registrosSimple[reg.lote_id][reg.fecha] = mapearRegistro(reg); });
     }
 
-    // 6. Refrescar pantalla
-    actualizarSelectorGranja();
-    renderGridGalpones();
-    renderDashboardResumen();
+    guardarCacheLocal();
 
   } catch (error) {
-    console.error("❌ Error general al cargar datos:", error);
-    mostrarToast('Error al cargar datos de la nube.', 'error');
+    console.error("❌ Error al cargar datos:", error);
+    if (esErrorDeRed(error) && leerCacheLocal()) {
+      mostrarToast('Sin conexión: mostrando los datos guardados en este equipo.', 'advertencia', 5000);
+    } else {
+      mostrarToast('Error al cargar datos de la nube.', 'error');
+    }
+  }
+
+  aplicarRazasDesdeBD();
+
+  // Granja actual: se conserva la elegida; el galponero ve la de su galpón
+  if (granjas.length > 0) {
+    const elegida = granjaActual && granjas.find(g => g.id === granjaActual.id);
+    const deMiGalpon = rolActual === 'galponero' && galpones.length ? granjas.find(g => g.id === galpones[0].granjaId) : null;
+    granjaActual = elegida || deMiGalpon || granjas[0];
+  }
+
+  actualizarSelectorGranja();
+  renderGridGalpones();
+  renderDashboardResumen();
+
+  if (rolActual === 'admin') {
+    renderListaTiposCrianza();
+    renderListaRazas();
+    cargarUsuarios();
+    cargarBitacora();
   }
 }
-// ============================================================
-//  SINCRONIZACIÓN AUTOMÁTICA (MODO OFFLINE)
-// ============================================================
-async function sincronizarPendientes() {
-  const colaString = localStorage.getItem('angy_cola_pendientes');
-  if (!colaString) return;
 
-  let colaPendientes = JSON.parse(colaString);
-  if (colaPendientes.length === 0) return;
-
-  console.log(`Intentando sincronizar ${colaPendientes.length} registros pendientes...`);
-  mostrarToast(`Sincronizando ${colaPendientes.length} registros pendientes...`, 'info');
-
-  try {
-    // Intentamos subir todos de golpe a Supabase
-    const { error } = await supabaseClient
-      .from('registros_diarios')
-      .upsert(colaPendientes, { onConflict: 'lote_id, fecha' });
-
-    if (error) throw error;
-
-    // Si todo sale bien, vaciamos la cola
-    localStorage.removeItem('angy_cola_pendientes');
-    mostrarToast('¡Todos los registros pendientes han sido sincronizados!', 'exito');
-
-  } catch (err) {
-    console.warn("Aún sin conexión, reintentaremos luego.", err);
-  }
-}
-// ============================================================
-//  LÓGICA DE CONSUMOS EN LA VISTA TÁCTIL
-// ============================================================
-
-function inicializarConsumosTactiles() {
-  const select = document.getElementById('tactilConsumoSelect');
-  if (!select) return;
-  
-  // Filtramos los productos que sean de categoría "alimento"
-  // (Asegúrate de que en tu base de datos la categoría sea 'alimento')
-  const alimentos = productosDisponibles.filter(p => p.categoria === 'alimento');
-  
-  select.innerHTML = '<option value="">Seleccione un alimento...</option>' + 
-    alimentos.map(p => `<option value="${p.id}">${p.nombre}</option>`).join('');
-}
-
-function agregarConsumoTactil() {
-  const select = document.getElementById('tactilConsumoSelect');
-  const cantInput = document.getElementById('tactilConsumoCant');
-  
-  const prodId = parseInt(select.value);
-  const cantidad = parseFloat(cantInput.value) || 0;
-  
-  if (!prodId || cantidad <= 0) {
-    mostrarToast('Seleccione un alimento y una cantidad válida.', 'advertencia');
-    return;
-  }
-  
-  const producto = productosDisponibles.find(p => p.id === prodId);
-  if (!producto) return;
-  
-  // Agregamos al array temporal
-  consumosTactilesTemp.push({
-    producto_id: producto.id,
-    nombre: producto.nombre,
-    cantidad: cantidad
-  });
-  
-  // Limpiamos el formulario
-  select.value = '';
-  cantInput.value = '0';
-  
-  // Renderizamos la lista
-  renderizarConsumoTactil();
-}
-
-function eliminarConsumoTactil(index) {
-  consumosTactilesTemp.splice(index, 1);
-  renderizarConsumoTactil();
-}
-// Escuchar cuando el navegador recupera la conexión
+// Al recuperar la conexión, subir lo pendiente
 window.addEventListener('online', () => {
+  if (!usuarioActualEmail) return;
   mostrarToast('Conexión recuperada. Iniciando sincronización...', 'info');
   sincronizarPendientes();
 });
 
-// Intentar sincronizar al abrir la app
-setTimeout(sincronizarPendientes, 3000); // Esperamos 3 segundos a que cargue todo
-// Exponer TODAS las funciones al window
+// Exponer las funciones que usa el HTML
 Object.assign(window, {
   mostrarTab,
   volverAGalpones,
@@ -3345,14 +3485,17 @@ Object.assign(window, {
   actualizarCamposUsuario,
   actualizarGalponesUsuario,
   guardarUsuario,
+  cargarBitacora,
+  cambiarTareaTactil,
   cambiarDiaTactil,
-  cambiarPestanaTactil,
   agregarMedicinaTactil,
   eliminarMedicinaTactil,
-  iniciarSesion,
-  agregarConsumoATactil,
+  agregarConsumoTactil,
   eliminarConsumoTactil,
   renderizarConsumoTactil,
+  guardarTactil,
+  salirModoGalponero,
+  iniciarSesion,
   cerrarSesion,
   // Razas
   toggleFormNuevaRaza,
@@ -3367,40 +3510,36 @@ Object.assign(window, {
 });
 
 // ============================================================
-//  VERIFICACIÓN DE SESIÓN AL ARRANCAR (MODO OFFLINE)
+//  VERIFICACIÓN DE SESIÓN AL ARRANCAR (funciona sin internet)
 // ============================================================
 async function verificarSesionActiva() {
-  // 1. Mostramos la pantalla de login por defecto (por si no hay sesión)
   document.getElementById('pantallaLogin').style.display = 'flex';
 
-  // 2. Intentamos recuperar la sesión del almacenamiento local
-  const { data: { session }, error } = await supabaseClient.auth.getSession();
+  let session = null;
+  try {
+    const { data } = await supabaseClient.auth.getSession();
+    session = data ? data.session : null;
+  } catch (e) { console.warn('No se pudo leer la sesión guardada', e); }
 
-  if (session && session.user) {
-    // ¡Hay una sesión guardada! (El galponero ya se logueó antes en este dispositivo)
-    console.log("Sesión activa encontrada. Entrando sin pedir contraseña...");
-    
-    // Buscamos su rol (si no hay internet, usamos 'admin' como respaldo)
-    let rol = 'admin';
-    try {
-      const { data: userData } = await supabaseClient
-        .from('usuarios')
-        .select('rol')
-        .eq('email', session.user.email)
-        .maybeSingle();
-        
-      if (userData) rol = userData.rol;
-    } catch (e) {
-      console.warn("No se pudo consultar el rol (offline). Usando rol por defecto.");
-    }
+  if (!session || !session.user) return;   // sin sesión: se queda el login
 
-    document.getElementById('pantallaLogin').style.display = 'none';
-    completarLogin(rol);
-  } else {
-    // No hay sesión guardada, mostramos el login normal
-    console.log("No hay sesión activa. Mostrando login.");
+  const email = (session.user.email || '').toLowerCase();
+  let perfil = null;
+  try {
+    perfil = await obtenerPerfil(email);
+    if (perfil) guardarRolEnCache(email, perfil);
+  } catch (e) {
+    // Sin internet: se usa el rol que este mismo usuario tuvo en su último ingreso
+    if (esErrorDeRed(e)) perfil = leerRolDeCache(email);
   }
+
+  if (!perfil || !['admin', 'supervisor', 'galponero'].includes(perfil.rol)) {
+    // Sin rol confirmado no se entra (nunca se asume administrador)
+    if (navigator.onLine) await supabaseClient.auth.signOut();
+    return;
+  }
+
+  await completarLogin(perfil.rol, email);
 }
 
-// Arrancamos la app llamando al verificador
 verificarSesionActiva();
