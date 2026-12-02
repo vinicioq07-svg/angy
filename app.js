@@ -72,6 +72,11 @@ let galpones = [];
 let lotes = [];
 let granjaActual = null;
 let razasDB = [];            // [{id, nombre, tipo_crianza, guia_semanas, plan_manejo}]
+let bodegasDB = [];          // bodegas visibles para el usuario
+let existenciasDB = [];      // stock por bodega y producto
+let proveedoresDB = [];      // solo administrador y supervisor
+let movimientosDB = [];      // últimos movimientos (solo administrador y supervisor)
+let inventarioDisponible = true;   // false si aún no se ejecutó el SQL 05
 let usuarioActualEmail = null;
 
 // ============================================================
@@ -84,6 +89,75 @@ function esc(v){
 
 function esStaff(){ return rolActual === 'admin' || rolActual === 'supervisor'; }
 
+const NOMBRES_SEXO = { mixto: 'Mixto', hembras: 'Hembras', machos: 'Machos' };
+
+// Sexo del lote: ponedoras siempre hembras, reproductoras siempre mixto; engorde según se eligió
+function sexoDeLote(l){
+  if (l.tipo === 'ponedora') return 'hembras';
+  if (l.tipo === 'reproductora') return 'mixto';
+  if (l.sexo) return l.sexo;
+  if (l.numInicialH > 0 && l.numInicialM > 0) return 'mixto';
+  return l.numInicialM > 0 ? 'machos' : 'hembras';
+}
+
+// Texto de aves iniciales: "4.940 H + 490 M" en lotes mixtos, total en los demás
+function textoAves(l){
+  return sexoDeLote(l) === 'mixto'
+    ? `${l.numInicialH.toLocaleString('es')} H + ${l.numInicialM.toLocaleString('es')} M`
+    : l.numInicial.toLocaleString('es');
+}
+
+// "Engorde · Machos" (en ponedora y reproductora el sexo es obvio y no se repite)
+function etiquetaTipo(l){
+  const base = nombresTipo[l.tipo] || l.tipo;
+  return l.tipo === 'engorde' || !['ponedora', 'reproductora'].includes(l.tipo)
+    ? `${base} · ${NOMBRES_SEXO[sexoDeLote(l)]}` : base;
+}
+
+// Bodega de la que sale el alimento de un galpón: la propia del galpón o la central de su granja
+function bodegaParaGalpon(galponId){
+  const propia = bodegasDB.find(b => b.activa !== false && b.galpon_id != null && String(b.galpon_id) === String(galponId));
+  if (propia) return propia;
+  const galpon = galpones.find(g => String(g.id) === String(galponId));
+  if (!galpon) return null;
+  return bodegasDB.find(b => b.activa !== false && b.galpon_id == null && String(b.granja_id) === String(galpon.granjaId)) || null;
+}
+
+function existenciaDe(bodegaId, productoId){
+  return existenciasDB.find(e => String(e.bodega_id) === String(bodegaId) && String(e.producto_id) === String(productoId)) || null;
+}
+
+function fmtNum(n, dec = 1){
+  return Number(n || 0).toLocaleString('es', { maximumFractionDigits: dec, minimumFractionDigits: 0 });
+}
+function fmtDinero(n){
+  return '$' + Number(n || 0).toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+// "3 sacos (120 kg)" o "120 kg"
+function textoCantidadConsumo(c){
+  return c.sacos ? `${fmtNum(c.sacos, 2)} saco${c.sacos === 1 ? '' : 's'} (${fmtNum(c.cantidad)} kg)` : `${fmtNum(c.cantidad)} kg`;
+}
+
+// Carga bodegas y existencias (todos los roles; el galponero solo recibe las suyas)
+async function cargarExistencias(){
+  const { data: dbBodegas, error: errB } = await supabaseClient.from('bodegas').select('*').order('id');
+  if (errB){
+    // Si la tabla no existe todavía (falta el SQL 05) el resto de la app sigue funcionando
+    if (/does not exist|schema cache|relation/i.test(errB.message || '')) { inventarioDisponible = false; return; }
+    throw errB;
+  }
+  inventarioDisponible = true;
+  bodegasDB = dbBodegas || [];
+  const { data: dbExist, error: errE } = await supabaseClient.from('existencias').select('*');
+  if (errE) throw errE;
+  existenciasDB = dbExist || [];
+}
+
+// ¿El producto sirve para este tipo de crianza? (sin tipos asignados = sirve para todos)
+function productoAplicaA(p, tipo){
+  return !Array.isArray(p.tipos_crianza) || p.tipos_crianza.length === 0 || p.tipos_crianza.includes(tipo);
+}
+
 function num(v){ const n = parseFloat(v); return isNaN(n) ? 0 : n; }
 
 // Convierte una fila de registros_diarios (con sus consumos y medicinas) al formato que usa la app
@@ -91,7 +165,9 @@ function mapearRegistro(reg){
   const consumos = (reg.registros_consumos || []).map(c => ({
     producto_id: c.producto_id,
     nombre: c.productos ? c.productos.nombre : 'Desconocido',
-    cantidad: num(c.cantidad)
+    cantidad: num(c.cantidad),
+    sacos: c.sacos != null ? num(c.sacos) : null,
+    kg_por_saco: c.kg_por_saco != null ? num(c.kg_por_saco) : null
   }));
   const medicinas = (reg.medicinas_aplicadas || []).map(m => ({
     producto_id: m.producto_id,
@@ -139,7 +215,7 @@ function calcularMuestra(pesos){
 }
 
 const SELECT_REGISTRO = `*,
-  registros_consumos ( producto_id, cantidad, productos(nombre) ),
+  registros_consumos ( *, productos(nombre) ),
   medicinas_aplicadas ( producto_id, cantidad, productos(nombre) )`;
 
 // ¿El error es por falta de internet (y vale la pena reintentar luego)?
@@ -173,7 +249,7 @@ async function guardarDiaEnNube(registro, consumos, medicinas){
 function guardarCacheLocal(){
   try {
     localStorage.setItem('angy_cache_datos', JSON.stringify({
-      email: usuarioActualEmail, granjas, galpones, lotes, productosDisponibles, razasDB, registrosSimple
+      email: usuarioActualEmail, granjas, galpones, lotes, productosDisponibles, razasDB, registrosSimple, bodegasDB, existenciasDB
     }));
   } catch (e) { console.warn('No se pudo guardar la copia local', e); }
 }
@@ -184,6 +260,7 @@ function leerCacheLocal(){
     if (!c || c.email !== usuarioActualEmail) return false;
     granjas = c.granjas || []; galpones = c.galpones || []; lotes = c.lotes || [];
     productosDisponibles = c.productosDisponibles || []; razasDB = c.razasDB || [];
+    bodegasDB = c.bodegasDB || []; existenciasDB = c.existenciasDB || [];
     Object.assign(registrosSimple, c.registrosSimple || {});
     return true;
   } catch (e) { return false; }
@@ -610,6 +687,7 @@ function mostrarTab(id, el){
     destino.classList.add('active');
     destino.style.display = 'block';
   }
+  if (id === 'inventario') cargarInventario();
   
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll(`[data-tab="${id}"]`).forEach(n => n.classList.add('active'));
@@ -645,13 +723,20 @@ function aplicarRol(){
   // Ocultar configuración y creación de lotes si NO es admin
   if (navConfig) navConfig.style.display = esAdmin ? 'flex' : 'none';
   if (navConfigMovil) navConfigMovil.style.display = esAdmin ? 'flex' : 'none';
+  ['navInventario', 'navInventarioMovil'].forEach(idNav => {
+    const el = document.getElementById(idNav);
+    if (el) el.style.display = (esAdmin || esSupervisor) ? 'flex' : 'none';
+  });
   if (btnNuevoGalpon) btnNuevoGalpon.style.display = esAdmin ? 'inline-flex' : 'none';
-  if (btnNuevoLote) btnNuevoLote.style.display = esAdmin ? 'inline-flex' : 'none';
+  if (btnNuevoLote) btnNuevoLote.style.display = (esAdmin || esSupervisor) ? 'inline-flex' : 'none';
 
   // Ocultar el selector de "Simular Galponero" (ya que ahora el rol es real)
   if (labelSimular) labelSimular.style.display = 'none'; // Lo ocultamos para todos en producción
 
   // ESCUDO 2: Si es galponero y está en la pantalla de configuración, lo pateamos al Dashboard
+  if (esGalponero && document.getElementById('tab-inventario').classList.contains('active')) {
+    mostrarTab('dashboard', document.querySelector('.nav-item[data-tab="dashboard"]'));
+  }
   if (!esAdmin && document.getElementById('tab-config').classList.contains('active')) {
     mostrarTab('dashboard', document.querySelector('.nav-item[data-tab="dashboard"]'));
   }
@@ -672,7 +757,7 @@ function aplicarRol(){
     const panelNuevoGalpon = document.getElementById('panelNuevoGalpon');
     const panelNuevaRaza = document.getElementById('panelNuevaRaza');
     if (panelLotesCerrados) panelLotesCerrados.style.display = 'none';
-    if (panelNuevoLote) panelNuevoLote.style.display = 'none';
+    if (panelNuevoLote && !esSupervisor) panelNuevoLote.style.display = 'none';
     if (panelNuevoGalpon) panelNuevoGalpon.style.display = 'none';
     if (panelNuevaRaza) panelNuevaRaza.style.display = 'none';
   }
@@ -698,6 +783,7 @@ function seleccionarGranja(id){
   renderGridGalpones();
   volverAResumenDashboard();
   renderDashboardResumen();
+  if (document.getElementById('tab-inventario').classList.contains('active')) { cerrarFormMovimiento(); renderInventario(); }
   // Si estaba dentro de un lote, vuelve a la lista de galpones; si no, se queda en la pestaña actual
   const enRegistros = document.getElementById('tab-registros').classList.contains('active');
   if (enRegistros) volverAGalpones();
@@ -752,19 +838,19 @@ function renderGridGalpones(){
     div.className = 'card-galpon';
 
     if (lote){
-      const aves = lote.tipo === 'reproductora' ? `${lote.numInicialH.toLocaleString('es')} H + ${lote.numInicialM.toLocaleString('es')} M` : lote.numInicial.toLocaleString('es');
+      const aves = textoAves(lote);
       
       // Las alertas las ven administrador y supervisor
       const alertas = esStaff() ? evaluarAlertasLote(lote, obtenerMortalidadSerie(lote)) : [];
       const badgeAlerta = alertas.length ? `<span class="badge-alerta" title="${esc(alertas.join(' | '))}">⚠ Revisar (${alertas.length})</span>` : '';
 
       div.innerHTML = `<h4>${esc(galpon.nombre)} ${badgeAlerta}</h4>
-        <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Lote ${lote.numero}</div>
+        <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
         <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
         <button onclick="seleccionarLote(${lote.id})">Ir a registros →</button>`;
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
-      if (rolActual === 'admin') {
+      if (esStaff()) {
         div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="sub">Sin lote activo</div>
           <button id="btnNuevoLote-${galpon.id}" class="btn-nuevo-lote" onclick="toggleFormNuevoLote(${galpon.id})">+ Iniciar nuevo lote</button>`;
@@ -805,7 +891,7 @@ function verHistorialGalpon(galponId){
   const cont = document.getElementById('listaCerrados');
   cont.className = '';
   cont.innerHTML = historial.slice().reverse().map(lote => {
-    const aves = lote.tipo === 'reproductora' ? `${lote.numInicialH.toLocaleString('es')} H + ${lote.numInicialM.toLocaleString('es')} M` : lote.numInicial.toLocaleString('es');
+    const aves = textoAves(lote);
     const estado = lote.finalizado ? `Cerrado en semana ${esFechaCalculable(lote.fechaIngreso) ? (lote.semanaFinal ?? 0) + 1 : (lote.semanaFinal || lote.semana)}` : 'Vigente';
     const clase = lote.finalizado ? 'cursor:pointer;' : 'color:var(--azul-principal); font-weight:500;';
     return `<div style="padding:10px 0; border-bottom:1px solid var(--borde); font-size:13px; ${clase}" ${lote.finalizado ? `onclick="verDetalleLoteCerrado(${lote.id})"` : ''}>
@@ -932,8 +1018,8 @@ async function seleccionarLote(id){
   document.getElementById('modoReproductora').style.display = 'none';
   document.getElementById('modoSimple').style.display = 'block';
 
-  const aves = esRepro ? `${g.numInicialH.toLocaleString('es')} H + ${g.numInicialM.toLocaleString('es')} M` : `${g.numInicial.toLocaleString('es')} aves`;
-  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(nombresTipo[g.tipo] || g.tipo)} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
+  const aves = `${textoAves(g)} aves`;
+  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
 
   // --- LÓGICA PARA MOSTRAR U OCULTAR LA VISTA TÁCTIL ---
   const vistaTactil = document.getElementById('vistaGalponeroTactil');
@@ -1025,13 +1111,13 @@ function actualizarSelectRazas(){
 }
 
 function toggleFormNuevoLote(galponId){
-  if (rolActual !== 'admin') return;
+  if (!esStaff()) return;
   const panel = document.getElementById('panelNuevoLote');
   const abrir = panel.style.display === 'none';
   panel.style.display = abrir ? 'block' : 'none';
   if (!abrir) return;
 
-  actualizarSelectRazas();
+  actualizarCamposNuevoLote();
   _galponParaNuevoLote = galponId || null;
   const campoSelect = document.getElementById('campoSelectGalpon');
   const campoNombre = document.getElementById('campoNombreGalpon');
@@ -1058,17 +1144,33 @@ function toggleFormNuevoLote(galponId){
   }
 }
 
-function actualizarCamposNuevoLote(){
+// Muestra los campos según el tipo de crianza y el sexo del lote.
+// soloSexo = true cuando solo cambió el sexo (no se recarga la lista de razas)
+function actualizarCamposNuevoLote(soloSexo){
   const tipo = document.getElementById('nlTipo').value;
-  const esRepro = tipo === 'reproductora';
-  document.getElementById('nlAvesSimple').style.display = esRepro ? 'none' : 'flex';
-  document.getElementById('nlAvesDoble').style.display = esRepro ? 'flex' : 'none';
-  actualizarSelectRazas();
+  const sexo = sexoNuevoLote();
+  // Ponedora (hembras) y reproductora (mixto) tienen el sexo definido; el resto lo elige
+  document.getElementById('campoSexoLote').style.display = ['ponedora', 'reproductora'].includes(tipo) ? 'none' : 'block';
+  const doble = sexo === 'mixto';
+  document.getElementById('nlAvesSimple').style.display = doble ? 'none' : 'flex';
+  document.getElementById('nlAvesDoble').style.display = doble ? 'flex' : 'none';
+  const labelAves = document.querySelector('#nlAvesSimple .campo label');
+  if (labelAves) labelAves.textContent = sexo === 'machos' ? 'Número de machos' : (tipo === 'ponedora' || sexo === 'hembras' ? 'Número de hembras' : 'Número de aves');
+  if (!soloSexo) actualizarSelectRazas();
+}
+
+function sexoNuevoLote(){
+  const tipo = document.getElementById('nlTipo').value;
+  if (tipo === 'ponedora') return 'hembras';
+  if (tipo === 'reproductora') return 'mixto';
+  return document.getElementById('nlSexo').value || 'mixto';
 }
 
 async function crearLote(){
+  if (!esStaff()) return;
   const tipo = document.getElementById('nlTipo').value;
-  const esRepro = tipo === 'reproductora';
+  const sexo = sexoNuevoLote();
+  const esRepro = sexo === 'mixto';   // usa los campos de hembras + machos
   const fechaIngreso = document.getElementById('nlFecha').value || hoyISO();
 
   // Obtenemos el ID del galpón
@@ -1095,8 +1197,10 @@ async function crearLote(){
     numH = parseInt(document.getElementById('nlNumHembras').value) || 0;
     numM = parseInt(document.getElementById('nlNumMachos').value) || 0;
   } else {
-    numH = parseInt(document.getElementById('nlNumAves').value) || 0;
+    const n = parseInt(document.getElementById('nlNumAves').value) || 0;
+    if (sexo === 'machos') numM = n; else numH = n;
   }
+  if (sexo === 'mixto' && (numH <= 0 || numM <= 0)) { mostrarToast('En un lote mixto indica cuántas hembras y cuántos machos ingresan.', 'advertencia'); return; }
   if (numH + numM <= 0) { mostrarToast('Ingresa el número de aves.', 'advertencia'); return; }
   if (fechaIngreso > hoyISO()) { mostrarToast('La fecha de ingreso no puede ser futura.', 'advertencia'); return; }
 
@@ -1119,6 +1223,7 @@ async function crearLote(){
         fecha_ingreso: fechaIngreso,
         aves_iniciales_h: numH,
         aves_iniciales_m: numM,
+        sexo,
         precio_ave: isNaN(precioAve) ? null : precioAve,
         finalizado: false
       }])
@@ -1511,7 +1616,7 @@ function renderSemanaTabla(container, dias, g) {
       if (d.data.consumos && d.data.consumos.length > 0) {
         // Si hay consumos en el array, mostramos el detalle
         consHtml = d.data.consumos.map(c => 
-          `<div style="font-size:11px;">${c.cantidad}kg ${esc(c.nombre)}</div>`
+          `<div style="font-size:11px;">${textoCantidadConsumo(c)} ${esc(c.nombre)}</div>`
         ).join('');
         
         // Sumamos las cantidades para el total de la fila
@@ -2024,7 +2129,11 @@ async function guardarEdicionModal() {
 
   // Mortalidad: en reproductoras el modal maneja el total, así que se conservan los machos ya registrados
   let mortH = mort, mortM = 0;
-  if (g.tipo === 'reproductora' && previo){
+  const sexoLote = sexoDeLote(g);
+  if (sexoLote === 'machos'){
+    mortH = 0; mortM = mort;
+  } else if (sexoLote === 'mixto' && previo){
+    // El modal maneja el total: se conservan los machos ya registrados
     mortM = Math.min(previo.mortM || 0, mort);
     mortH = mort - mortM;
   }
@@ -2119,6 +2228,106 @@ async function agregarTipoCrianza(){
   input.value = '';
   renderListaTiposCrianza();
   mostrarToast(`Tipo "${nombre}" agregado.`, 'exito');
+}
+
+// ============================================================
+//  CONFIGURACIÓN — PRODUCTOS E INSUMOS
+// ============================================================
+let _productoEnEdicion = null;
+const NOMBRES_CATEGORIA = { alimento: 'Alimento', medicina: 'Medicina / vacuna', otro: 'Otro insumo', ave_bb: 'Pollito bebé' };
+
+function renderListaProductos(){
+  const cont = document.getElementById('listaProductos');
+  if (!cont) return;
+  if (!productosDisponibles.length){ cont.innerHTML = '<div class="sub">Todavía no hay productos.</div>'; return; }
+  const orden = ['alimento', 'medicina', 'otro'];
+  const lista = productosDisponibles.slice().sort((a, b) => {
+    const ca = orden.indexOf(a.categoria), cb = orden.indexOf(b.categoria);
+    return (ca < 0 ? 9 : ca) - (cb < 0 ? 9 : cb) || String(a.nombre).localeCompare(String(b.nombre));
+  });
+  cont.innerHTML = `<div class="tabla-scroll"><table>
+    <tr><th>Producto</th><th>Categoría</th><th>Unidad</th><th>Se usa en</th><th></th></tr>
+    ${lista.map(p => {
+      const tipos = Array.isArray(p.tipos_crianza) && p.tipos_crianza.length
+        ? p.tipos_crianza.map(t => `<span class="pill ${['engorde','ponedora','reproductora'].includes(t) ? t : 'engorde'}" style="margin:1px 3px 1px 0;">${esc(nombresTipo[t] || t)}</span>`).join('')
+        : '<span class="sub" style="margin:0;">Todos</span>';
+      return `<tr>
+        <td>${esc(p.nombre)}</td>
+        <td>${esc(NOMBRES_CATEGORIA[p.categoria] || p.categoria || '—')}</td>
+        <td>${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}</td>
+        <td>${tipos}</td>
+        <td><button class="btn-secundario" style="padding:4px 10px; min-height:auto; font-size:12px;" onclick="toggleFormProducto('${esc(p.id)}')">✏️ Editar</button></td>
+      </tr>`;
+    }).join('')}
+  </table></div>`;
+}
+
+function toggleFormProducto(id){
+  if (rolActual !== 'admin') return;
+  const panel = document.getElementById('panelProducto');
+  const prod = id != null ? productosDisponibles.find(p => String(p.id) === String(id)) : null;
+  // Si se pulsa "Agregar" con el formulario abierto en modo nuevo, se cierra
+  if (!prod && panel.style.display !== 'none' && !_productoEnEdicion){ panel.style.display = 'none'; return; }
+  _productoEnEdicion = prod;
+  panel.style.display = 'block';
+  document.getElementById('tituloProducto').textContent = prod ? `Editar producto: ${prod.nombre}` : 'Agregar producto';
+  document.getElementById('prodNombre').value = prod ? prod.nombre : '';
+  document.getElementById('prodDescripcion').value = prod && prod.descripcion ? prod.descripcion : '';
+  const selCat = document.getElementById('prodCategoria');
+  if (prod && prod.categoria && ![...selCat.options].some(o => o.value === prod.categoria)){
+    selCat.insertAdjacentHTML('beforeend', `<option value="${esc(prod.categoria)}">${esc(NOMBRES_CATEGORIA[prod.categoria] || prod.categoria)}</option>`);
+  }
+  selCat.value = prod ? prod.categoria : 'alimento';
+  const selUni = document.getElementById('prodUnidad');
+  if (prod && prod.unidad_medida && ![...selUni.options].some(o => o.value === prod.unidad_medida)){
+    selUni.insertAdjacentHTML('beforeend', `<option value="${esc(prod.unidad_medida)}">${esc(prod.unidad_medida)}</option>`);
+  }
+  selUni.value = prod ? (prod.unidad_medida || 'kg') : 'kg';
+  document.getElementById('prodKgSaco').value = prod && prod.kg_por_saco ? prod.kg_por_saco : '';
+  document.getElementById('campoKgSaco').style.display = selCat.value === 'alimento' ? 'block' : 'none';
+  const marcados = prod && Array.isArray(prod.tipos_crianza) ? prod.tipos_crianza : [];
+  document.getElementById('prodTiposCrianza').innerHTML = tiposCrianza.map(t => `
+    <label style="display:inline-flex; align-items:center; gap:6px; margin:4px 16px 4px 0; color:var(--texto);">
+      <input type="checkbox" value="${esc(t)}" ${marcados.includes(t) ? 'checked' : ''} style="width:auto; min-height:auto;">
+      ${esc(nombresTipo[t] || t)}
+    </label>`).join('');
+  if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function guardarProducto(){
+  if (rolActual !== 'admin') return;
+  const nombre = document.getElementById('prodNombre').value.trim();
+  if (!nombre){ mostrarToast('Ponle un nombre al producto.', 'advertencia'); return; }
+  const repetido = productosDisponibles.find(p => p.nombre.toLowerCase() === nombre.toLowerCase()
+    && (!_productoEnEdicion || String(p.id) !== String(_productoEnEdicion.id)));
+  if (repetido){ mostrarToast('Ya existe un producto con ese nombre.', 'advertencia'); return; }
+  const tipos = [...document.querySelectorAll('#prodTiposCrianza input:checked')].map(i => i.value);
+  const fila = {
+    nombre,
+    categoria: document.getElementById('prodCategoria').value,
+    unidad_medida: document.getElementById('prodUnidad').value,
+    descripcion: document.getElementById('prodDescripcion').value.trim() || null,
+    tipos_crianza: tipos.length ? tipos : null
+  };
+  // Tamaño habitual del saco (solo alimentos; se guarda si la columna ya existe tras el SQL 05)
+  const kgSaco = parseFloat(document.getElementById('prodKgSaco').value);
+  if (fila.categoria === 'alimento' && inventarioDisponible) fila.kg_por_saco = kgSaco > 0 ? kgSaco : 40;
+  const consulta = _productoEnEdicion
+    ? supabaseClient.from('productos').update(fila).eq('id', _productoEnEdicion.id).select().single()
+    : supabaseClient.from('productos').insert([fila]).select().single();
+  const { data, error } = await consulta;
+  if (error){
+    console.error(error);
+    mostrarToast('No se pudo guardar el producto: ' + mensajeError(error), 'error');
+    return;
+  }
+  if (_productoEnEdicion) Object.assign(_productoEnEdicion, data); else productosDisponibles.push(data);
+  if (data.categoria === 'medicina' && !catalogoMedicinas.includes(data.nombre)) catalogoMedicinas.push(data.nombre);
+  _productoEnEdicion = null;
+  document.getElementById('panelProducto').style.display = 'none';
+  renderListaProductos();
+  guardarCacheLocal();
+  mostrarToast(`Producto "${nombre}" guardado.`, 'exito');
 }
 
 // ============================================================
@@ -2391,6 +2600,422 @@ async function guardarUsuario(){
   document.getElementById('panelNuevoUsuario').style.display = 'none';
   await cargarUsuarios();
   mostrarToast(`Perfil de "${nombre}" creado. Recuerda crear su cuenta de acceso en Supabase (Authentication → Users) con el correo ${email}.`, 'exito', 8000);
+}
+
+// ============================================================
+//  INVENTARIO (administrador y supervisor)
+// ============================================================
+const NOMBRES_MOVIMIENTO = {
+  compra: 'Compra', produccion: 'Producción propia', traslado_salida: 'Traslado (sale)',
+  traslado_entrada: 'Traslado (entra)', ajuste: 'Ajuste por conteo', consumo: 'Consumo'
+};
+let _tipoMovimiento = null;
+
+function bodegasDeGranja(){
+  if (!granjaActual) return bodegasDB;
+  return bodegasDB.filter(b => String(b.granja_id) === String(granjaActual.id));
+}
+
+function nombreBodega(b){
+  if (!b) return '—';
+  if (b.galpon_id == null) return b.nombre;
+  const g = galpones.find(x => String(x.id) === String(b.galpon_id));
+  return g && !b.nombre.includes(g.nombre) ? `${b.nombre} (${g.nombre})` : b.nombre;
+}
+
+function productoPorId(id){ return productosDisponibles.find(p => String(p.id) === String(id)); }
+
+async function cargarInventario(){
+  if (!esStaff()) return;
+  const cont = document.getElementById('invExistencias');
+  try {
+    await cargarExistencias();
+    if (!inventarioDisponible){
+      cont.innerHTML = '<div class="sub">El inventario aún no está activado: falta ejecutar en Supabase el archivo <b>sql/05_inventario.sql</b>.</div>';
+      return;
+    }
+    const desde = new Date(); desde.setDate(desde.getDate() - 60);
+    const [prov, movs] = await Promise.all([
+      supabaseClient.from('proveedores').select('*').order('nombre'),
+      supabaseClient.from('movimientos_inventario').select('*').gte('fecha', fechaISO(desde))
+        .order('fecha', { ascending: false }).order('id', { ascending: false }).limit(1000)
+    ]);
+    if (prov.error) throw prov.error;
+    if (movs.error) throw movs.error;
+    proveedoresDB = prov.data || [];
+    movimientosDB = movs.data || [];
+    guardarCacheLocal();
+  } catch (err) {
+    console.error(err);
+    if (!esErrorDeRed(err)) mostrarToast('No se pudo cargar el inventario: ' + mensajeError(err), 'error');
+  }
+  renderInventario();
+}
+
+// Consumo promedio diario de los últimos 7 días (kg/día) de un producto en una bodega
+function consumoDiario(bodegaId, productoId){
+  const desde = new Date(); desde.setHours(0,0,0,0); desde.setDate(desde.getDate() - 7);
+  const total = movimientosDB
+    .filter(m => m.tipo === 'consumo' && String(m.bodega_id) === String(bodegaId) && String(m.producto_id) === String(productoId)
+      && new Date(m.fecha + 'T00:00:00') >= desde)
+    .reduce((s, m) => s - num(m.cantidad_kg), 0);
+  return total / 7;
+}
+
+function renderInventario(){
+  const titulo = document.getElementById('invGranjaNombre');
+  if (titulo) titulo.textContent = granjaActual ? granjaActual.nombre : '';
+  const cont = document.getElementById('invExistencias');
+  if (!cont || !inventarioDisponible) return;
+
+  const bodegas = bodegasDeGranja();
+  let valorTotal = 0, stockBajo = 0;
+  const html = bodegas.map(b => {
+    const filas = existenciasDB
+      .filter(e => String(e.bodega_id) === String(b.id) && (Math.abs(num(e.cantidad_kg)) > 0.0001))
+      .map(e => ({ e, p: productoPorId(e.producto_id) }))
+      .sort((a, c) => String(a.p ? a.p.nombre : '').localeCompare(String(c.p ? c.p.nombre : '')));
+    if (!filas.length) return `<div class="seccion-titulo">${esc(nombreBodega(b))}</div><div class="sub">Sin existencias registradas.</div>`;
+    return `<div class="seccion-titulo">${esc(nombreBodega(b))}</div>
+      <div class="tabla-scroll"><table>
+        <tr><th>Producto</th><th>Stock</th><th>Costo prom.</th><th>Valor</th><th>Alcanza para</th></tr>
+        ${filas.map(({ e, p }) => {
+          const kg = num(e.cantidad_kg);
+          const esAlimento = p && p.categoria === 'alimento';
+          const unidad = p && p.unidad_medida && !esAlimento ? p.unidad_medida : 'kg';
+          const kgSaco = p && p.kg_por_saco ? num(p.kg_por_saco) : 40;
+          valorTotal += num(e.valor_total);
+          const diario = consumoDiario(b.id, e.producto_id);
+          let alcance = '—';
+          if (kg < 0){
+            alcance = '<span class="badge-alerta" style="margin:0;">Stock negativo: falta registrar compras</span>';
+            stockBajo++;
+          } else if (diario > 0){
+            const dias = kg / diario;
+            alcance = dias < 5
+              ? `<span class="badge-alerta" style="margin:0;">⚠ ${fmtNum(dias)} días</span>`
+              : `${fmtNum(dias, 0)} días`;
+            if (dias < 5) stockBajo++;
+          }
+          return `<tr>
+            <td>${esc(p ? p.nombre : 'Producto ' + e.producto_id)}</td>
+            <td><b>${esAlimento ? fmtNum(kg / kgSaco) + ' sacos' : fmtNum(kg) + ' ' + esc(unidad)}</b>${esAlimento ? `<div class="sub" style="margin:0;">${fmtNum(kg)} kg</div>` : ''}</td>
+            <td>${e.costo_promedio != null ? fmtDinero(e.costo_promedio) + '/' + esc(unidad) : '—'}</td>
+            <td>${fmtDinero(e.valor_total)}</td>
+            <td>${alcance}</td>
+          </tr>`;
+        }).join('')}
+      </table></div>`;
+  }).join('');
+  cont.innerHTML = bodegas.length ? html : '<div class="sub">Esta granja no tiene bodegas. Créala más abajo, en "Bodegas".</div>';
+
+  // Indicadores
+  const inicioMes = new Date(); inicioMes.setDate(1); inicioMes.setHours(0,0,0,0);
+  const idsBodegas = bodegas.map(b => String(b.id));
+  const comprasMes = movimientosDB
+    .filter(m => (m.tipo === 'compra' || m.tipo === 'produccion') && idsBodegas.includes(String(m.bodega_id)) && new Date(m.fecha + 'T00:00:00') >= inicioMes)
+    .reduce((s, m) => s + num(m.costo_total), 0);
+  const consumoMes = movimientosDB
+    .filter(m => m.tipo === 'consumo' && idsBodegas.includes(String(m.bodega_id)) && new Date(m.fecha + 'T00:00:00') >= inicioMes)
+    .reduce((s, m) => s - num(m.costo_total), 0);
+  document.getElementById('invKpis').innerHTML = `
+    <div class="kpi"><div class="label">Valor en bodegas</div><div class="valor">${fmtDinero(valorTotal)}</div></div>
+    <div class="kpi"><div class="label">Entradas del mes</div><div class="valor">${fmtDinero(comprasMes)}</div></div>
+    <div class="kpi"><div class="label">Alimento consumido este mes</div><div class="valor">${fmtDinero(consumoMes)}</div></div>
+    <div class="kpi"><div class="label">Productos por reponer</div><div class="valor" style="${stockBajo ? 'color:var(--rojo);' : ''}">${stockBajo}</div><div class="delta" style="color:var(--texto-secundario);">Menos de 5 días o en negativo</div></div>`;
+
+  renderMovimientos();
+  renderBodegas();
+  renderProveedores();
+}
+
+function renderMovimientos(){
+  const cont = document.getElementById('invMovimientos');
+  if (!cont) return;
+  const filtro = document.getElementById('invFiltroMov')?.value || 'entradas';
+  const ids = bodegasDeGranja().map(b => String(b.id));
+  const lista = movimientosDB.filter(m => ids.includes(String(m.bodega_id)) &&
+    (filtro === 'todos' || (filtro === 'consumo' ? m.tipo === 'consumo' : m.tipo !== 'consumo')));
+  if (!lista.length){ cont.innerHTML = '<div class="sub">No hay movimientos en este periodo.</div>'; return; }
+  const gruposVistos = new Set();
+  cont.innerHTML = `<div class="tabla-scroll"><table>
+    <tr><th>Fecha</th><th>Tipo</th><th>Bodega</th><th>Producto</th><th>Cantidad</th><th>Costo</th><th>Detalle</th><th></th></tr>
+    ${lista.slice(0, 300).map(m => {
+      const p = productoPorId(m.producto_id);
+      const b = bodegasDB.find(x => String(x.id) === String(m.bodega_id));
+      const prov = proveedoresDB.find(x => String(x.id) === String(m.proveedor_id));
+      const lote = lotes.find(l => String(l.id) === String(m.lote_id));
+      const kg = num(m.cantidad_kg);
+      const cant = m.sacos ? `${kg > 0 ? '+' : '−'}${fmtNum(Math.abs(m.sacos), 2)} sacos (${fmtNum(Math.abs(kg))} kg)` : `${kg > 0 ? '+' : '−'}${fmtNum(Math.abs(kg))} ${esc(p && p.categoria !== 'alimento' && p.unidad_medida ? p.unidad_medida : 'kg')}`;
+      const detalle = [prov ? esc(prov.nombre) : '', m.documento ? 'Doc. ' + esc(m.documento) : '', m.observacion ? esc(m.observacion) : '',
+        lote ? `Lote ${lote.numero} · ${esc((galponDeLote(lote) || {}).nombre || '')}` : ''].filter(Boolean).join(' · ');
+      let anular = '';
+      if (rolActual === 'admin' && m.tipo !== 'consumo' && m.grupo && !gruposVistos.has(m.grupo)){
+        anular = `<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="anularMovimiento('${esc(m.grupo)}')">Anular</button>`;
+      }
+      if (m.grupo) gruposVistos.add(m.grupo);
+      return `<tr>
+        <td style="white-space:nowrap;">${formatearFechaCorta(new Date(m.fecha + 'T00:00:00'))}</td>
+        <td>${esc(NOMBRES_MOVIMIENTO[m.tipo] || m.tipo)}</td>
+        <td>${esc(nombreBodega(b))}</td>
+        <td>${esc(p ? p.nombre : '')}</td>
+        <td style="white-space:nowrap; color:${kg > 0 ? 'var(--verde)' : 'var(--texto)'};">${cant}</td>
+        <td>${fmtDinero(Math.abs(num(m.costo_total)))}</td>
+        <td style="font-size:12px;">${detalle || '—'}<div class="sub" style="margin:0;">${esc(m.creado_por || '')}</div></td>
+        <td>${anular}</td>
+      </tr>`;
+    }).join('')}
+  </table></div>`;
+}
+
+async function anularMovimiento(grupo){
+  if (rolActual !== 'admin') return;
+  if (!confirm('¿Anular esta operación completa? Se quitará del inventario y quedará registrado en la bitácora.')) return;
+  const { error } = await supabaseClient.rpc('anular_movimientos', { p_grupo: grupo });
+  if (error){ mostrarToast('No se pudo anular: ' + mensajeError(error), 'error'); return; }
+  mostrarToast('Operación anulada.', 'exito');
+  await cargarInventario();
+}
+
+// ---------- Formulario de movimientos ----------
+const AYUDAS_MOVIMIENTO = {
+  compra: 'Registra lo que llega del proveedor. El costo promedio se actualiza solo.',
+  produccion: 'Alimento o insumo de producción propia. Indica su costo estimado para que el costo de los lotes sea real.',
+  traslado: 'Mueve producto entre bodegas (por ejemplo, de la bodega central a la de un galpón). Sale y entra al costo promedio.',
+  ajuste: 'Cuenta lo que hay físicamente y escribe la cantidad real: la app registra la diferencia. Sirve también para cargar el stock inicial.'
+};
+
+function opcionesBodegas(seleccionada){
+  return bodegasDeGranja().filter(b => b.activa !== false)
+    .map(b => `<option value="${b.id}" ${String(b.id) === String(seleccionada) ? 'selected' : ''}>${esc(nombreBodega(b))}</option>`).join('');
+}
+
+function abrirFormMovimiento(tipo){
+  if (!esStaff()) return;
+  if (!inventarioDisponible){ mostrarToast('Primero ejecuta el SQL 05 en Supabase.', 'advertencia'); return; }
+  if (!bodegasDeGranja().length){ mostrarToast('Crea primero una bodega para esta granja.', 'advertencia'); return; }
+  _tipoMovimiento = tipo;
+  const titulos = { compra: 'Registrar compra', produccion: 'Registrar producción propia', traslado: 'Traslado entre bodegas', ajuste: 'Ajuste por conteo físico' };
+  document.getElementById('tituloMovimiento').textContent = titulos[tipo];
+  document.getElementById('ayudaMovimiento').textContent = AYUDAS_MOVIMIENTO[tipo];
+  const central = bodegasDeGranja().find(b => b.galpon_id == null);
+  let cab = `<div class="fila-campos">
+      <div class="campo"><label>Fecha</label><input type="date" id="movFecha" value="${hoyISO()}" max="${hoyISO()}"></div>
+      <div class="campo"><label>${tipo === 'traslado' ? 'Bodega de origen' : 'Bodega'}</label><select id="movBodega">${opcionesBodegas(central ? central.id : null)}</select></div>`;
+  if (tipo === 'traslado'){
+    cab += `<div class="campo"><label>Bodega de destino</label><select id="movDestino">${opcionesBodegas(bodegasDeGranja().find(b => b.galpon_id != null)?.id)}</select></div>`;
+  }
+  cab += '</div>';
+  if (tipo === 'compra'){
+    cab += `<div class="fila-campos">
+      <div class="campo"><label>Proveedor</label><select id="movProveedor"><option value="">— Sin proveedor —</option>${proveedoresDB.filter(p => p.activo !== false).map(p => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></div>
+      <div class="campo"><label>N.º de factura / guía (opcional)</label><input type="text" id="movDocumento" placeholder="Ej: 001-002-0000123"></div>
+    </div>`;
+  }
+  if (tipo === 'ajuste' || tipo === 'traslado' || tipo === 'produccion'){
+    cab += `<div class="campo"><label>${tipo === 'ajuste' ? 'Motivo del ajuste' : 'Observación (opcional)'}</label><input type="text" id="movObservacion" style="max-width:none;" placeholder="${tipo === 'ajuste' ? 'Ej: Conteo semanal / Stock inicial / Sacos dañados' : ''}"></div>`;
+  }
+  cab += '<div class="seccion-titulo">Productos</div><div id="lineasMovimiento"></div>';
+  document.getElementById('cuerpoMovimiento').innerHTML = cab;
+  agregarLineaMovimiento();
+  const panel = document.getElementById('panelMovimiento');
+  panel.style.display = 'block';
+  if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function cerrarFormMovimiento(){
+  document.getElementById('panelMovimiento').style.display = 'none';
+  _tipoMovimiento = null;
+}
+
+function agregarLineaMovimiento(){
+  const cont = document.getElementById('lineasMovimiento');
+  if (!cont) return;
+  const tipo = _tipoMovimiento;
+  const productos = productosDisponibles.filter(p => p.categoria !== 'ave_bb')
+    .sort((a, b) => String(a.categoria).localeCompare(String(b.categoria)) || String(a.nombre).localeCompare(String(b.nombre)));
+  const etiquetaCantidad = tipo === 'ajuste' ? 'Cantidad real contada' : 'Cantidad';
+  const etiquetaPrecio = tipo === 'ajuste' ? 'Costo por kg/unidad (solo si sube el stock, opcional)' : (tipo === 'produccion' ? 'Costo' : 'Precio');
+  const div = document.createElement('div');
+  div.className = 'fila-campos linea-mov';
+  div.style.cssText = 'align-items:flex-end; border-bottom:1px dashed var(--borde); padding-bottom:8px; margin-bottom:8px;';
+  div.innerHTML = `
+    <div class="campo" style="min-width:180px;"><label>Producto</label>
+      <select class="mov-producto" onchange="actualizarLineaMovimiento(this)">
+        <option value="">Seleccione...</option>
+        ${productos.map(p => `<option value="${p.id}">${esc(p.nombre)}${p.categoria !== 'alimento' ? ' (' + esc(p.unidad_medida || p.categoria) + ')' : ''}</option>`).join('')}
+      </select></div>
+    <div class="campo" style="min-width:90px;"><label>${etiquetaCantidad}</label><input type="number" class="mov-cantidad" min="0" step="0.01"></div>
+    <div class="campo" style="min-width:140px;"><label>Unidad</label><select class="mov-unidad" onchange="actualizarLineaMovimiento(this)"></select></div>
+    ${tipo === 'traslado' ? '' : `<div class="campo" style="min-width:110px;"><label class="mov-etq-precio">${etiquetaPrecio}</label><input type="number" class="mov-precio" min="0" step="0.0001" placeholder="$"></div>`}
+    <button type="button" class="btn-remove-med" style="margin-bottom:14px;" onclick="this.closest('.linea-mov').remove()">✕</button>`;
+  cont.appendChild(div);
+  actualizarLineaMovimiento(div.querySelector('.mov-producto'));
+}
+
+// Ajusta unidades y la etiqueta del precio según el producto elegido
+function actualizarLineaMovimiento(el){
+  const linea = el.closest('.linea-mov');
+  const p = productoPorId(linea.querySelector('.mov-producto').value);
+  const selUnidad = linea.querySelector('.mov-unidad');
+  const valorPrevio = selUnidad.value;
+  if (el.classList.contains('mov-producto')){
+    if (!p || p.categoria === 'alimento'){
+      const habitual = p && p.kg_por_saco ? num(p.kg_por_saco) : 40;
+      const tamanos = [...new Set([habitual, 40, 45])].sort((a, b) => a - b);
+      selUnidad.innerHTML = tamanos.map(t => `<option value="s:${t}" ${t === habitual ? 'selected' : ''}>Sacos de ${fmtNum(t)} kg</option>`).join('') + '<option value="kg">kg</option>';
+    } else {
+      selUnidad.innerHTML = `<option value="u">${esc(p.unidad_medida || 'unidad')}</option>`;
+    }
+  } else if (valorPrevio) {
+    selUnidad.value = valorPrevio;
+  }
+  const etq = linea.querySelector('.mov-etq-precio');
+  if (etq && _tipoMovimiento !== 'ajuste'){
+    const base = _tipoMovimiento === 'produccion' ? 'Costo' : 'Precio';
+    etq.textContent = selUnidad.value.startsWith('s:') ? `${base} por saco` : `${base} por ${p && p.categoria !== 'alimento' ? (p.unidad_medida || 'unidad') : 'kg'}`;
+  }
+}
+
+async function guardarMovimiento(){
+  if (!esStaff() || !_tipoMovimiento) return;
+  const tipo = _tipoMovimiento;
+  const cabecera = {
+    tipo,
+    fecha: document.getElementById('movFecha').value,
+    bodega_id: document.getElementById('movBodega').value,
+    bodega_destino_id: document.getElementById('movDestino')?.value || null,
+    proveedor_id: document.getElementById('movProveedor')?.value || null,
+    documento: document.getElementById('movDocumento')?.value || null,
+    observacion: document.getElementById('movObservacion')?.value || null
+  };
+  const lineas = [];
+  for (const linea of document.querySelectorAll('#lineasMovimiento .linea-mov')){
+    const productoId = linea.querySelector('.mov-producto').value;
+    const cantidadTxt = linea.querySelector('.mov-cantidad').value;
+    if (!productoId && !cantidadTxt) continue;   // línea vacía
+    if (!productoId){ mostrarToast('Elige el producto en todas las líneas.', 'advertencia'); return; }
+    const cantidad = parseFloat(cantidadTxt);
+    if (isNaN(cantidad) || cantidad < 0 || (tipo !== 'ajuste' && cantidad === 0)){ mostrarToast('Revisa las cantidades.', 'advertencia'); return; }
+    const unidad = linea.querySelector('.mov-unidad').value;
+    const precioTxt = linea.querySelector('.mov-precio')?.value;
+    const precio = precioTxt === '' || precioTxt == null ? null : parseFloat(precioTxt);
+    const l = { producto_id: productoId };
+    let kg = cantidad;
+    if (unidad.startsWith('s:')){
+      l.kg_por_saco = parseFloat(unidad.slice(2));
+      kg = cantidad * l.kg_por_saco;
+      if (tipo !== 'ajuste') l.sacos = cantidad;
+    }
+    if (tipo === 'ajuste'){
+      l.cantidad_real = kg;
+      if (precio != null) l.costo_kg = unidad.startsWith('s:') ? precio / l.kg_por_saco : precio;
+    } else {
+      l.cantidad_kg = kg;
+      if (tipo === 'compra' || tipo === 'produccion'){
+        if (precio == null || precio < 0){ mostrarToast('Indica el precio de cada producto.', 'advertencia'); return; }
+        l.costo_kg = unidad.startsWith('s:') ? precio / l.kg_por_saco : precio;
+      }
+    }
+    lineas.push(l);
+  }
+  if (!lineas.length){ mostrarToast('Agrega al menos un producto.', 'advertencia'); return; }
+  if (tipo === 'ajuste' && !cabecera.observacion){ mostrarToast('Indica el motivo del ajuste.', 'advertencia'); return; }
+
+  const btn = document.getElementById('btnGuardarMovimiento');
+  btn.disabled = true;
+  const { data, error } = await supabaseClient.rpc('registrar_movimientos', { p_cabecera: cabecera, p_lineas: lineas });
+  btn.disabled = false;
+  if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error', 6000); return; }
+  cerrarFormMovimiento();
+  mostrarToast(tipo === 'ajuste' && data && data.lineas === 0 ? 'El conteo coincide con el sistema: no hubo cambios.' : 'Movimiento registrado.', 'exito');
+  await cargarInventario();
+}
+
+// ---------- Bodegas ----------
+function renderBodegas(){
+  const cont = document.getElementById('listaBodegas');
+  if (!cont) return;
+  const esAdmin = rolActual === 'admin';
+  document.getElementById('formBodega').style.display = esAdmin ? 'flex' : 'none';
+  document.getElementById('btnCrearBodega').style.display = esAdmin ? 'inline-flex' : 'none';
+  const bodegas = bodegasDeGranja();
+  cont.innerHTML = bodegas.length ? `<table>
+    <tr><th>Bodega</th><th>Tipo</th><th>Estado</th><th></th></tr>
+    ${bodegas.map(b => {
+      const g = b.galpon_id != null ? galpones.find(x => String(x.id) === String(b.galpon_id)) : null;
+      return `<tr>
+        <td>${esc(b.nombre)}</td>
+        <td>${g ? 'Del ' + esc(g.nombre) : 'Central de la granja'}</td>
+        <td>${b.activa === false ? 'Inactiva' : 'Activa'}</td>
+        <td>${esAdmin ? `<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="cambiarEstadoBodega('${esc(b.id)}')">${b.activa === false ? 'Activar' : 'Desactivar'}</button>` : ''}</td>
+      </tr>`;
+    }).join('')}
+  </table>` : '<div class="sub">Esta granja aún no tiene bodegas.</div>';
+  // Opciones del formulario: central o un galpón de esta granja
+  const sel = document.getElementById('bodGalpon');
+  if (sel){
+    const galponesGranja = galpones.filter(g => granjaActual && String(g.granjaId) === String(granjaActual.id));
+    sel.innerHTML = '<option value="">Central de la granja</option>' + galponesGranja.map(g => `<option value="${g.id}">Del ${esc(g.nombre)}</option>`).join('');
+  }
+}
+
+async function crearBodega(){
+  if (rolActual !== 'admin' || !granjaActual) return;
+  const galponId = document.getElementById('bodGalpon').value || null;
+  const g = galponId ? galpones.find(x => String(x.id) === String(galponId)) : null;
+  const nombre = document.getElementById('bodNombre').value.trim() || (g ? `Bodega ${g.nombre}` : 'Bodega central');
+  if (galponId && bodegasDB.some(b => String(b.galpon_id) === String(galponId) && b.activa !== false)){
+    mostrarToast('Ese galpón ya tiene una bodega activa.', 'advertencia'); return;
+  }
+  const { error } = await supabaseClient.from('bodegas').insert([{ granja_id: granjaActual.id, galpon_id: g ? g.id : null, nombre }]);
+  if (error){ mostrarToast('No se pudo crear la bodega: ' + mensajeError(error), 'error'); return; }
+  document.getElementById('bodNombre').value = '';
+  mostrarToast(`Bodega "${nombre}" creada.` + (g ? ' Desde ahora el consumo de ese galpón se descuenta de ella.' : ''), 'exito', 6000);
+  await cargarInventario();
+}
+
+async function cambiarEstadoBodega(id){
+  if (rolActual !== 'admin') return;
+  const b = bodegasDB.find(x => String(x.id) === String(id));
+  if (!b) return;
+  const activar = b.activa === false;
+  if (!activar){
+    const ex = existenciasDB.filter(e => String(e.bodega_id) === String(id) && Math.abs(num(e.cantidad_kg)) > 0.0001);
+    if (ex.length && !confirm('Esta bodega todavía tiene stock. ¿Desactivarla de todos modos? (Conviene trasladar o ajustar primero.)')) return;
+  }
+  const { error } = await supabaseClient.from('bodegas').update({ activa: activar }).eq('id', b.id);
+  if (error){ mostrarToast('No se pudo actualizar: ' + mensajeError(error), 'error'); return; }
+  await cargarInventario();
+}
+
+// ---------- Proveedores ----------
+function renderProveedores(){
+  const cont = document.getElementById('listaProveedores');
+  if (!cont) return;
+  cont.innerHTML = proveedoresDB.length ? `<table>
+    <tr><th>Proveedor</th><th>RUC</th><th>Teléfono</th><th>Compras (60 días)</th></tr>
+    ${proveedoresDB.map(p => {
+      const total = movimientosDB.filter(m => m.tipo === 'compra' && String(m.proveedor_id) === String(p.id)).reduce((s, m) => s + num(m.costo_total), 0);
+      return `<tr><td>${esc(p.nombre)}</td><td>${esc(p.ruc || '—')}</td><td>${esc(p.telefono || '—')}</td><td>${fmtDinero(total)}</td></tr>`;
+    }).join('')}
+  </table>` : '<div class="sub">Todavía no hay proveedores.</div>';
+}
+
+async function crearProveedor(){
+  if (!esStaff()) return;
+  const nombre = document.getElementById('provNombre').value.trim();
+  if (!nombre){ mostrarToast('Escribe el nombre del proveedor.', 'advertencia'); return; }
+  if (proveedoresDB.some(p => p.nombre.toLowerCase() === nombre.toLowerCase())){ mostrarToast('Ese proveedor ya existe.', 'advertencia'); return; }
+  const { error } = await supabaseClient.from('proveedores').insert([{
+    nombre,
+    ruc: document.getElementById('provRuc').value.trim() || null,
+    telefono: document.getElementById('provTelefono').value.trim() || null
+  }]);
+  if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error'); return; }
+  ['provNombre', 'provRuc', 'provTelefono'].forEach(id => { document.getElementById(id).value = ''; });
+  mostrarToast(`Proveedor "${nombre}" agregado.`, 'exito');
+  await cargarInventario();
 }
 
 // ============================================================
@@ -2713,7 +3338,33 @@ async function mostrarDetalleGalpon(id){
     }
     cont.innerHTML = html;
     iniciarVistaSemanal(series, saldoInicial);
+    agregarKpisCostoLote(g, saldo, dias);
   }
+}
+
+// Costo de alimento del lote (del inventario) y conversión alimenticia
+async function agregarKpisCostoLote(g, avesVivas, dias){
+  const kpis = document.getElementById('kpisDetalleDashboard');
+  if (!kpis) return;
+  const conDatos = dias.filter(Boolean);
+  const kgAlimento = conDatos.reduce((s, d) => s + num(d.cons), 0);
+  let pesoUltimo = null;
+  conDatos.forEach(d => { if (d.peso) pesoUltimo = num(d.peso); });
+  let extra = '';
+  // Conversión alimenticia aproximada (engorde): kg de alimento / kg de ave en pie
+  if (g.tipo === 'engorde' && pesoUltimo && avesVivas > 0 && kgAlimento > 0){
+    const conversion = kgAlimento / (avesVivas * pesoUltimo / 1000);
+    extra += `<div class="kpi"><div class="label">Conversión alimenticia (aprox.)</div><div class="valor">${conversion.toFixed(2)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtNum(kgAlimento, 0)} kg de alimento</div></div>`;
+  }
+  if (inventarioDisponible && esStaff()){
+    const { data, error } = await supabaseClient.from('movimientos_inventario')
+      .select('costo_total').eq('lote_id', g.id).eq('tipo', 'consumo');
+    if (!error && data && data.length){
+      const costo = data.reduce((s, m) => s - num(m.costo_total), 0);
+      extra += `<div class="kpi"><div class="label">Costo de alimento</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">${avesVivas > 0 ? fmtDinero(costo / avesVivas) + ' por ave viva' : ''}</div></div>`;
+    }
+  }
+  if (extra && window._galponDetalleActual === g) kpis.insertAdjacentHTML('beforeend', extra);
 }
 
 function agregarSemanal(serie, modo){
@@ -2850,7 +3501,7 @@ function inicializarVistaTactil() {
   // Llenar el select de Medicinas (solo categoría 'medicina'); el valor es el id del producto
   const selectMed = document.getElementById('tactilMedSelect');
   if (selectMed) {
-    const medicinas = productosDisponibles.filter(p => p.categoria === 'medicina');
+    const medicinas = productosDisponibles.filter(p => p.categoria === 'medicina' && productoAplicaA(p, g.tipo));
     selectMed.innerHTML = '<option value="">Seleccione...</option>' + 
       medicinas.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
   }
@@ -2868,9 +3519,12 @@ function inicializarVistaTactil() {
   botonesHTML += `<button class="tab-tactil" id="tabBtnOtros" onclick="cambiarTareaTactil('otros')">Otros</button>`;
   tabsTareas.innerHTML = botonesHTML;
 
-  // Mortalidad de machos solo en reproductoras
+  // Mortalidad según el sexo del lote: hembras, machos o ambos
+  const sexo = sexoDeLote(g);
+  const filaHembras = document.getElementById('tactilMortH').closest('.fila-tactil');
   const filaMachos = document.getElementById('filaMortMachos');
-  if (filaMachos) filaMachos.style.display = (g.tipo === 'reproductora') ? 'flex' : 'none';
+  if (filaHembras) filaHembras.style.display = sexo === 'machos' ? 'none' : 'flex';
+  if (filaMachos) filaMachos.style.display = sexo === 'hembras' ? 'none' : 'flex';
 
   // 2. Producción: la ponedora solo registra huevo comercial; la reproductora, los cuatro tipos
   const visiblesPorTipo = {
@@ -2942,7 +3596,7 @@ function actualizarFechaTactil() {
   document.getElementById('tactilLoteNum').textContent = g.numero;
   document.getElementById('tactilNumAves').textContent = g.numInicial.toLocaleString('es');
   document.getElementById('tactilRaza').textContent = g.raza;
-  document.getElementById('tactilTipo').textContent = nombresTipo[g.tipo] || g.tipo;
+  document.getElementById('tactilTipo').textContent = etiquetaTipo(g);
   
   // Datos existentes de este día
   const entradas = registrosSimple[g.id] || {};
@@ -2984,7 +3638,7 @@ function actualizarFechaTactil() {
     }
   });
 
-  ['tactilConsumoSelect', 'tactilConsumoCant', 'tactilMedSelect', 'tactilMedCant'].forEach(id => {
+  ['tactilConsumoSelect', 'tactilConsumoCant', 'tactilConsumoUnidad', 'tactilMedSelect', 'tactilMedCant'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = yaGuardado;
   });
@@ -3120,14 +3774,43 @@ function renderizarMedicinasTactiles() {
 function inicializarConsumosTactiles() {
   const select = document.getElementById('tactilConsumoSelect');
   if (!select) return;
-  const alimentos = productosDisponibles.filter(p => p.categoria === 'alimento');
+  // Solo los alimentos del tipo de crianza del lote
+  const tipo = loteActual ? loteActual.tipo : null;
+  const alimentos = productosDisponibles.filter(p => p.categoria === 'alimento' && (!tipo || productoAplicaA(p, tipo)));
   select.innerHTML = '<option value="">Seleccione un alimento...</option>' + 
     alimentos.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
+  actualizarUnidadesConsumo();
+}
+
+// Unidades para registrar el consumo: sacos del tamaño habitual del producto, el otro tamaño común, o kg
+function actualizarUnidadesConsumo() {
+  const select = document.getElementById('tactilConsumoSelect');
+  const selUnidad = document.getElementById('tactilConsumoUnidad');
+  const info = document.getElementById('tactilStockInfo');
+  if (!select || !selUnidad) return;
+  const producto = productosDisponibles.find(p => String(p.id) === select.value);
+  const habitual = producto && producto.kg_por_saco ? num(producto.kg_por_saco) : 40;
+  const tamanos = [...new Set([habitual, 40, 45])].sort((a, b) => a - b);
+  selUnidad.innerHTML = tamanos.map(t => `<option value="s:${t}" ${t === habitual ? 'selected' : ''}>Sacos de ${fmtNum(t)} kg</option>`).join('')
+    + '<option value="kg">Kilos (kg)</option>';
+
+  // Cuánto hay en la bodega de la que sale el alimento de este galpón
+  if (!info) return;
+  info.textContent = '';
+  if (!producto || !loteActual || !inventarioDisponible) return;
+  const bodega = bodegaParaGalpon(loteActual.galponId);
+  if (!bodega) return;
+  const ex = existenciaDe(bodega.id, producto.id);
+  const kg = ex ? num(ex.cantidad_kg) : 0;
+  info.innerHTML = kg > 0
+    ? `En ${esc(bodega.nombre)}: <b>${fmtNum(kg / habitual)} sacos</b> (${fmtNum(kg)} kg)`
+    : `<span style="color:var(--amarillo);">⚠ ${esc(bodega.nombre)} no registra stock de este alimento. Avisa al supervisor.</span>`;
 }
 
 function agregarConsumoTactil() {
   const select = document.getElementById('tactilConsumoSelect');
   const cantInput = document.getElementById('tactilConsumoCant');
+  const unidad = document.getElementById('tactilConsumoUnidad')?.value || 'kg';
   const producto = productosDisponibles.find(p => String(p.id) === select.value);
   const cantidad = parseFloat(cantInput.value) || 0;
   
@@ -3135,13 +3818,27 @@ function agregarConsumoTactil() {
     mostrarToast('Seleccione un alimento y una cantidad válida.', 'advertencia');
     return;
   }
+
+  // Conversión a kg (el inventario y los indicadores trabajan en kg)
+  let kg = cantidad, sacos = null, kgPorSaco = null;
+  if (unidad.startsWith('s:')) {
+    kgPorSaco = parseFloat(unidad.slice(2));
+    sacos = cantidad;
+    kg = Math.round(cantidad * kgPorSaco * 100) / 100;
+  }
   
   const existente = consumosTactilesTemp.find(c => String(c.producto_id) === String(producto.id));
-  if (existente) existente.cantidad += cantidad;
-  else consumosTactilesTemp.push({ producto_id: producto.id, nombre: producto.nombre, cantidad });
+  if (existente) {
+    existente.cantidad = Math.round((existente.cantidad + kg) * 100) / 100;
+    if (sacos != null || existente.sacos != null) existente.sacos = (existente.sacos || 0) + (sacos || 0);
+    if (existente.kg_por_saco !== kgPorSaco) existente.kg_por_saco = null;   // tamaños mezclados
+  } else {
+    consumosTactilesTemp.push({ producto_id: producto.id, nombre: producto.nombre, cantidad: kg, sacos, kg_por_saco: kgPorSaco });
+  }
   
   select.value = '';
   cantInput.value = '0';
+  actualizarUnidadesConsumo();
   renderizarConsumoTactil();
 }
 
@@ -3166,7 +3863,7 @@ function renderizarConsumoTactil() {
     <div class="item-lista-tactil">
       <div class="nombre">${esc(c.nombre)}</div>
       <div style="display:flex; align-items:center;">
-        <div class="cantidad">${c.cantidad} kg</div>
+        <div class="cantidad">${textoCantidadConsumo(c)}</div>
         <button type="button" class="btn-eliminar" onclick="eliminarConsumoTactil(${index})" title="Eliminar">✕</button>
       </div>
     </div>
@@ -3203,8 +3900,9 @@ async function guardarTactil() {
   const g = loteActual;
   if (!g || _guardandoTactil) return;
 
-  const mortH = parseInt(document.getElementById('tactilMortH')?.value) || 0;
-  const mortM = g.tipo === 'reproductora' ? (parseInt(document.getElementById('tactilMortM')?.value) || 0) : 0;
+  const sexoLote = sexoDeLote(g);
+  const mortH = sexoLote !== 'machos' ? (parseInt(document.getElementById('tactilMortH')?.value) || 0) : 0;
+  const mortM = sexoLote !== 'hembras' ? (parseInt(document.getElementById('tactilMortM')?.value) || 0) : 0;
   const peso = parseFloat(document.getElementById('tactilPeso')?.value) || null;
   const temp = parseFloat(document.getElementById('tactilTemp')?.value) || null;
   const humedad = parseFloat(document.getElementById('tactilHumedad')?.value) || null;
@@ -3236,6 +3934,17 @@ async function guardarTactil() {
     mostrarToast(`Error: El saldo es de ${saldoActual} aves.`, 'error');
     return;
   }
+  // En lotes mixtos se valida cada sexo por separado
+  if (sexoLote === 'mixto') {
+    let saldoH = g.numInicialH, saldoM = g.numInicialM;
+    Object.keys(entradas).filter(k => k !== fechaTactilActual).forEach(k => {
+      saldoH -= entradas[k].mortH || 0; saldoM -= entradas[k].mortM || 0;
+    });
+    if (mortH > saldoH || mortM > saldoM) {
+      mostrarToast(`Error: quedan ${saldoH} hembras y ${saldoM} machos.`, 'error');
+      return;
+    }
+  }
 
   if (!confirm('¿Guardar el registro de este día? Una vez guardado ya no podrás modificarlo.')) return;
 
@@ -3256,7 +3965,7 @@ async function guardarTactil() {
       huevo_extra: huevoExtra,
       huevo_roto: huevoRoto
     },
-    consumos: consumosTactilesTemp.map(c => ({ producto_id: c.producto_id, nombre: c.nombre, cantidad: c.cantidad })),
+    consumos: consumosTactilesTemp.map(c => ({ producto_id: c.producto_id, nombre: c.nombre, cantidad: c.cantidad, sacos: c.sacos ?? null, kg_por_saco: c.kg_por_saco ?? null })),
     medicinas: medicinasTactilesTemp.map(m => ({ producto_id: m.producto_id, nombre: m.nombre, cantidad: m.cantidad }))
   };
 
@@ -3267,6 +3976,7 @@ async function guardarTactil() {
   try {
     await guardarDiaEnNube(datos.registro, datos.consumos, datos.medicinas);
     entradas[fechaTactilActual] = registroLocalDesdeFormulario(datos);
+    try { await cargarExistencias(); } catch (e) { console.warn(e); }
     guardarCacheLocal();
     mostrarToast('¡Guardado en la nube!', 'exito');
   } catch (err) {
@@ -3524,6 +4234,7 @@ async function cargarDatosDesdeNube() {
       numInicialM: l.aves_iniciales_m || 0,
       numInicial: (l.aves_iniciales_h || 0) + (l.aves_iniciales_m || 0),
       fechaIngreso: l.fecha_ingreso,
+      sexo: l.sexo || null,
       finalizado: l.finalizado,
       semana: calcularSemanaDesdeIngreso(l.fecha_ingreso) + 1,
       semanaFinal: l.semana_final
@@ -3544,6 +4255,9 @@ async function cargarDatosDesdeNube() {
       galpones = galpones.filter(g => misGalponesIds.includes(g.id));
       lotes = lotes.filter(l => misGalponesIds.includes(l.galponId));
     }
+
+    // Inventario (si ya existe en la base)
+    await cargarExistencias();
 
     // Registros de los lotes vigentes (para alertas y tendencias del dashboard)
     const idsVigentes = lotes.filter(l => !l.finalizado).map(l => l.id);
@@ -3581,6 +4295,7 @@ async function cargarDatosDesdeNube() {
 
   if (rolActual === 'admin') {
     renderListaTiposCrianza();
+    renderListaProductos();
     renderListaRazas();
     cargarUsuarios();
     cargarBitacora();
@@ -3629,6 +4344,20 @@ Object.assign(window, {
   actualizarGalponesUsuario,
   guardarUsuario,
   cargarBitacora,
+  toggleFormProducto,
+  guardarProducto,
+  cargarInventario,
+  renderMovimientos,
+  abrirFormMovimiento,
+  cerrarFormMovimiento,
+  agregarLineaMovimiento,
+  actualizarLineaMovimiento,
+  guardarMovimiento,
+  anularMovimiento,
+  crearBodega,
+  cambiarEstadoBodega,
+  crearProveedor,
+  actualizarUnidadesConsumo,
   cambiarTareaTactil,
   cambiarDiaTactil,
   agregarMedicinaTactil,
