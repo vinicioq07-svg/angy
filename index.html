@@ -422,6 +422,7 @@
               <option value="galón">Galones</option>
               <option value="bolsa">Bolsas</option>
             </select></div>
+          <div class="campo" id="campoRetiro" style="display:none;"><label>Días de retiro</label><input type="number" id="prodDiasRetiro" min="0" step="1" placeholder="0 si no tiene"></div>
           <div class="campo" id="campoContenido" style="display:none;"><label id="etqContenido">Contenido de cada una</label><input type="number" id="prodContenido" min="0" step="any" placeholder="Ej: 500"></div>
           <div class="campo"><label>Descripción (opcional)</label><input type="text" id="prodDescripcion" placeholder="Ej: Alimento para etapa inicial"></div>
         </div>
@@ -621,6 +622,12 @@
 
     <!-- MODO SIMPLE -->
     <div id="modoSimple" style="display:none;">
+      <div class="panel" id="panelCopiloto" style="display:none;">
+        <h3 id="tituloCopiloto">Copiloto del lote</h3>
+        <div class="sub" id="indicadoresCopiloto"></div>
+        <div id="mensajesCopiloto"></div>
+        <div id="agendaCopiloto"></div>
+      </div>
       <div class="panel">
         <h3 id="loteNombreTituloSimple">Galpón B — Lote 1</h3>
         <div class="sub">Vista tipo papel · los días con candado ya están guardados · <b>Haz clic en una semana para expandirla</b></div>
@@ -652,6 +659,9 @@
           <div><span>Raza:</span> <strong id="tactilRaza">Ross 308</strong></div>
           <div><span>Tipo:</span> <strong id="tactilTipo">Engorde</strong></div>
         </div>
+
+        <!-- Recordatorios del copiloto para el galponero -->
+        <div id="paraHoyTactil"></div>
 
 <!-- ================= PESTAÑA: CONSUMO ================= -->
 <div id="tareaConsumo" class="grid-tactil-nuevo" style="display:none;">

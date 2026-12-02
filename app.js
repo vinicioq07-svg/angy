@@ -505,6 +505,15 @@ function obtenerAplicacionesMedicina(lote){
   return resultado;
 }
 
+// Compara nombres de productos sin importar mayúsculas, tildes ni espacios ("Gumboro" = "gumboro ")
+function normalizarNombre(t){
+  return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function mismoProducto(a, b){
+  const x = normalizarNombre(a), y = normalizarNombre(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+}
+
 function calcularEstadoManejo(lote){
   const guia = guiasRaza[lote.raza];
   if (!guia || !guia.manejo || !guia.manejo.length || !esFechaCalculable(lote.fechaIngreso)) return [];
@@ -516,7 +525,8 @@ function calcularEstadoManejo(lote){
 
   return guia.manejo.map(item => {
     let mejorDiff = null, aplicacion = null;
-    aplicaciones.forEach(ap => {
+    // Solo cuenta la aplicación del MISMO producto (antes cualquier medicina cercana marcaba la vacuna como aplicada)
+    aplicaciones.filter(ap => mismoProducto(ap.producto, item.producto)).forEach(ap => {
       const diffDias = ap.diaVida - item.diaVida;
       if (mejorDiff === null || Math.abs(diffDias) < Math.abs(mejorDiff)){ mejorDiff = diffDias; aplicacion = ap; }
     });
@@ -551,7 +561,7 @@ function obtenerMedicinasPendientesParaDia(lote, numDia) {
   
   return guia.manejo.filter(item => {
     const aplicada = aplicaciones.some(ap => 
-      ap.producto === item.producto && Math.abs(ap.diaVida - diaVida) <= 2
+      mismoProducto(ap.producto, item.producto) && Math.abs(ap.diaVida - diaVida) <= 2
     );
     return !aplicada && Math.abs(item.diaVida - diaVida) <= 0;
   });
@@ -878,11 +888,13 @@ function renderGridGalpones(){
       if (esStaff()) {
         div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="sub">Sin lote activo</div>
+          ${htmlUltimoLote(galpon.id)}
           <button id="btnNuevoLote-${galpon.id}" class="btn-nuevo-lote" onclick="toggleFormNuevoLote(${galpon.id})">+ Iniciar nuevo lote</button>
           ${lotesDeGalpon(galpon.id).length ? `<button class="btn-secundario" onclick="verHistorialGalpon(${galpon.id})">📊 Historial</button>` : ''}`;
       } else {
         div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
-          <div class="sub">Este galpón no tiene un lote vigente.</div>`;
+          <div class="sub">Este galpón no tiene un lote vigente.</div>
+          ${htmlUltimoLote(galpon.id)}`;
       }
     }
     grid.appendChild(div);
@@ -1075,6 +1087,7 @@ async function seleccionarLote(id){
   aplicarRol();
   cerrarFormEconomia();
   cargarEconomiaLote();
+  renderCopilotoLote();
 }
 
 function actualizarEncabezados(){
@@ -2215,6 +2228,7 @@ async function guardarEdicionModal() {
     await cargarRegistrosDelLote(g.id);
     cerrarModal();
     renderizarSemanas();
+    renderCopilotoLote();
     mostrarToast(previo ? 'Cambios guardados (quedaron en la bitácora).' : `Registro guardado (${medicinas.length} medicinas aplicadas).`, 'exito');
   } catch (err) {
     console.error(err);
@@ -2295,7 +2309,7 @@ function renderListaProductos(){
       return `<tr>
         <td>${esc(p.nombre)}</td>
         <td>${esc(NOMBRES_CATEGORIA[p.categoria] || p.categoria || '—')}</td>
-        <td>${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}${p.categoria !== 'alimento' && p.presentacion ? ` · ${esc(p.presentacion)} de ${fmtNum(p.contenido_presentacion)} ${esc(p.unidad_medida || '')}` : ''}</td>
+        <td>${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}${p.categoria !== 'alimento' && p.presentacion ? ` · ${esc(p.presentacion)} de ${fmtNum(p.contenido_presentacion)} ${esc(p.unidad_medida || '')}` : ''}${p.dias_retiro ? ` · retiro ${p.dias_retiro} días` : ''}</td>
         <td>${tipos}</td>
         <td><button class="btn-secundario" style="padding:4px 10px; min-height:auto; font-size:12px;" onclick="toggleFormProducto('${esc(p.id)}')">✏️ Editar</button></td>
       </tr>`;
@@ -2327,6 +2341,7 @@ function toggleFormProducto(id){
   document.getElementById('prodKgSaco').value = prod && prod.kg_por_saco ? prod.kg_por_saco : '';
   document.getElementById('prodPresentacion').value = prod && prod.presentacion ? prod.presentacion : '';
   document.getElementById('prodContenido').value = prod && prod.contenido_presentacion ? prod.contenido_presentacion : '';
+  document.getElementById('prodDiasRetiro').value = prod && prod.dias_retiro != null ? prod.dias_retiro : '';
   actualizarCamposProducto();
   const marcados = prod && Array.isArray(prod.tipos_crianza) ? prod.tipos_crianza : [];
   document.getElementById('prodTiposCrianza').innerHTML = tiposCrianza.map(t => `
@@ -2343,6 +2358,8 @@ function actualizarCamposProducto(){
   const hayColumnas = productosDisponibles.length === 0 || 'presentacion' in productosDisponibles[0];
   document.getElementById('campoKgSaco').style.display = esAlimento ? 'block' : 'none';
   document.getElementById('campoPresentacion').style.display = !esAlimento && hayColumnas ? 'block' : 'none';
+  const hayRetiro = productosDisponibles.length === 0 || 'dias_retiro' in productosDisponibles[0];
+  document.getElementById('campoRetiro').style.display = document.getElementById('prodCategoria').value === 'medicina' && hayRetiro ? 'block' : 'none';
   const pres = document.getElementById('prodPresentacion').value;
   document.getElementById('campoContenido').style.display = !esAlimento && hayColumnas && pres ? 'block' : 'none';
   const unidad = document.getElementById('prodUnidad').value;
@@ -2374,6 +2391,11 @@ async function guardarProducto(){
     if (pres && !(contenido > 0)) { mostrarToast(`Indica cuánto contiene cada ${pres}.`, 'advertencia'); return; }
     fila.presentacion = pres || null;
     fila.contenido_presentacion = pres ? contenido : null;
+  }
+  // Días de retiro (solo medicinas; columna del SQL 10)
+  if ('dias_retiro' in (productosDisponibles[0] || {})) {
+    const retiro = parseInt(document.getElementById('prodDiasRetiro').value);
+    fila.dias_retiro = fila.categoria === 'medicina' && retiro > 0 ? retiro : null;
   }
   const consulta = _productoEnEdicion
     ? supabaseClient.from('productos').update(fila).eq('id', _productoEnEdicion.id).select().single()
@@ -2725,6 +2747,356 @@ async function quitarAccesoUsuario(){
 }
 
 // ============================================================
+//  COPILOTO DEL LOTE
+//  Lee los registros y avisa en palabras simples cómo va el lote,
+//  qué hay que atender y qué toca en los próximos días.
+// ============================================================
+const _historicoGalpon = {};   // clave galpón|tipo -> { lotes: [{ lote, dias: [...] }] }
+const _ultimoLoteGalpon = {};  // galpónId -> { actual, anterior } (resumen productivo, sin dinero)
+
+function fechaCorta(iso){
+  return iso ? formatearFechaCorta(new Date(iso + 'T00:00:00')) : '';
+}
+
+function diaDeVida(g, fechaIso){
+  return Math.round((new Date(fechaIso + 'T00:00:00') - new Date(g.fechaIngreso + 'T00:00:00')) / 86400000) + 1;
+}
+
+// Convierte los registros (por fecha) en un arreglo por día de vida, con el saldo de aves de cada día
+function diasDeVida(g, entradas){
+  const claves = Object.keys(entradas || {}).sort();
+  const dias = [];
+  let saldo = g.numInicial;
+  claves.forEach(k => {
+    const e = entradas[k];
+    const dia = diaDeVida(g, k);
+    if (dia < 1) return;
+    const saldoAntes = saldo;
+    saldo -= (e.mort || 0) + (e.salida || 0);
+    if (e.soloVentas) return;   // día con solo ventas: cuenta para el saldo, no tiene datos del galpón
+    dias.push({ fecha: k, dia, saldoAntes, saldo, ...e });
+  });
+  return dias;
+}
+
+// Indicadores productivos del lote (sin dinero)
+function indicadoresProductivos(g){
+  const dias = diasDeVida(g, registrosSimple[g.id] || {});
+  if (!dias.length) return null;
+  const ini = g.numInicial || 0;
+  const mort = dias.reduce((s, d) => s + (d.mort || 0), 0);
+  const ultimo = dias[dias.length - 1];
+  const kgAlimento = dias.reduce((s, d) => s + num(d.cons), 0);
+  let pesoUlt = null, diaPeso = null;
+  dias.forEach(d => { if (d.peso) { pesoUlt = num(d.peso); diaPeso = d.dia; } });
+  const ind = {
+    edad: ultimo.dia,
+    mortalidadPct: ini ? 100 * mort / ini : null,
+    viabilidadPct: ini ? 100 * (ini - mort) / ini : null,
+    saldo: ultimo.saldo,
+    kgAlimento, pesoUlt, diaPeso
+  };
+  // Conversión e IEP (engorde): aves que sobrevivieron (vivas o vendidas) × peso
+  const avesProductivas = ini - mort;
+  if (g.tipo === 'engorde' && pesoUlt && avesProductivas > 0 && kgAlimento > 0){
+    ind.conversion = kgAlimento / (avesProductivas * pesoUlt / 1000);
+    ind.iep = ind.viabilidadPct * (pesoUlt / 1000) / (ultimo.dia * ind.conversion) * 100;
+  }
+  // Postura del último día (ponedoras y reproductoras)
+  if ((g.tipo === 'ponedora' || g.tipo === 'reproductora') && ultimo.postura > 0 && ultimo.saldoAntes > 0){
+    ind.posturaPct = 100 * ultimo.postura / ultimo.saldoAntes;
+  }
+  return ind;
+}
+
+// Carga (una vez) los registros de los lotes cerrados del mismo galpón y tipo de crianza
+async function cargarHistoricoGalpon(g){
+  if (!esStaff()) return null;
+  const clave = `${g.galponId}|${g.tipo}`;
+  if (_historicoGalpon[clave]) return _historicoGalpon[clave];
+  const anteriores = lotes.filter(l => String(l.galponId) === String(g.galponId) && l.tipo === g.tipo && l.finalizado && l.id !== g.id && esFechaCalculable(l.fechaIngreso));
+  const hist = { lotes: [] };
+  if (anteriores.length){
+    const { data, error } = await supabaseClient.from('registros_diarios').select(SELECT_REGISTRO).in('lote_id', anteriores.map(l => l.id));
+    if (error){ console.warn('No se pudo cargar el historial del galpón', error); return hist; }
+    anteriores.forEach(l => {
+      const entradas = {};
+      (data || []).filter(r => r.lote_id === l.id).forEach(r => { entradas[r.fecha] = mapearRegistro(r); });
+      const dias = diasDeVida(l, entradas);
+      if (dias.length) hist.lotes.push({ lote: l, dias });
+    });
+  }
+  _historicoGalpon[clave] = hist;
+  return hist;
+}
+
+function promedio(valores){
+  const v = valores.filter(x => x != null && !isNaN(x));
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+// Mortalidad acumulada (%) de un lote histórico hasta el día D (solo si ese lote llegó a esa edad)
+function mortAcumHasta(h, D){
+  if (!h.dias.length || h.dias[h.dias.length - 1].dia < D) return null;
+  const m = h.dias.filter(d => d.dia <= D).reduce((s, d) => s + (d.mort || 0), 0);
+  return h.lote.numInicial ? 100 * m / h.lote.numInicial : null;
+}
+// Peso promedio registrado cerca del día D (±3 días)
+function pesoCercaDe(h, D){
+  return promedio(h.dias.filter(d => d.peso && Math.abs(d.dia - D) <= 3).map(d => num(d.peso)));
+}
+// Series semanales de un lote histórico (para dibujar la curva propia del galpón)
+function seriesSemanalesHistoricas(h){
+  const s = { chartD1: [], chartD2: [], chartD4: [] };
+  const gramosPorSemana = [];
+  h.dias.forEach(d => {
+    const w = Math.floor((d.dia - 1) / 7);
+    s.chartD1[w] = (s.chartD1[w] || 0) + (d.mort || 0);
+    if (d.cons && d.saldoAntes > 0) (gramosPorSemana[w] = gramosPorSemana[w] || []).push(num(d.cons) * 1000 / d.saldoAntes);
+    if (d.peso) s.chartD4[w] = num(d.peso);
+  });
+  gramosPorSemana.forEach((arr, w) => { if (arr) s.chartD2[w] = Math.round(promedio(arr)); });
+  return s;
+}
+function curvaPropiaSemanal(hist){
+  if (!hist || !hist.lotes.length) return null;
+  const todas = hist.lotes.map(seriesSemanalesHistoricas);
+  const curva = {};
+  ['chartD1', 'chartD2', 'chartD4'].forEach(id => {
+    const largo = Math.max(...todas.map(t => t[id].length));
+    curva[id] = Array.from({ length: largo }, (_, w) => {
+      const p = promedio(todas.map(t => t[id][w]));
+      return p == null ? null : Math.round(p * 10) / 10;
+    });
+  });
+  return curva;
+}
+
+// Retiros de medicamentos vigentes: no vender antes de la fecha indicada
+function retirosVigentes(g){
+  const hoy = hoyISO();
+  const fines = {};
+  Object.entries(registrosSimple[g.id] || {}).forEach(([fecha, e]) => {
+    (e.medicinas || []).forEach(m => {
+      const p = productoPorId(m.producto_id) || productosDisponibles.find(x => x.nombre === m.nombre);
+      const dias = p && p.dias_retiro ? Number(p.dias_retiro) : 0;
+      if (!dias) return;
+      const fin = new Date(fecha + 'T00:00:00'); fin.setDate(fin.getDate() + dias);
+      const finIso = fechaISO(fin);
+      if (finIso > hoy && (!fines[p.nombre] || fines[p.nombre].hasta < finIso)) fines[p.nombre] = { producto: p.nombre, aplicado: fecha, hasta: finIso };
+    });
+  });
+  return Object.values(fines).sort((a, b) => b.hasta.localeCompare(a.hasta));
+}
+
+// Agenda de los próximos días: vacunas/medicinas programadas y pesaje
+function agendaLote(g){
+  const agenda = [];
+  if (!esFechaCalculable(g.fechaIngreso)) return agenda;
+  const diaHoy = diaDeVida(g, hoyISO());
+  calcularEstadoManejo(g).forEach(item => {
+    if (item.aplicacion) return;
+    const falta = item.diaVida - diaHoy;
+    if (item.estado === 'pendiente' && falta <= 3){
+      agenda.push({ nivel: 'ok', cuando: falta === 0 ? 'Hoy' : falta === 1 ? 'Mañana' : `En ${falta} días`, orden: falta,
+        texto: `${item.producto}${item.dosis ? ' · ' + item.dosis : ''} (día ${item.diaVida})` });
+    } else if (item.estado === 'amarillo' || item.estado === 'rojo'){
+      agenda.push({ nivel: falta === 0 ? 'atencion' : 'alerta', cuando: falta === 0 ? 'Hoy' : `Atrasada ${-falta} día(s)`, orden: falta,
+        texto: `${item.producto}${item.dosis ? ' · ' + item.dosis : ''} (día ${item.diaVida})` });
+    }
+  });
+  const dias = diasDeVida(g, registrosSimple[g.id] || {});
+  let diaPeso = null;
+  dias.forEach(d => { if (d.peso) diaPeso = d.dia; });
+  if (diaHoy >= 7 && (diaPeso == null || diaHoy - diaPeso >= 7)){
+    agenda.push({ nivel: 'atencion', cuando: 'Hoy', orden: 0,
+      texto: diaPeso == null ? 'Pesaje semanal: pesar al menos 30 aves' : `Pesaje semanal (último pesaje: día ${diaPeso})` });
+  }
+  return agenda.sort((a, b) => a.orden - b.orden);
+}
+
+// Mensajes del copiloto, ordenados: alerta → atención → bien
+function copilotoLote(g, hist){
+  const msgs = [];
+  const add = (nivel, texto) => msgs.push({ nivel, texto });
+  const entradas = registrosSimple[g.id] || {};
+  const hoy = hoyISO();
+  const guia = guiasRaza[g.raza];
+
+  // 1. Días sin registrar
+  if (esFechaCalculable(g.fechaIngreso)){
+    const faltan = [];
+    for (let f = new Date(g.fechaIngreso + 'T00:00:00'); fechaISO(f) < hoy; f.setDate(f.getDate() + 1)){
+      const k = fechaISO(f);
+      if (!entradas[k] || entradas[k].soloVentas) faltan.push(k);
+    }
+    if (faltan.length){
+      add(faltan.length >= 3 ? 'alerta' : 'atencion',
+        `Faltan registrar ${faltan.length} día(s): ${faltan.slice(-3).map(fechaCorta).join(', ')}${faltan.length > 3 ? '…' : ''}`);
+    }
+  }
+
+  // 2. Alertas contra la guía de la raza, agua, consumo, uniformidad, vacunas atrasadas
+  evaluarAlertasLote(g, obtenerMortalidadSerie(g)).forEach(a => add('alerta', a));
+
+  const dias = diasDeVida(g, entradas);
+  if (dias.length){
+    const ultimo = dias[dias.length - 1];
+
+    // 3. Tendencia de mortalidad: últimos 3 días contra los 7 anteriores
+    if (dias.length >= 6){
+      const ult3 = promedio(dias.slice(-3).map(d => d.mort || 0));
+      const prev = promedio(dias.slice(-10, -3).map(d => d.mort || 0));
+      if (ult3 >= 2 && prev != null && ult3 >= prev * 2){
+        add('alerta', `La mortalidad de los últimos 3 días (${fmtNum(ult3)} aves/día) es más del doble del promedio anterior (${fmtNum(prev)} aves/día). Revisar el galpón.`);
+      }
+    }
+
+    // 4. Mortalidad acumulada contra los lotes anteriores del mismo galpón (a la misma edad)
+    if (hist && hist.lotes.length && g.numInicial){
+      const D = ultimo.dia;
+      const actual = 100 * dias.reduce((s, d) => s + (d.mort || 0), 0) / g.numInicial;
+      const ref = promedio(hist.lotes.map(h => mortAcumHasta(h, D)));
+      if (ref != null){
+        if (actual > ref * 1.25 && actual - ref >= 0.3){
+          add('atencion', `Mortalidad acumulada ${fmtNum(actual, 2)} %: más alta que tus lotes anteriores de este galpón a la misma edad (${fmtNum(ref, 2)} % al día ${D}).`);
+        } else if (actual < ref * 0.8){
+          add('ok', `Mortalidad acumulada ${fmtNum(actual, 2)} %: mejor que tus lotes anteriores de este galpón a la misma edad (${fmtNum(ref, 2)} %).`);
+        }
+      }
+    }
+
+    // 5. Peso: contra la guía (si está dentro de lo normal) y contra los lotes anteriores
+    const conPeso = dias.filter(d => d.peso);
+    if (conPeso.length){
+      const p = conPeso[conPeso.length - 1];
+      const filaGuia = guia && guia.semanas ? guia.semanas[Math.ceil(p.dia / 7)] : null;
+      if (filaGuia && filaGuia.pesoEsperadoG){
+        const dif = 100 * (num(p.peso) - filaGuia.pesoEsperadoG) / filaGuia.pesoEsperadoG;
+        if (Math.abs(dif) <= 8) add('ok', `Peso ${fmtNum(p.peso, 0)} g el día ${p.dia}: acorde a la guía (${dif >= 0 ? '+' : ''}${fmtNum(dif)} %).`);
+      }
+      if (hist && hist.lotes.length){
+        const ref = promedio(hist.lotes.map(h => pesoCercaDe(h, p.dia)));
+        if (ref){
+          const dif = 100 * (num(p.peso) - ref) / ref;
+          if (dif <= -5) add('atencion', `El peso va ${fmtNum(-dif)} % por debajo de tus lotes anteriores a la misma edad (${fmtNum(ref, 0)} g).`);
+          else if (dif >= 5) add('ok', `El peso va ${fmtNum(dif)} % por encima de tus lotes anteriores a la misma edad (${fmtNum(ref, 0)} g).`);
+        }
+      }
+    }
+
+    // 6. Postura (ponedoras y reproductoras) contra la guía
+    const ind = indicadoresProductivos(g);
+    if (ind && ind.posturaPct != null && guia && guia.semanas){
+      const fila = guia.semanas[Math.ceil(ultimo.dia / 7)];
+      if (fila && fila.produccionPct != null){
+        if (ind.posturaPct < fila.produccionPct - 5){
+          add('atencion', `Postura ${fmtNum(ind.posturaPct)} % el último día, por debajo de la guía (${fila.produccionPct} % en la semana ${Math.ceil(ultimo.dia / 7)}).`);
+        } else {
+          add('ok', `Postura ${fmtNum(ind.posturaPct)} %: acorde a la guía (${fila.produccionPct} %).`);
+        }
+      }
+    }
+  }
+
+  // 7. Retiro de medicamentos (solo para quien vende)
+  if (esStaff()){
+    retirosVigentes(g).forEach(r => add('atencion',
+      `No vender ${g.tipo === 'engorde' ? 'aves' : 'aves ni huevos'} antes del ${fechaCorta(r.hasta)}: retiro de ${r.producto} (aplicado el ${fechaCorta(r.aplicado)}).`));
+  }
+
+  if (!msgs.some(m => m.nivel !== 'ok')) msgs.unshift({ nivel: 'ok', texto: 'Todo en orden: sin alertas en los registros del lote.' });
+  const orden = { alerta: 0, atencion: 1, ok: 2 };
+  return msgs.sort((a, b) => orden[a.nivel] - orden[b.nivel]);
+}
+
+const PUNTO_NIVEL = { alerta: 'punto-rojo', atencion: 'punto-amarillo', ok: 'punto-verde' };
+
+function htmlMensajesCopiloto(lista){
+  return lista.map(m => `<div class="fila-manejo"><span class="punto-semaforo ${PUNTO_NIVEL[m.nivel]}"></span><div>${esc(m.texto)}</div></div>`).join('');
+}
+
+// Panel del copiloto dentro del lote (administrador y supervisor)
+async function renderCopilotoLote(){
+  const panel = document.getElementById('panelCopiloto');
+  if (!panel) return;
+  const g = loteActual;
+  if (!g || !esStaff()){ panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const pintar = (hist) => {
+    if (loteActual !== g) return;
+    const diaHoy = esFechaCalculable(g.fechaIngreso) ? diaDeVida(g, hoyISO()) : null;
+    document.getElementById('tituloCopiloto').textContent = `Copiloto del lote${diaHoy ? ' — día ' + diaHoy + ' de vida' : ''}`;
+    const ind = indicadoresProductivos(g);
+    const chips = [];
+    if (ind){
+      if (ind.viabilidadPct != null) chips.push(`Viabilidad <b>${fmtNum(ind.viabilidadPct, 1)} %</b>`);
+      if (ind.conversion) chips.push(`Conversión <b>${fmtNum(ind.conversion, 2)}</b>`);
+      if (ind.iep) chips.push(`IEP <b>${fmtNum(ind.iep, 0)}</b>`);
+      if (ind.posturaPct != null) chips.push(`Postura <b>${fmtNum(ind.posturaPct, 1)} %</b>`);
+      if (ind.pesoUlt) chips.push(`Último peso <b>${fmtNum(ind.pesoUlt, 0)} g</b> (día ${ind.diaPeso})`);
+    }
+    if (hist && hist.lotes.length) chips.push(`Comparando con <b>${hist.lotes.length}</b> lote(s) anterior(es) de este galpón`);
+    document.getElementById('indicadoresCopiloto').innerHTML = chips.length ? chips.join(' · ') : '';
+    document.getElementById('mensajesCopiloto').innerHTML = htmlMensajesCopiloto(copilotoLote(g, hist));
+    const agenda = agendaLote(g);
+    document.getElementById('agendaCopiloto').innerHTML = agenda.length
+      ? `<div class="seccion-titulo">Próximos días</div>` + agenda.map(a => `<div class="fila-manejo"><span class="punto-semaforo ${PUNTO_NIVEL[a.nivel]}"></span><div><b>${esc(a.cuando)}:</b> ${esc(a.texto)}</div></div>`).join('')
+      : '';
+  };
+  pintar(null);                       // primero con lo que ya hay
+  pintar(await cargarHistoricoGalpon(g));   // luego con la comparación del galpón
+}
+
+// Recuadro "Para hoy" del galponero (vacunas y pesaje)
+function renderParaHoyGalponero(){
+  const cont = document.getElementById('paraHoyTactil');
+  if (!cont) return;
+  const g = loteActual;
+  if (!g || rolActual !== 'galponero'){ cont.innerHTML = ''; return; }
+  const agenda = agendaLote(g).filter(a => a.cuando === 'Hoy' || a.cuando === 'Mañana' || a.cuando.startsWith('Atrasada'));
+  cont.innerHTML = agenda.length
+    ? `<div class="rol-nota" style="margin:0 0 12px; background:var(--amarillo-suave); border-color:var(--amarillo);">
+        <b>📋 Para hoy</b>${agenda.map(a => `<div style="margin-top:4px;">• <b>${esc(a.cuando)}:</b> ${esc(a.texto)}</div>`).join('')}
+      </div>`
+    : '';
+}
+
+// Resumen del último lote cerrado de cada galpón sin lote vigente (sin dinero; también para el galponero)
+async function cargarUltimosLotes(){
+  const pendientes = galpones.filter(gp => !loteVigente(gp.id));
+  let cambio = false;
+  for (const gp of pendientes){
+    const cerrados = lotesDeGalpon(gp.id).filter(l => l.finalizado).sort((a, b) => b.numero - a.numero).slice(0, 2);
+    if (!cerrados.length) continue;
+    const [r1, r2] = await Promise.all(cerrados.map(l => supabaseClient.rpc('resumen_productivo_lote', { p_lote_id: l.id })));
+    if (r1 && r1.error){
+      if (funcionNoExiste(r1.error)) return;   // falta el SQL 10
+      continue;
+    }
+    _ultimoLoteGalpon[gp.id] = { actual: r1 && r1.data, anterior: r2 && !r2.error ? r2.data : null };
+    cambio = true;
+  }
+  if (cambio) renderGridGalpones();
+}
+
+function htmlUltimoLote(galponId){
+  const u = _ultimoLoteGalpon[galponId];
+  if (!u || !u.actual) return '';
+  const a = u.actual, b = u.anterior;
+  const partes = [`cerrado el ${fechaCorta(a.fecha_cierre)}`];
+  if (a.mortalidad_pct != null) partes.push(`mortalidad ${fmtNum(a.mortalidad_pct, 1)} %`);
+  if (a.peso_final_g) partes.push(`peso final ${fmtNum(a.peso_final_g, 0)} g`);
+  if (a.dias) partes.push(`${a.dias} días`);
+  let comparacion = '';
+  if (b && b.mortalidad_pct != null && a.mortalidad_pct != null){
+    const mejor = num(a.mortalidad_pct) < num(b.mortalidad_pct);
+    const igual = Math.abs(num(a.mortalidad_pct) - num(b.mortalidad_pct)) < 0.05;
+    comparacion = igual ? '' : `<br><span style="color:${mejor ? 'var(--verde)' : 'var(--amarillo)'};">${mejor ? '▲ Mejor' : '▼ Más alta'} que el lote anterior (${fmtNum(b.mortalidad_pct, 1)} %)</span>`;
+  }
+  return `<div class="sub" style="margin-top:6px;"><b>Último lote (Lote ${a.numero_lote}):</b> ${esc(partes.join(' · '))}${comparacion}</div>`;
+}
+
+// ============================================================
 //  COSTOS, VENTAS Y RENTABILIDAD DEL LOTE (administrador y supervisor)
 // ============================================================
 const CATEGORIAS_COSTO = {
@@ -2972,6 +3344,13 @@ async function guardarEconomia(){
       documento: document.getElementById('ecoDocumento').value.trim() || null
     };
     if (isNaN(venta.precio_unitario)){ btn.disabled = false; mostrarToast('Indica el precio.', 'advertencia'); return; }
+    // Retiro de medicamentos: aviso antes de vender aves o huevos
+    if (['aves', 'descarte', 'huevos', 'huevo_fertil'].includes(tipo)){
+      const retiro = retirosVigentes(g).find(r => fecha < r.hasta);
+      if (retiro && !confirm(`⚠ Período de retiro: ${retiro.producto} se aplicó el ${fechaCorta(retiro.aplicado)} y no se debería vender antes del ${fechaCorta(retiro.hasta)}.\n\n¿Registrar la venta de todos modos?`)){
+        btn.disabled = false; return;
+      }
+    }
     ({ error } = await supabaseClient.rpc('registrar_venta', { p: venta }));
     if (!error && (tipo === 'aves' || tipo === 'descarte')){
       // las aves vendidas cambian el saldo: se recargan los registros del lote
@@ -3672,7 +4051,8 @@ function renderDashboardResumen(){
       <div class="sub"><span class="pill ${esc(g.tipo)}">${esc(nombresTipo[g.tipo] || g.tipo)}</span> · Lote ${g.numero}</div>
       <div class="sub" style="margin-bottom:8px;">${kpiTexto} · Semana ${semanaDeGalpon(g)}</div>
       ${sparklineSVG(mortalidadSerie, '#E53935')}
-      <div class="sub" style="margin-top:4px;">Tendencia de mortalidad diaria</div>`;
+      <div class="sub" style="margin-top:4px;">Tendencia de mortalidad diaria</div>
+      ${(() => { const m = copilotoLote(g, null)[0]; return m ? `<div class="fila-manejo" style="padding:6px 0 0; border:none; font-size:12px;"><span class="punto-semaforo ${PUNTO_NIVEL[m.nivel]}"></span><div>${esc(m.texto)}</div></div>` : ''; })()}`;
     div.onclick = () => mostrarDetalleGalpon(g.id);
     grid.appendChild(div);
   });
@@ -3824,8 +4204,20 @@ async function mostrarDetalleGalpon(id){
       series.push({ id:'chartD3', serie:posturaSerie, modo:'suma', color:'#7E57C2', label:'Postura', eje:'huevos' });
     }
     cont.innerHTML = html;
+    window._curvaPropia = null;
     iniciarVistaSemanal(series, saldoInicial);
     agregarKpisCostoLote(g, saldo, dias);
+    // Curva propia del galpón: promedio de sus lotes anteriores (mismo tipo de crianza)
+    cargarHistoricoGalpon(g).then(hist => {
+      const curva = curvaPropiaSemanal(hist);
+      if (!curva || window._galponDetalleActual !== g) return;
+      window._curvaPropia = curva;
+      ['chartD1', 'chartD2', 'chartD4'].forEach(id => {
+        const leyenda = document.querySelector(`#panel-${id} .legend`);
+        if (leyenda && curva[id] && curva[id].some(v => v != null)) leyenda.insertAdjacentHTML('beforeend', `<span><span class="dot" style="background:#00897B"></span>Tus lotes anteriores (${hist.lotes.length})</span>`);
+      });
+      renderVistaSemanalGeneral();
+    });
   }
 }
 
@@ -3842,6 +4234,8 @@ async function agregarKpisCostoLote(g, avesVivas, dias){
   if (g.tipo === 'engorde' && pesoUltimo && avesVivas > 0 && kgAlimento > 0){
     const conversion = kgAlimento / (avesVivas * pesoUltimo / 1000);
     extra += `<div class="kpi"><div class="label">Conversión alimenticia (aprox.)</div><div class="valor">${conversion.toFixed(2)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtNum(kgAlimento, 0)} kg de alimento</div></div>`;
+    const indP = indicadoresProductivos(g);
+    if (indP && indP.iep) extra += `<div class="kpi"><div class="label">IEP (índice de eficiencia)</div><div class="valor">${fmtNum(indP.iep, 0)}</div><div class="delta" style="color:var(--texto-secundario);">viabilidad × peso ÷ (edad × conversión)</div></div>`;
   }
   if (inventarioDisponible && esStaff()){
     const { data, error } = await supabaseClient.from('movimientos_inventario')
@@ -3936,6 +4330,13 @@ function renderVistaSemanalGeneral(){
           tension:0.25 
         });
       }
+    }
+    const propia = window._curvaPropia && window._curvaPropia[id];
+    if (propia && propia.some(v => v != null)){
+      datasets.push({
+        label: 'Tus lotes anteriores (promedio)', data: propia.slice(0, Math.max(numSemanas, 1)), type: 'line',
+        borderColor: '#00897B', backgroundColor: '#00897B', borderWidth: 2, borderDash: [2, 3], pointRadius: 3, tension: 0.25
+      });
     }
     crearChartDetalle(id, 'bar', labels, datasets, eje, (indiceSemana) => renderVistaDiariaGeneral(indiceSemana));
   });
@@ -4149,6 +4550,7 @@ function actualizarFechaTactil() {
 
   renderMuestraTactil(yaGuardado);
   actualizarTotalHuevos();
+  renderParaHoyGalponero();
 }
 
 function actualizarTotalHuevos() {
@@ -4791,6 +5193,8 @@ async function cargarDatosDesdeNube() {
   actualizarSelectorGranja();
   renderGridGalpones();
   renderDashboardResumen();
+
+  cargarUltimosLotes();
 
   if (rolActual === 'admin') {
     renderListaTiposCrianza();
