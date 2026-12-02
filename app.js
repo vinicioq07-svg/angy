@@ -946,7 +946,13 @@ async function verDetalleLoteCerrado(id){
       <div class="kpis" style="margin-bottom:10px;">${htmlKpisEconomicos(r)}</div>${htmlResumenEconomico(r)}
       <div class="seccion-titulo">Registros diarios</div>`;
   }
-  document.getElementById('contenidoDetalleCerrado').innerHTML = liquidacion + filas;
+  // Reabrir (solo administrador): por si faltó un gasto, una venta, etc.
+  const botonReabrir = rolActual === 'admin'
+    ? `<div class="rol-nota" style="margin:0 0 12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span>¿Faltó registrar un gasto o una venta? Puedes reabrir el lote, corregir y volver a finalizarlo.</span>
+        <button class="btn-secundario" onclick="reabrirLote(${g.id})">↺ Reabrir lote</button>
+      </div>` : '';
+  document.getElementById('contenidoDetalleCerrado').innerHTML = botonReabrir + liquidacion + filas;
   const panelDet = document.getElementById('panelDetalleCerrado');
   panelDet.style.display = 'block';
   if (typeof panelDet.scrollIntoView === 'function') panelDet.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -974,6 +980,33 @@ async function finalizarLote(){
   mostrarToast(`Lote finalizado. ${util >= 0 ? 'Utilidad' : 'Pérdida'}: ${fmtDinero(util)}. Quedó en el historial del galpón.`, 'exito', 8000);
   verHistorialGalpon(g.galponId);
 }
+async function reabrirLote(id){
+  if (rolActual !== 'admin') return;
+  const g = lotes.find(x => x.id === id);
+  if (!g) return;
+  if (loteVigente(g.galponId)){
+    mostrarToast('Este galpón ya tiene otro lote vigente; no se puede reabrir este lote.', 'advertencia', 6000);
+    return;
+  }
+  const motivo = prompt(`¿Por qué se reabre el Lote ${g.numero}? (queda registrado en la bitácora)`, '');
+  if (motivo === null) return;
+  if (!motivo.trim()){ mostrarToast('Indica el motivo para reabrir el lote.', 'advertencia'); return; }
+  const { error } = await supabaseClient.rpc('reabrir_lote', { p_lote_id: g.id, p_motivo: motivo.trim() });
+  if (error && funcionNoExiste(error)){
+    mostrarToast('Para reabrir lotes, primero ejecuta en Supabase el archivo sql/09_reabrir_lote.sql.', 'advertencia', 7000);
+    return;
+  }
+  if (error){ mostrarToast('No se pudo reabrir: ' + mensajeError(error), 'error', 6000); return; }
+  g.finalizado = false;
+  g.semanaFinal = null;
+  document.getElementById('panelDetalleCerrado').style.display = 'none';
+  document.getElementById('panelLotesCerrados').style.display = 'none';
+  renderGridGalpones();
+  renderDashboardResumen();
+  mostrarToast(`Lote ${g.numero} reabierto. Corrige lo que falte y vuelve a finalizarlo para generar la nueva liquidación.`, 'exito', 8000);
+  await seleccionarLote(g.id);
+}
+
 // ============================================================
 //  CARGAR REGISTROS DE UN LOTE DESDE SUPABASE
 // ============================================================
@@ -3519,7 +3552,7 @@ async function cargarBitacora(){
     return;
   }
   if (!data.length){ cont.innerHTML = '<div class="sub">Todavía no hay movimientos.</div>'; return; }
-  const acciones = { INSERT: 'Creó', UPDATE: 'Editó', DELETE: 'Eliminó' };
+  const acciones = { INSERT: 'Creó', UPDATE: 'Editó', DELETE: 'Eliminó', REABRIR: 'Reabrió lote' };
   cont.innerHTML = `<table>
     <tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Qué</th><th>Cambios</th></tr>
     ${data.map(b => `<tr>
@@ -4784,6 +4817,7 @@ Object.assign(window, {
   seleccionarGranja,
   seleccionarLote,
   finalizarLote,
+  reabrirLote,
   verHistorialGalpon,
   verDetalleLoteCerrado,
   toggleFormNuevoGalpon,
