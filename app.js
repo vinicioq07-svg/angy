@@ -2546,126 +2546,67 @@ function renderListaUsuarios(){
       <h4>${esc(u.nombre)}</h4>
       <div class="sub"><span class="pill ${u.rol === 'admin' ? 'engorde' : u.rol === 'supervisor' ? 'ponedora' : 'reproductora'}">${u.rol === 'admin' ? 'Administrador' : u.rol === 'supervisor' ? 'Supervisor' : 'Galponero'}</span></div>
       <div class="sub">${esc(u.email || '')}<br>Granja: ${esc(granja)}${u.rol === 'galponero' ? ' · Galpón: ' + esc(galponTxt) : ''}</div>
-      <button class="btn-secundario" onclick="toggleFormNuevoUsuario('${esc(u.id)}')">✏️ Editar</button>
     </div>`;
   }).join('');
 }
 
-let _usuarioEnEdicion = null;
-
-function toggleFormNuevoUsuario(id){
+function toggleFormNuevoUsuario(){
   if (rolActual !== 'admin') return;
   const panel = document.getElementById('panelNuevoUsuario');
-  const usuario = id != null ? usuarios.find(u => String(u.id) === String(id)) : null;
-  // "+ Agregar usuario" con el formulario de alta ya abierto: se cierra
-  if (!usuario && panel.style.display !== 'none' && !_usuarioEnEdicion){ panel.style.display = 'none'; return; }
-  _usuarioEnEdicion = usuario;
-  panel.style.display = 'block';
-  const esYoMismo = usuario && (usuario.email || '').toLowerCase() === usuarioActualEmail;
-  document.getElementById('tituloUsuario').textContent = usuario ? `Editar usuario: ${usuario.nombre}` : 'Agregar usuario';
-  document.getElementById('uNombre').value = usuario ? usuario.nombre : '';
-  const email = document.getElementById('uEmail');
-  email.value = usuario ? (usuario.email || '') : '';
-  email.disabled = !!usuario;   // el correo enlaza con la cuenta de acceso: no se cambia aquí
-  const rol = document.getElementById('uRol');
-  rol.value = usuario ? usuario.rol : 'galponero';
-  rol.disabled = !!esYoMismo;   // nadie se quita a sí mismo el rol de administrador
-  document.getElementById('btnQuitarAcceso').style.display = usuario && !esYoMismo ? 'inline-flex' : 'none';
-  actualizarCamposUsuario(usuario ? usuario.galpones : []);
-  if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const abrir = panel.style.display === 'none';
+  panel.style.display = abrir ? 'block' : 'none';
+  if (abrir){
+    document.getElementById('uNombre').value = '';
+    document.getElementById('uEmail').value = '';
+    document.getElementById('uGranja').innerHTML = granjas.map(g => `<option value="${g.id}" ${granjaActual && g.id === granjaActual.id ? 'selected' : ''}>${esc(g.nombre)}</option>`).join('');
+    actualizarCamposUsuario();
+  }
 }
 
-// Lista de galpones con casillas, agrupada por granja
-function actualizarCamposUsuario(seleccionados){
+function actualizarCamposUsuario(){
   const esGalponero = document.getElementById('uRol').value === 'galponero';
   document.getElementById('campoGalponUsuario').style.display = esGalponero ? 'block' : 'none';
-  const cont = document.getElementById('uGalpones');
-  const marcados = Array.isArray(seleccionados)
-    ? seleccionados.map(String)
-    : [...cont.querySelectorAll('input:checked')].map(i => i.value);   // al cambiar el rol se respeta lo marcado
-  cont.innerHTML = granjas.map(gr => {
-    const suyos = galpones.filter(g => String(g.granjaId) === String(gr.id));
-    if (!suyos.length) return '';
-    return `<div class="sub" style="margin:8px 0 4px; font-weight:600;">${esc(gr.nombre)}</div>` +
-      suyos.map(g => `<label style="display:inline-flex; align-items:center; gap:6px; margin:4px 16px 4px 0; color:var(--texto);">
-        <input type="checkbox" value="${esc(g.id)}" ${marcados.includes(String(g.id)) ? 'checked' : ''} style="width:auto; min-height:auto;">
-        ${esc(g.nombre)}</label>`).join('');
-  }).join('') || '<div class="sub">Todavía no hay galpones creados.</div>';
+  actualizarGalponesUsuario();
+}
+
+function actualizarGalponesUsuario(){
+  const granjaId = document.getElementById('uGranja').value;
+  const select = document.getElementById('uGalpon');
+  const opciones = galpones.filter(g => String(g.granjaId) === String(granjaId));
+  select.innerHTML = opciones.map(g => `<option value="${g.id}">${esc(g.nombre)}</option>`).join('');
 }
 
 async function guardarUsuario(){
   if (rolActual !== 'admin') return;
-  const editando = _usuarioEnEdicion;
   const nombre = document.getElementById('uNombre').value.trim();
-  const email = editando ? editando.email : document.getElementById('uEmail').value.trim().toLowerCase();
+  const email = document.getElementById('uEmail').value.trim().toLowerCase();
   if (!nombre){ mostrarToast('Ponle un nombre al usuario.', 'advertencia'); return; }
-  if (!editando){
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ mostrarToast('Escribe un correo válido.', 'advertencia'); return; }
-    if (usuarios.some(u => (u.email || '').toLowerCase() === email)){ mostrarToast('Ya existe un usuario con ese correo.', 'advertencia'); return; }
-  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ mostrarToast('Escribe un correo válido.', 'advertencia'); return; }
+  if (usuarios.some(u => (u.email || '').toLowerCase() === email)){ mostrarToast('Ya existe un usuario con ese correo.', 'advertencia'); return; }
   const rol = document.getElementById('uRol').value;
-  // Los ids se toman de la lista de galpones para conservar su tipo original
-  const marcados = [...document.querySelectorAll('#uGalpones input:checked')].map(i => i.value);
-  const galponIds = rol === 'galponero'
-    ? galpones.filter(g => marcados.includes(String(g.id))).map(g => g.id)
-    : [];
-  if (rol === 'galponero' && !galponIds.length){ mostrarToast('Marca al menos un galpón para el galponero.', 'advertencia'); return; }
+  const galponId = rol === 'galponero' ? (parseInt(document.getElementById('uGalpon').value) || null) : null;
+  if (rol === 'galponero' && !galponId){ mostrarToast('Elige el galpón asignado.', 'advertencia'); return; }
 
-  // 1. Perfil
-  let usuarioId;
-  if (editando){
-    const { error } = await supabaseClient.from('usuarios').update({ nombre, rol }).eq('id', editando.id);
-    if (error){ console.error(error); mostrarToast('No se pudo actualizar el usuario: ' + mensajeError(error), 'error'); return; }
-    usuarioId = editando.id;
-  } else {
-    const { data, error } = await supabaseClient.from('usuarios').insert([{ nombre, email, rol }]).select().single();
-    if (error){ console.error(error); mostrarToast('No se pudo crear el usuario: ' + mensajeError(error), 'error'); return; }
-    usuarioId = data.id;
+  const { data, error } = await supabaseClient
+    .from('usuarios')
+    .insert([{ nombre, email, rol }])
+    .select()
+    .single();
+  if (error){
+    console.error(error);
+    mostrarToast('No se pudo crear el usuario: ' + mensajeError(error), 'error');
+    return;
   }
-
-  // 2. Galpones asignados: se quitan los desmarcados y se agregan los nuevos
-  const actuales = editando ? (editando.galpones || []).map(String) : [];
-  const quitar = actuales.filter(id => !galponIds.map(String).includes(id));
-  const agregar = galponIds.filter(id => !actuales.includes(String(id)));
-  let errorAsignacion = null;
-  if (quitar.length){
-    const idsQuitar = galpones.filter(g => quitar.includes(String(g.id))).map(g => g.id);
-    const { error } = await supabaseClient.from('usuario_galpones').delete().eq('usuario_id', usuarioId).in('galpon_id', idsQuitar);
-    if (error) errorAsignacion = error;
+  if (galponId){
+    const { error: errA } = await supabaseClient.from('usuario_galpones').insert([{ usuario_id: data.id, galpon_id: galponId }]);
+    if (errA){
+      console.error(errA);
+      mostrarToast('El usuario se creó, pero no se pudo asignar el galpón: ' + mensajeError(errA), 'error', 6000);
+    }
   }
-  if (agregar.length && !errorAsignacion){
-    const { error } = await supabaseClient.from('usuario_galpones').insert(agregar.map(galpon_id => ({ usuario_id: usuarioId, galpon_id })));
-    if (error) errorAsignacion = error;
-  }
-  if (errorAsignacion){
-    console.error(errorAsignacion);
-    mostrarToast('El usuario se guardó, pero no se pudieron actualizar sus galpones: ' + mensajeError(errorAsignacion), 'error', 7000);
-  }
-
   document.getElementById('panelNuevoUsuario').style.display = 'none';
-  _usuarioEnEdicion = null;
   await cargarUsuarios();
-  if (errorAsignacion) return;
-  mostrarToast(editando
-    ? `Usuario "${nombre}" actualizado. Verá los cambios la próxima vez que abra la app.`
-    : `Perfil de "${nombre}" creado. Recuerda crear su cuenta de acceso en Supabase (Authentication → Users) con el correo ${email}.`,
-    'exito', 8000);
-}
-
-// Quita el perfil del usuario: ya no podrá entrar a Angy (su historial y la bitácora se conservan)
-async function quitarAccesoUsuario(){
-  const u = _usuarioEnEdicion;
-  if (rolActual !== 'admin' || !u) return;
-  if ((u.email || '').toLowerCase() === usuarioActualEmail){ mostrarToast('No puedes quitarte el acceso a ti mismo.', 'advertencia'); return; }
-  if (!confirm(`¿Quitar el acceso a ${u.nombre}? Ya no podrá entrar a Angy. Los registros que hizo se conservan.`)) return;
-  const { error: errA } = await supabaseClient.from('usuario_galpones').delete().eq('usuario_id', u.id);
-  if (errA){ mostrarToast('No se pudo quitar el acceso: ' + mensajeError(errA), 'error'); return; }
-  const { error } = await supabaseClient.from('usuarios').delete().eq('id', u.id);
-  if (error){ mostrarToast('No se pudo quitar el acceso: ' + mensajeError(error), 'error'); return; }
-  document.getElementById('panelNuevoUsuario').style.display = 'none';
-  _usuarioEnEdicion = null;
-  await cargarUsuarios();
-  mostrarToast(`${u.nombre} ya no tiene acceso a Angy. Si quieres, borra también su cuenta en Supabase (Authentication → Users).`, 'exito', 8000);
+  mostrarToast(`Perfil de "${nombre}" creado. Recuerda crear su cuenta de acceso en Supabase (Authentication → Users) con el correo ${email}.`, 'exito', 8000);
 }
 
 // ============================================================
@@ -4417,8 +4358,8 @@ Object.assign(window, {
   agregarTipoCrianza,
   toggleFormNuevoUsuario,
   actualizarCamposUsuario,
+  actualizarGalponesUsuario,
   guardarUsuario,
-  quitarAccesoUsuario,
   cargarBitacora,
   toggleFormProducto,
   guardarProducto,

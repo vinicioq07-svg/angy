@@ -357,7 +357,7 @@
     </div>
 
     <div class="panel" id="panelNuevoUsuario" style="display:none; max-width:460px;">
-      <h3 id="tituloUsuario">Agregar usuario</h3>
+      <h3>Agregar usuario</h3>
       <form onsubmit="event.preventDefault(); guardarUsuario();">
         <div class="fila-campos">
           <div class="campo"><label>Nombre</label><input type="text" id="uNombre" placeholder="Ej: Juan Pérez"></div>
@@ -370,15 +370,16 @@
             </select>
           </div>
         </div>
-        <div class="campo" id="campoGalponUsuario">
-          <label>Galpones que atiende (puede ser más de uno)</label>
-          <div id="uGalpones"></div>
+        <div class="fila-campos">
+          <div class="campo"><label>Granja</label>
+            <select id="uGranja" onchange="actualizarGalponesUsuario()"></select>
+          </div>
+          <div class="campo" id="campoGalponUsuario">
+            <label>Galpón asignado</label>
+            <select id="uGalpon"></select>
+          </div>
         </div>
-        <div style="display:flex; gap:10px; flex-wrap:wrap;">
-          <button type="submit">Guardar usuario</button>
-          <button type="button" class="btn-secundario" onclick="document.getElementById('panelNuevoUsuario').style.display='none'">Cancelar</button>
-          <button type="button" class="btn-peligro" id="btnQuitarAcceso" style="display:none;" onclick="quitarAccesoUsuario()">Quitar acceso</button>
-        </div>
+        <button type="submit">Guardar usuario</button>
       </form>
     </div>
 
