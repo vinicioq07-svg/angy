@@ -231,6 +231,8 @@ function mensajeError(err){
   const m = msg.match(/(YA_GUARDADO|SIN_PERMISO|DATOS_INVALIDOS|LOTE_FINALIZADO):\s*(.*)/);
   if (m) return m[2];
   if (msg.includes('row-level security')) return 'No tienes permiso para esta acción.';
+  if (msg.includes('duplicate key')) return 'Ya existe un registro igual (si se repite, ejecuta en Supabase el archivo sql/07_corregir_contadores.sql).';
+  if (msg.includes('DELETE requires a WHERE')) return 'Falta una corrección en la base: ejecuta en Supabase el archivo sql/06_correccion_recalculo.sql.';
   return msg || 'Error desconocido';
 }
 
@@ -688,13 +690,18 @@ function mostrarTab(id, el){
     destino.style.display = 'block';
   }
   if (id === 'inventario') cargarInventario();
+  // Fuera de un lote, el encabezado no muestra datos de lote
+  if (id !== 'registros') { const info = document.getElementById('infoLote'); if (info) info.innerHTML = ''; }
   
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll(`[data-tab="${id}"]`).forEach(n => n.classList.add('active'));
 }
 
 function volverAGalpones(){
-  document.body.classList.remove('modo-galponero'); // <-- LÍNEA NUEVA
+  document.body.classList.remove('modo-galponero');
+  // La línea de información del lote solo se muestra dentro de un lote
+  const info = document.getElementById('infoLote');
+  if (info) info.innerHTML = '';
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll('[data-tab="lotes"]').forEach(n => n.classList.add('active'));
   mostrarTab('lotes', document.querySelector('[data-tab="lotes"]'));
