@@ -4140,9 +4140,15 @@ async function iniciarSesion() {
   }
 }
 
+// Mientras se cargan los datos, la pantalla de acceso muestra "Cargando..." en lugar del formulario
+function mostrarCargandoLogin(cargando){
+  document.getElementById('pantallaLogin').style.display = 'flex';
+  document.getElementById('formLogin').style.display = cargando ? 'none' : 'block';
+  document.getElementById('cargandoLogin').style.display = cargando ? 'block' : 'none';
+}
+
 async function completarLogin(rol, email) {
-  document.getElementById('pantallaLogin').style.display = 'none';
-  mostrarToast('Preparando tu espacio de trabajo...', 'info', 1500);
+  mostrarCargandoLogin(true);
 
   rolActual = rol;
   usuarioActualEmail = email;
@@ -4157,6 +4163,10 @@ async function completarLogin(rol, email) {
     mostrarTab('dashboard', document.querySelector('.nav-item[data-tab="dashboard"]'));
     renderDashboardResumen();
   }
+
+  // Recién ahora, con todo listo para su rol, se muestra la app
+  mostrarCargandoLogin(false);
+  document.getElementById('pantallaLogin').style.display = 'none';
 
   sincronizarPendientes();
 }
@@ -4403,11 +4413,12 @@ async function verificarSesionActiva() {
     session = data ? data.session : null;
   } catch (e) { console.warn('No se pudo leer la sesión guardada', e); }
 
+  if (session && session.user) mostrarCargandoLogin(true);
   // Sin internet, Supabase no puede renovar una sesión vencida: se usa el correo
   // de la sesión guardada en el equipo (se renueva sola al volver la conexión)
   let emailSesion = session && session.user ? session.user.email : null;
   if (!emailSesion && !navigator.onLine) emailSesion = emailDeSesionGuardada();
-  if (!emailSesion) return;   // sin sesión: se queda el login
+  if (!emailSesion) { mostrarCargandoLogin(false); return; }   // sin sesión: se queda el login
 
   const email = emailSesion.toLowerCase();
   let perfil = null;
@@ -4422,6 +4433,7 @@ async function verificarSesionActiva() {
   if (!perfil || !['admin', 'supervisor', 'galponero'].includes(perfil.rol)) {
     // Sin rol confirmado no se entra (nunca se asume administrador)
     if (navigator.onLine) await supabaseClient.auth.signOut();
+    mostrarCargandoLogin(false);
     return;
   }
 

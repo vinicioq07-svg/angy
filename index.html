@@ -32,6 +32,8 @@
     <h2 style="font-family: 'Fraunces', serif; color: var(--azul-profundo); margin-bottom: 5px;">Bienvenido a Angy</h2>
     <p style="color: var(--texto-secundario); font-size: 14px; margin-bottom: 25px;">Ingresa tus credenciales para continuar</p>
 
+    <div id="cargandoLogin" style="display:none; color: var(--texto-secundario); font-size: 15px; padding: 20px 0;">Cargando tu información...</div>
+
     <form id="formLogin" onsubmit="event.preventDefault(); iniciarSesion();">
       <div style="margin-bottom: 15px; text-align: left;">
         <label style="font-size: 13px; font-weight: 600;">Correo Electrónico</label>
@@ -70,13 +72,13 @@
     </svg>
     Galpones
   </div>
-  <div class="nav-item" data-tab="inventario" id="navInventario" onclick="mostrarTab('inventario', this)">
+  <div class="nav-item" data-tab="inventario" id="navInventario" style="display:none;" onclick="mostrarTab('inventario', this)">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><polyline points="3 8 12 13 21 8"/><line x1="12" y1="13" x2="12" y2="21"/>
     </svg>
     Inventario
   </div>
-  <div class="nav-item" data-tab="config" id="navConfig" onclick="mostrarTab('config', this)">
+  <div class="nav-item" data-tab="config" id="navConfig" style="display:none;" onclick="mostrarTab('config', this)">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <circle cx="12" cy="12" r="3"/>
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -102,13 +104,13 @@
       </svg>
       <span>Galpones</span>
     </button>
-    <button class="nav-item" data-tab="inventario" id="navInventarioMovil" onclick="mostrarTab('inventario', this)">
+    <button class="nav-item" data-tab="inventario" id="navInventarioMovil" style="display:none;" onclick="mostrarTab('inventario', this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><polyline points="3 8 12 13 21 8"/><line x1="12" y1="13" x2="12" y2="21"/>
       </svg>
       <span>Inventario</span>
     </button>
-    <button class="nav-item" data-tab="config" id="navConfigMovil" onclick="mostrarTab('config', this)">
+    <button class="nav-item" data-tab="config" id="navConfigMovil" style="display:none;" onclick="mostrarTab('config', this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="3"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -174,8 +176,8 @@
       <div class="sub">Elige un galpón para ir a sus registros, o inicia un lote nuevo</div>
       <div id="gridGalpones" class="grid-cards"></div>
       <div class="botones-fila">
-        <button id="btnNuevoGalpon" onclick="toggleFormNuevoGalpon()">+ Agregar galpón</button>
-        <button id="btnNuevoLote" onclick="toggleFormNuevoLote()">+ Iniciar lote nuevo</button>
+        <button id="btnNuevoGalpon" style="display:none;" onclick="toggleFormNuevoGalpon()">+ Agregar galpón</button>
+        <button id="btnNuevoLote" style="display:none;" onclick="toggleFormNuevoLote()">+ Iniciar lote nuevo</button>
       </div>
     </div>
 

@@ -2011,3 +2011,9 @@ input[type=number]::-webkit-outer-spin-button {
 #zonaIngresoMedicacion .fila-tactil > div:last-child {
   flex: 0 0 100px !important; /* Ancho fijo para el input de cantidad */
 }
+
+/* ============================================================
+   PESTAÑAS: solo se ve la activa (evita que al entrar se vean todas)
+   ============================================================ */
+.tab-content { display: none; }
+.tab-content.active { display: block; }

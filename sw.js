@@ -4,7 +4,7 @@
 //  Los datos (Supabase) NUNCA se guardan aquí: de eso se encarga app.js.
 //  Al publicar cambios grandes, sube el número de VERSION.
 // ============================================================
-const VERSION = 'angy-v4';
+const VERSION = 'angy-v5';
 const ARCHIVOS_APP = [
   '/',
   '/index.html',
