@@ -4,6 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#0F4C81">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Angy">
   <title>Angy — Gestión Avícola</title>
   
   <!-- Fuentes -->
@@ -599,6 +604,16 @@
 
 <!-- ================= PESTAÑA: OTROS (Peso, Clima) ================= -->
 <div id="tareaOtros" class="grid-tactil-nuevo" style="display:none;">
+  <div class="fila-tactil">
+    <div class="label-tactil">AGUA CONSUMIDA (L)</div>
+    <input type="number" id="tactilAgua" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">PESAJE POR MUESTRA (G)</div>
+    <input type="number" id="tactilPesoMuestra" inputmode="numeric" class="input-grande-tactil" placeholder="g" onclick="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarPesoMuestra();}">
+  </div>
+  <button type="button" class="btn-add-med" style="height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarPesoMuestra()">+ Añadir peso</button>
+  <div id="resumenMuestraTactil"></div>
   <div class="fila-tactil">
     <div class="label-tactil">PESO PROMEDIO (G)</div>
     <input type="number" id="tactilPeso" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">

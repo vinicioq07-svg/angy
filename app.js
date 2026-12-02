@@ -116,8 +116,26 @@ function mapearRegistro(reg){
     huevoFertil: reg.huevo_fertil || 0,
     huevoExtra: reg.huevo_extra || 0,
     huevoRoto: reg.huevo_roto || 0,
+    agua: reg.agua_litros != null ? num(reg.agua_litros) : null,
+    pesosMuestra: Array.isArray(reg.pesos_muestra) ? reg.pesos_muestra.map(Number) : [],
+    uniformidad: reg.uniformidad_pct != null ? num(reg.uniformidad_pct) : null,
+    cv: reg.cv_pct != null ? num(reg.cv_pct) : null,
     consumos, medicinas
   };
+}
+
+// Estadística de una muestra de pesos: promedio, uniformidad (% dentro de ±10%) y CV
+function calcularMuestra(pesos){
+  const v = (pesos || []).map(Number).filter(x => x > 0);
+  if (!v.length) return null;
+  const prom = v.reduce((a, b) => a + b, 0) / v.length;
+  const dentro = v.filter(x => x >= prom * 0.9 && x <= prom * 1.1).length;
+  let cv = null;
+  if (v.length > 1){
+    const varianza = v.reduce((a, x) => a + (x - prom) ** 2, 0) / (v.length - 1);
+    cv = Math.round((Math.sqrt(varianza) / prom) * 1000) / 10;
+  }
+  return { n: v.length, promedio: Math.round(prom), uniformidad: Math.round((dentro / v.length) * 1000) / 10, cv };
 }
 
 const SELECT_REGISTRO = `*,
@@ -497,6 +515,36 @@ function evaluarAlertasLote(g, mortalidadSerie){
     }
   }
 
+  // Agua: caída brusca frente a los días anteriores y relación agua:alimento
+  if (esFechaCalculable(g.fechaIngreso)){
+    const entradas = registrosSimple[g.id] || {};
+    const conAgua = Object.keys(entradas).sort().map(k => entradas[k]).filter(d => d.agua != null && d.agua > 0);
+    if (conAgua.length >= 4){
+      const ultimo = conAgua[conAgua.length - 1];
+      const previos = conAgua.slice(-4, -1);
+      const promPrevio = previos.reduce((a, d) => a + d.agua, 0) / previos.length;
+      const caida = ((promPrevio - ultimo.agua) / promPrevio) * 100;
+      if (caida >= 10){
+        alertas.push(`El agua bajó ${caida.toFixed(0)}% frente a los 3 registros anteriores: revisar bebederos y salud del lote`);
+      }
+    }
+    // Relación agua:alimento del último día que tenga ambos datos
+    const conAmbos = conAgua.filter(d => d.cons > 0);
+    if (conAmbos.length){
+      const ultimo = conAmbos[conAmbos.length - 1];
+      const relacion = ultimo.agua / ultimo.cons;
+      if (relacion < 1.5 || relacion > 2.5){
+        alertas.push(`Relación agua:alimento ${relacion.toFixed(2)} (normal 1,6 a 2,2)`);
+      }
+    }
+    // Uniformidad del último pesaje por muestra (solo con muestras de 10 aves o más)
+    const conMuestra = Object.keys(entradas).sort().map(k => entradas[k]).filter(d => d.uniformidad != null && (d.pesosMuestra || []).length >= 10);
+    if (conMuestra.length){
+      const u = conMuestra[conMuestra.length - 1].uniformidad;
+      if (u < 75) alertas.push(`Uniformidad ${u}% en el último pesaje (meta 80% o más)`);
+    }
+  }
+
   const atrasados = calcularEstadoManejo(g).filter(item => item.estado === 'rojo');
   if (atrasados.length){
     alertas.push(`${atrasados.length} aplicación(es) atrasada(s): ${atrasados.map(a => a.producto).join(', ')}`);
@@ -636,15 +684,23 @@ function aplicarRol(){
 }
 
 function seleccionarGranja(id){
-  granjaActual = granjas.find(x => x.id === id);
+  // Se compara como texto para que funcione con ids numéricos o uuid
+  const elegida = granjas.find(x => String(x.id) === String(id));
+  if (!elegida) return;
+  granjaActual = elegida;
   loteActual = null;
+  // Se cierran los formularios abiertos de la granja anterior
+  ['panelNuevoLote', 'panelNuevoGalpon', 'panelLotesCerrados', 'panelDetalleCerrado'].forEach(idPanel => {
+    const panel = document.getElementById(idPanel);
+    if (panel) panel.style.display = 'none';
+  });
   actualizarSelectorGranja();
   renderGridGalpones();
-  if (typeof renderDashboardResumen === 'function'){
-    volverAResumenDashboard();
-    renderDashboardResumen();
-  }
-  volverAGalpones();
+  volverAResumenDashboard();
+  renderDashboardResumen();
+  // Si estaba dentro de un lote, vuelve a la lista de galpones; si no, se queda en la pestaña actual
+  const enRegistros = document.getElementById('tab-registros').classList.contains('active');
+  if (enRegistros) volverAGalpones();
 }
 
 function actualizarSelectorGranja(){
@@ -659,7 +715,7 @@ function actualizarSelectorGranja(){
     cont.innerHTML = `<h2>${esc(granjaActual.nombre)}</h2>`;
   } else {
     cont.innerHTML = `<div style="position:relative; display:inline-block;">
-      <select id="selectorGranja" onchange="seleccionarGranja(parseInt(this.value))"
+      <select id="selectorGranja" onchange="seleccionarGranja(this.value)"
         style="appearance:none; -webkit-appearance:none; font-family:'Fraunces',serif; font-size:22px; font-weight:600;
         color:var(--texto); border:1px solid var(--borde); background:var(--blanco); border-radius:8px;
         padding:8px 40px 8px 14px; width:auto; cursor:pointer;">
@@ -677,13 +733,20 @@ function renderGridGalpones(){
   if (!grid) return;
   grid.innerHTML = '';
   
-  // La variable 'galpones' ahora ya viene filtrada desde Supabase (solo los del usuario)
-  if (galpones.length === 0){
-    grid.innerHTML = '<div class="estado-vacio"><p>No tienes galpones asignados todavía. Contacta al administrador.</p></div>';
+  // Administrador y supervisor ven los galpones de la granja elegida;
+  // el galponero ve todos los suyos (ya vienen filtrados por asignación)
+  const visibles = (rolActual === 'galponero' || !granjaActual)
+    ? galpones
+    : galpones.filter(g => String(g.granjaId) === String(granjaActual.id));
+
+  if (visibles.length === 0){
+    grid.innerHTML = rolActual === 'galponero'
+      ? '<div class="estado-vacio"><p>No tienes galpones asignados todavía. Contacta al administrador.</p></div>'
+      : '<div class="estado-vacio"><p>Esta granja todavía no tiene galpones. Usa "+ Agregar galpón".</p></div>';
     return;
   }
 
-  galpones.forEach(galpon => {
+  visibles.forEach(galpon => {
     const lote = loteVigente(galpon.id);
     const div = document.createElement('div');
     div.className = 'card-galpon';
@@ -949,7 +1012,7 @@ async function obtenerOCrearRaza(nombre, tipo){
 }
 
 function galponesDisponibles(){
-  return galpones.filter(g => g.granjaId === granjaActual.id && !loteVigente(g.id));
+  return galpones.filter(g => String(g.granjaId) === String(granjaActual.id) && !loteVigente(g.id));
 }
 
 function actualizarSelectRazas(){
@@ -1421,6 +1484,7 @@ function renderSemanaTabla(container, dias, g) {
         <th>Saldo aves</th>
         <th>Ing. alim</th>
         <th>Cons. alim</th>
+        <th>Agua (L)</th>
         <th>Saldo alim</th>
         <th>Peso (g)</th>
         ${esPonedora ? '<th>Postura</th><th>%</th>' : ''}
@@ -1428,7 +1492,7 @@ function renderSemanaTabla(container, dias, g) {
       </tr>
   `;
   
-  let totMort=0, totSalida=0, totIng=0, totCons=0;
+  let totMort=0, totSalida=0, totIng=0, totCons=0, totAgua=0;
   
   dias.forEach(d => {
     if (d.estado === 'guardado' && d.data) {
@@ -1468,8 +1532,9 @@ function renderSemanaTabla(container, dias, g) {
         <td>${d.saldoAcumulado.toLocaleString('es')}</td>
         <td>${d.data.ing||0}</td>
         <td>${consHtml}</td>
+        <td>${d.data.agua != null ? d.data.agua : '—'}</td>
         <td>${d.saldoAlimAcumulado !== undefined ? d.saldoAlimAcumulado + ' kg' : '0 kg'}</td>
-        <td>${d.data.peso ? d.data.peso+' g' : '—'}</td>
+        <td>${d.data.peso ? d.data.peso+' g' : '—'}${d.data.uniformidad != null ? `<div style="font-size:10px;">U ${d.data.uniformidad}%</div>` : ''}</td>
         ${esPonedora ? `<td>${d.data.postura||0}</td><td>${pct}</td>` : ''}
         <td>${medHtml}</td>
       </tr>`;
@@ -1477,19 +1542,20 @@ function renderSemanaTabla(container, dias, g) {
       totMort += d.data.mort || 0;
       totSalida += d.data.salida || 0;
       totIng += d.data.ing || 0;
-      totCons += totalConsumoDia; // <-- AQUÍ ACUMULAMOS EL TOTAL CORRECTO
+      totCons += totalConsumoDia;
+      totAgua += d.data.agua || 0;
       
     } else if (d.estado === 'hoy' || d.estado === 'atrasado') {
       html += `<tr class="fila-hoy" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')">
         <td>${d.estado === 'hoy' ? '🔽' : '⚠️'} Día ${d.numDia}</td>
         <td>${d.fechaTxt}</td>
-        <td colspan="${8 + (esPonedora ? 2 : 0)}">📝 Haz clic para registrar</td>
+        <td colspan="${9 + (esPonedora ? 2 : 0)}">📝 Haz clic para registrar</td>
       </tr>`;
     } else {
       html += `<tr class="fila-futuro">
         <td>📅 Día ${d.numDia}</td>
         <td>${d.fechaTxt}</td>
-        <td colspan="${8 + (esPonedora ? 2 : 0)}">—</td>
+        <td colspan="${9 + (esPonedora ? 2 : 0)}">—</td>
       </tr>`;
     }
   });
@@ -1502,7 +1568,8 @@ function renderSemanaTabla(container, dias, g) {
         <td>${totSalida}</td>
         <td></td>
         <td>${totIng}</td>
-        <td>${totCons}</td> <!-- El total ahora sí suma correctamente -->
+        <td>${totCons}</td>
+        <td>${totAgua ? Math.round(totAgua * 10) / 10 : ''}</td>
         <td></td>
         <td></td>
         ${esPonedora ? '<td></td><td></td>' : ''}
@@ -1542,7 +1609,8 @@ function renderSemanaTarjetas(container, dias, g) {
             <div class="item"><span class="label">Saldo alim</span><span class="value">${d.saldoAlimAcumulado !== undefined ? d.saldoAlimAcumulado + ' kg' : '0 kg'}</span></div>
             <div class="item"><span class="label">Ing. alim</span><span class="value">${d.data.ing||0} kg</span></div>
             <div class="item"><span class="label">Cons. alim</span><span class="value">${d.data.cons||0} kg</span></div>
-            <div class="item"><span class="label">Peso</span><span class="value">${d.data.peso ? d.data.peso+' g' : '—'}</span></div>
+            <div class="item"><span class="label">Agua</span><span class="value">${d.data.agua != null ? d.data.agua + ' L' : '—'}</span></div>
+            <div class="item"><span class="label">Peso</span><span class="value">${d.data.peso ? d.data.peso+' g' : '—'}${d.data.uniformidad != null ? ' · U ' + d.data.uniformidad + '%' : ''}</span></div>
             ${esPonedora ? `
               <div class="item"><span class="label">Postura</span><span class="value">${d.data.postura||0}</span></div>
               <div class="item"><span class="label">% Producción</span><span class="value">${pct}</span></div>
@@ -1752,6 +1820,7 @@ function renderModalBody(g, esPonedora, badgePeso, datosExistentes) {
   const posturaVal = v('editPostura', datosExistentes ? (datosExistentes.postura || 0) : 0);
   const tempMinVal = v('climaMinModal', datosExistentes && datosExistentes.tempMin ? datosExistentes.tempMin : '');
   const tempMaxVal = v('climaMaxModal', datosExistentes && datosExistentes.tempMax ? datosExistentes.tempMax : '');
+  const aguaVal = v('editAgua', datosExistentes && datosExistentes.agua != null ? datosExistentes.agua : '');
   const humedadVal = v('climaHumedadModal', datosExistentes && datosExistentes.humedad ? datosExistentes.humedad : '');
   
   body.innerHTML = `
@@ -1773,7 +1842,11 @@ function renderModalBody(g, esPonedora, badgePeso, datosExistentes) {
         <input type="number" id="editCons" value="${consVal}" min="0" step="1">
       </div>
       <div class="campo-edicion">
-        <label>Peso (g) ${badgePeso}</label>
+        <label>Agua (L)</label>
+        <input type="number" id="editAgua" value="${aguaVal}" min="0" step="0.1" placeholder="Ej: 180">
+      </div>
+      <div class="campo-edicion">
+        <label>Peso (g) ${badgePeso}${datosExistentes && datosExistentes.uniformidad != null ? ` <span class="badge-peso-referencia">U ${datosExistentes.uniformidad}% · ${datosExistentes.pesosMuestra.length} aves</span>` : ''}</label>
         <input type="number" id="editPeso" value="${pesoVal}" min="0" step="1" placeholder="Ej: 1350">
       </div>
       ${esPonedora ? `
@@ -1852,7 +1925,7 @@ function marcarNoSugerida(idx) {
 
 // Guarda lo que el usuario ya escribió en el modal antes de redibujarlo
 function capturarValoresModal(){
-  ['editMort','editSalida','editIng','editCons','editPeso','editPostura','climaMinModal','climaMaxModal','climaHumedadModal'].forEach(id => {
+  ['editMort','editSalida','editIng','editCons','editAgua','editPeso','editPostura','climaMinModal','climaMaxModal','climaHumedadModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) _valoresEditando[id] = el.value;
   });
@@ -1966,7 +2039,8 @@ async function guardarEdicionModal() {
     peso_promedio_g: peso,
     temp_min_c: tempMin,
     temp_max_c: tempMax,
-    humedad_pct: humedad
+    humedad_pct: humedad,
+    agua_litros: parseFloat(document.getElementById('editAgua')?.value) || null
   };
   // Postura: en ponedora es huevo comercial (las reproductoras conservan su desglose)
   if (g.tipo === 'ponedora' && posturaInput) registro.huevo_comercial = parseInt(posturaInput.value) || 0;
@@ -2268,7 +2342,7 @@ function toggleFormNuevoUsuario(){
   if (abrir){
     document.getElementById('uNombre').value = '';
     document.getElementById('uEmail').value = '';
-    document.getElementById('uGranja').innerHTML = granjas.map(g => `<option value="${g.id}">${esc(g.nombre)}</option>`).join('');
+    document.getElementById('uGranja').innerHTML = granjas.map(g => `<option value="${g.id}" ${granjaActual && g.id === granjaActual.id ? 'selected' : ''}>${esc(g.nombre)}</option>`).join('');
     actualizarCamposUsuario();
   }
 }
@@ -2280,9 +2354,9 @@ function actualizarCamposUsuario(){
 }
 
 function actualizarGalponesUsuario(){
-  const granjaId = parseInt(document.getElementById('uGranja').value);
+  const granjaId = document.getElementById('uGranja').value;
   const select = document.getElementById('uGalpon');
-  const opciones = galpones.filter(g => g.granjaId === granjaId);
+  const opciones = galpones.filter(g => String(g.granjaId) === String(granjaId));
   select.innerHTML = opciones.map(g => `<option value="${g.id}">${esc(g.nombre)}</option>`).join('');
 }
 
@@ -2405,7 +2479,7 @@ function renderRanking(){
     return; 
   }
   document.getElementById('panelRanking').style.display = 'block';
-  const galponesDeGranja = galpones.filter(g => g.granjaId === granjaActual.id);
+  const galponesDeGranja = galpones.filter(g => String(g.granjaId) === String(granjaActual.id));
   const lotesVigentes = galponesDeGranja.map(g => loteVigente(g.id)).filter(Boolean);
   if (lotesVigentes.length < 2){
     cont.innerHTML = '<div class="sub">Necesitas al menos 2 lotes activos del mismo tipo para comparar.</div>';
@@ -2459,7 +2533,7 @@ function renderDashboardResumen(){
   const grid = document.getElementById('gridResumenDashboard');
   if (!grid) return;
   grid.innerHTML = '';
-  let galponesDeGranja = galpones.filter(g => g.granjaId === granjaActual.id);
+  let galponesDeGranja = galpones.filter(g => String(g.granjaId) === String(granjaActual.id));
     // FILTRO DE SEGURIDAD PARA GALPONEROS
   if (rolActual === 'galponero') {
     // En un futuro acá leeremos la tabla 'usuario_galpones'. Por ahora, lo ocultamos.
@@ -2591,12 +2665,17 @@ async function mostrarDetalleGalpon(id){
       saldoInicial = g.numInicial || 0;
     }
     let saldo = saldoInicial;
-    const mortSerie = [], gramosAveSerie = [], posturaSerie = [], pesoSerie = [], tempMaxSerie = [], humedadSerie = [];
+    const mortSerie = [], gramosAveSerie = [], posturaSerie = [], pesoSerie = [], tempMaxSerie = [], humedadSerie = [], aguaSerie = [], uniformidadSerie = [];
+    let ultimaRelacion = null;
     dias.forEach(d => {
       if (!d){
-        [mortSerie, gramosAveSerie, posturaSerie, pesoSerie, tempMaxSerie, humedadSerie].forEach(sr => sr.push(null));
+        [mortSerie, gramosAveSerie, posturaSerie, pesoSerie, tempMaxSerie, humedadSerie, aguaSerie, uniformidadSerie].forEach(sr => sr.push(null));
         return;
       }
+      // Agua en ml por ave al día (se calcula con el saldo de aves ANTES de restar la mortalidad del día)
+      aguaSerie.push(d.agua != null && saldo > 0 ? Math.round((d.agua * 1000) / saldo) : null);
+      uniformidadSerie.push(d.uniformidad != null ? d.uniformidad : null);
+      if (d.agua != null && d.cons > 0) ultimaRelacion = Math.round((d.agua / d.cons) * 100) / 100;
       saldo -= (d.mort || 0) + (d.salida||0);
       mortSerie.push(d.mort || 0);
       gramosAveSerie.push(saldo > 0 ? Math.round((d.cons*1000)/saldo) : 0);
@@ -2609,19 +2688,24 @@ async function mostrarDetalleGalpon(id){
       <div class="kpi"><div class="label">Saldo de aves</div><div class="valor">${saldo.toLocaleString('es')}</div></div>
       <div class="kpi"><div class="label">Raza</div><div class="valor" style="font-size:16px;">${esc(g.raza)}</div></div>
       <div class="kpi"><div class="label">Tipo</div><div class="valor" style="font-size:16px;">${nombresTipo[g.tipo]}</div></div>
-      <div class="kpi"><div class="label">Semana</div><div class="valor">${semanaDeGalpon(g)}</div></div>`;
+      <div class="kpi"><div class="label">Semana</div><div class="valor">${semanaDeGalpon(g)}</div></div>
+      <div class="kpi"><div class="label">Agua : alimento (último día)</div><div class="valor">${ultimaRelacion != null ? ultimaRelacion : '—'}</div><div class="delta" style="color:var(--texto-secundario);">Normal: 1,6 a 2,2</div></div>`;
     let html = `<div class="volver" id="volverVistaSemanal" style="display:none;" onclick="renderVistaSemanalGeneral()">← Volver a vista semanal</div>` +
       panelGrafica('chartD1','Mortalidad','Por semana — haz clic en una barra para ver el detalle diario','#E53935','Mortalidad') +
       panelGrafica('chartD2','Consumo de alimento','Gramos por ave al día, por semana','#F57C00','g/ave/día') +
       panelGrafica('chartD4','Peso del ave','Última muestra de la semana — comparado contra la guía','#1976D2','Peso real','#9E9E9E','Guía') +
       panelGrafica('chartD5','Temperatura máxima','Última muestra de la semana — comparada contra la guía','#FB8C00','Temp. real (°C)','#9E9E9E','Guía') +
-      panelGrafica('chartD6','Humedad','Última muestra de la semana','#00897B','Humedad (%)');
+      panelGrafica('chartD6','Humedad','Última muestra de la semana','#00897B','Humedad (%)') +
+      panelGrafica('chartD7','Consumo de agua','Mililitros por ave al día, promedio de la semana — una caída suele anticipar problemas','#0288D1','ml/ave/día') +
+      panelGrafica('chartD8','Uniformidad del lote','% de aves dentro de ±10% del peso promedio (meta: 80% o más)','#43A047','Uniformidad (%)');
     const series = [
       { id:'chartD1', serie:mortSerie, modo:'suma', color:'#E53935', label:'Mortalidad', eje:'aves' },
       { id:'chartD2', serie:gramosAveSerie, modo:'promedio', color:'#F57C00', label:'g/ave/día', eje:'g/ave/día' },
       { id:'chartD4', serie:pesoSerie, modo:'ultimo', color:'#1976D2', label:'Peso (g)', eje:'gramos' },
       { id:'chartD5', serie:tempMaxSerie, modo:'ultimo', color:'#FB8C00', label:'Temp. máx (°C)', eje:'°C' },
       { id:'chartD6', serie:humedadSerie, modo:'ultimo', color:'#00897B', label:'Humedad (%)', eje:'%' },
+      { id:'chartD7', serie:aguaSerie, modo:'promedio', color:'#0288D1', label:'ml/ave/día', eje:'ml/ave/día' },
+      { id:'chartD8', serie:uniformidadSerie, modo:'ultimo', color:'#43A047', label:'Uniformidad (%)', eje:'%' },
     ];
     if (g.tipo === 'ponedora' || g.tipo === 'reproductora'){
       html += panelGrafica('chartD3','Producción de huevos','Por semana','#7E57C2','Postura');
@@ -2747,6 +2831,7 @@ let fechaTactilActual = null;
 let medicinasTactilesTemp = [];
 let tareaActivaTactil = 'consumo';
 let _guardandoTactil = false;
+let pesosMuestraTemp = [];
 
 const COLA_PENDIENTES = 'angy_cola_pendientes';
 
@@ -2868,6 +2953,9 @@ function actualizarFechaTactil() {
   document.getElementById('tactilPeso').value = datos.peso || 0;
   document.getElementById('tactilTemp').value = datos.tempMax || 0;
   document.getElementById('tactilHumedad').value = datos.humedad || 0;
+  document.getElementById('tactilAgua').value = datos.agua || 0;
+  pesosMuestraTemp = datos.pesosMuestra ? [...datos.pesosMuestra] : [];
+  document.getElementById('tactilPesoMuestra').value = '';
   const huevos = { tactilHuevoComercial: datos.huevoComercial, tactilHuevoFertil: datos.huevoFertil, tactilHuevoExtra: datos.huevoExtra, tactilHuevoRoto: datos.huevoRoto };
   Object.keys(huevos).forEach(id => {
     const el = document.getElementById(id);
@@ -2886,7 +2974,7 @@ function actualizarFechaTactil() {
   if (zonaConsumo) zonaConsumo.style.display = yaGuardado ? 'none' : 'block';
   if (zonaMedicacion) zonaMedicacion.style.display = yaGuardado ? 'none' : 'block';
 
-  const inputs = ['tactilMortH', 'tactilMortM', 'tactilPeso', 'tactilTemp', 'tactilHumedad',
+  const inputs = ['tactilMortH', 'tactilMortM', 'tactilPeso', 'tactilTemp', 'tactilHumedad', 'tactilAgua', 'tactilPesoMuestra',
                   'tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto'];
   inputs.forEach(id => {
     const el = document.getElementById(id);
@@ -2918,6 +3006,7 @@ function actualizarFechaTactil() {
     btnGuardar.textContent = 'Guardar';
   }
 
+  renderMuestraTactil(yaGuardado);
   actualizarTotalHuevos();
 }
 
@@ -2929,6 +3018,51 @@ function actualizarTotalHuevos() {
   });
   const spanTotal = document.getElementById('tactilTotalHuevos');
   if (spanTotal) spanTotal.textContent = total;
+}
+
+// ============================================================
+//  PESAJE POR MUESTRA (TÁCTIL)
+// ============================================================
+function agregarPesoMuestra() {
+  const input = document.getElementById('tactilPesoMuestra');
+  const peso = parseFloat(input.value);
+  if (!peso || peso <= 0) { mostrarToast('Escribe el peso del ave en gramos.', 'advertencia'); return; }
+  if (peso > 10000) { mostrarToast('El peso parece incorrecto (se ingresa en gramos).', 'advertencia'); return; }
+  pesosMuestraTemp.push(peso);
+  input.value = '';
+  input.focus();
+  renderMuestraTactil(false);
+}
+
+function quitarUltimoPesoMuestra() {
+  pesosMuestraTemp.pop();
+  renderMuestraTactil(false);
+}
+
+function renderMuestraTactil(bloqueado) {
+  const cont = document.getElementById('resumenMuestraTactil');
+  const inputPeso = document.getElementById('tactilPeso');
+  if (!cont) return;
+  const est = calcularMuestra(pesosMuestraTemp);
+  if (!est) {
+    cont.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px;">Sin pesos en la muestra. Puedes pesar varias aves o escribir solo el promedio.</div>';
+    if (inputPeso && !bloqueado) inputPeso.disabled = false;
+    return;
+  }
+  // Con muestra, el promedio se calcula solo
+  if (inputPeso) { inputPeso.value = est.promedio; inputPeso.disabled = true; }
+  const alertaU = est.n >= 10 && est.uniformidad < 75 ? ' style="color:var(--rojo);"' : '';
+  cont.innerHTML = `
+    <div class="item-lista-tactil">
+      <div class="nombre">${est.n} ave(s) pesada(s) · Prom. ${est.promedio} g</div>
+      <div style="display:flex; align-items:center;">
+        <div class="cantidad"${alertaU}>U ${est.uniformidad}%</div>
+        ${bloqueado ? '' : '<button type="button" class="btn-eliminar" onclick="quitarUltimoPesoMuestra()" title="Quitar el último peso">↶</button>'}
+      </div>
+    </div>
+    <div class="sub" style="font-size:11px; color:var(--texto-secundario); padding:0 4px;">
+      ${est.cv != null ? 'CV ' + est.cv + '% · ' : ''}Últimos: ${pesosMuestraTemp.slice(-8).join(' · ')}${est.n < 30 ? ' · Recomendado: pesar al menos 30 aves' : ''}
+    </div>`;
 }
 
 // ============================================================
@@ -3045,6 +3179,7 @@ function renderizarConsumoTactil() {
 // Registro local para que el día se vea como guardado en la pantalla
 function registroLocalDesdeFormulario(datos){
   const r = datos.registro;
+  const muestra = calcularMuestra(r.pesos_muestra);
   return {
     mort: (r.mortalidad_h || 0) + (r.mortalidad_m || 0),
     mortH: r.mortalidad_h || 0, mortM: r.mortalidad_m || 0,
@@ -3054,6 +3189,10 @@ function registroLocalDesdeFormulario(datos){
     postura: (r.huevo_comercial || 0) + (r.huevo_fertil || 0) + (r.huevo_extra || 0) + (r.huevo_roto || 0),
     huevoComercial: r.huevo_comercial || 0, huevoFertil: r.huevo_fertil || 0,
     huevoExtra: r.huevo_extra || 0, huevoRoto: r.huevo_roto || 0,
+    agua: r.agua_litros,
+    pesosMuestra: r.pesos_muestra || [],
+    uniformidad: muestra ? muestra.uniformidad : null,
+    cv: muestra ? muestra.cv : null,
     consumos: datos.consumos.map(c => ({ ...c })),
     medicinas: datos.medicinas.map(m => ({ ...m })),
     pendiente: !!datos.pendiente
@@ -3069,6 +3208,8 @@ async function guardarTactil() {
   const peso = parseFloat(document.getElementById('tactilPeso')?.value) || null;
   const temp = parseFloat(document.getElementById('tactilTemp')?.value) || null;
   const humedad = parseFloat(document.getElementById('tactilHumedad')?.value) || null;
+  const agua = parseFloat(document.getElementById('tactilAgua')?.value) || null;
+  const muestra = calcularMuestra(pesosMuestraTemp);
 
   let huevoComercial = 0, huevoFertil = 0, huevoExtra = 0, huevoRoto = 0;
   if (g.tipo === 'ponedora' || g.tipo === 'reproductora') {
@@ -3080,7 +3221,7 @@ async function guardarTactil() {
     huevoRoto = parseInt(document.getElementById('tactilHuevoRoto')?.value) || 0;
   }
 
-  if ([mortH, mortM, huevoComercial, huevoFertil, huevoExtra, huevoRoto].some(n => n < 0) || (peso != null && peso < 0)) {
+  if ([mortH, mortM, huevoComercial, huevoFertil, huevoExtra, huevoRoto].some(n => n < 0) || (peso != null && peso < 0) || (agua != null && agua < 0)) {
     mostrarToast('Los valores no pueden ser negativos.', 'advertencia');
     return;
   }
@@ -3105,9 +3246,11 @@ async function guardarTactil() {
       fecha: fechaTactilActual,
       mortalidad_h: mortH,
       mortalidad_m: mortM,
-      peso_promedio_g: peso,
+      peso_promedio_g: muestra ? muestra.promedio : peso,
       temp_max_c: temp,
       humedad_pct: humedad,
+      agua_litros: agua,
+      pesos_muestra: muestra ? [...pesosMuestraTemp] : null,
       huevo_comercial: huevoComercial,
       huevo_fertil: huevoFertil,
       huevo_extra: huevoExtra,
@@ -3490,6 +3633,8 @@ Object.assign(window, {
   cambiarDiaTactil,
   agregarMedicinaTactil,
   eliminarMedicinaTactil,
+  agregarPesoMuestra,
+  quitarUltimoPesoMuestra,
   agregarConsumoTactil,
   eliminarConsumoTactil,
   renderizarConsumoTactil,
@@ -3512,6 +3657,14 @@ Object.assign(window, {
 // ============================================================
 //  VERIFICACIÓN DE SESIÓN AL ARRANCAR (funciona sin internet)
 // ============================================================
+function emailDeSesionGuardada(){
+  try {
+    const clave = Object.keys(localStorage).find(k => /^sb-.*-auth-token$/.test(k));
+    const guardada = clave ? JSON.parse(localStorage.getItem(clave)) : null;
+    return guardada && guardada.user ? guardada.user.email : null;
+  } catch (e) { return null; }
+}
+
 async function verificarSesionActiva() {
   document.getElementById('pantallaLogin').style.display = 'flex';
 
@@ -3521,9 +3674,13 @@ async function verificarSesionActiva() {
     session = data ? data.session : null;
   } catch (e) { console.warn('No se pudo leer la sesión guardada', e); }
 
-  if (!session || !session.user) return;   // sin sesión: se queda el login
+  // Sin internet, Supabase no puede renovar una sesión vencida: se usa el correo
+  // de la sesión guardada en el equipo (se renueva sola al volver la conexión)
+  let emailSesion = session && session.user ? session.user.email : null;
+  if (!emailSesion && !navigator.onLine) emailSesion = emailDeSesionGuardada();
+  if (!emailSesion) return;   // sin sesión: se queda el login
 
-  const email = (session.user.email || '').toLowerCase();
+  const email = emailSesion.toLowerCase();
   let perfil = null;
   try {
     perfil = await obtenerPerfil(email);
@@ -3543,3 +3700,10 @@ async function verificarSesionActiva() {
 }
 
 verificarSesionActiva();
+
+// App instalable y disponible sin internet (PWA)
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(err => console.warn('No se pudo activar el modo sin conexión', err));
+  });
+}
