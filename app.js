@@ -6540,19 +6540,25 @@ function htmlAyerYSugerido(g, enLote){
       <div>Alimento: ${alimento}</div>
       <div>${otros.join(' · ')}</div>`;
   }
-  let sugerido = '';
+  let sugerido = '', corto = '';
   if (info.kg){
     const sacos = info.kgSaco ? Math.round(info.kg / info.kgSaco * 2) / 2 : null;
     const cantidad = sacos
       ? `${fmtNum(sacos, 1)} saco${sacos === 1 ? '' : 's'} de ${fmtNum(info.kgSaco)} kg (≈ ${fmtNum(info.kg, 0)} kg)`
       : `≈ ${fmtNum(info.kg, 0)} kg`;
+    corto = sacos ? `sugerido ${fmtNum(sacos, 1)} saco${sacos === 1 ? '' : 's'}` : `sugerido ≈ ${fmtNum(info.kg, 0)} kg`;
     sugerido = `<div style="margin-top:6px; padding-top:6px; border-top:1px solid var(--borde);">
       <b>Alimento sugerido para hoy:</b> ${cantidad}
       <div style="font-size:12px; color:var(--texto-secundario);">Referencia ${esc(info.fuente)}. Ajusta según lo que coman.</div>
     </div>`;
   }
   const estadoHoy = info.hoyRegistrado ? '<div style="margin-top:6px; color:var(--verde);"><b>✔ Hoy ya está registrado</b></div>' : '';
-  return `<div class="rol-nota" style="${margen} text-align:left;">${ayer}${sugerido}${estadoHoy}</div>`;
+  if (!enLote) return `<div class="rol-nota" style="${margen} text-align:left;">${ayer}${sugerido}${estadoHoy}</div>`;
+  // Dentro del lote: se ve abierto al entrar y se contrae al tocar el título
+  return `<details class="rol-nota plegable" open style="${margen} text-align:left;">
+    <summary><b>🌾 Ayer y alimento de hoy</b>${corto ? `<span class="solo-cerrado"> · ${esc(corto)}</span>` : ''}<span class="flecha-plegable"></span></summary>
+    <div style="margin-top:6px;">${ayer}${sugerido}${estadoHoy}</div>
+  </details>`;
 }
 
 // Al recuperar la conexión, subir lo pendiente

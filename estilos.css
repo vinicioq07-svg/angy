@@ -2039,3 +2039,12 @@ input[type=number]::-webkit-outer-spin-button {
   margin-top: 6px;
 }
 .card-boton .datos-galpon > div{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Bloque plegable (ayer y alimento de hoy) */
+details.plegable > summary{ cursor: pointer; list-style: none; display: flex; align-items: center; gap: 4px; -webkit-tap-highlight-color: transparent; }
+details.plegable > summary::-webkit-details-marker{ display: none; }
+details.plegable > summary .flecha-plegable{ margin-left: auto; font-size: 12px; color: var(--azul-principal); white-space: nowrap; }
+details.plegable[open] > summary .flecha-plegable::after{ content: 'Ocultar ▲'; }
+details.plegable:not([open]) > summary .flecha-plegable::after{ content: 'Ver ▼'; }
+details.plegable[open] > summary .solo-cerrado{ display: none; }
+details.plegable > summary .solo-cerrado{ color: var(--texto-secundario); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
