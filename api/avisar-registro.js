@@ -1,6 +1,6 @@
 // Se llama desde la app al guardar un día: si la mortalidad es anormalmente alta,
 // avisa al instante a administradores y supervisores.
-const { avisoPorRegistro, hoyEcuador, debeRecibir } = require('./_lib/avisos');
+const { avisoPorRegistro, hoyEcuador, debeRecibir, staffVeGalpon } = require('./_lib/avisos');
 const s = require('./_lib/servicio');
 
 module.exports = async (req, res) => {
@@ -30,7 +30,7 @@ module.exports = async (req, res) => {
     if (!(await s.marcarAviso(db, `mortalidad|${lote.id}|${fecha}`))) return res.status(200).json({ aviso: false, motivo: 'ya enviado' });
     s.configurarPush();
     const destinatarios = ctx.usuarios
-      .filter(u => (u.rol === 'admin' || u.rol === 'supervisor') && debeRecibir('alerta_mortalidad', u.email, ctx.config, ctx.preferencias))
+      .filter(u => staffVeGalpon(ctx, u, lote.galpon_id) && debeRecibir('alerta_mortalidad', u.email, ctx.config, ctx.preferencias))
       .map(u => u.email);
     if (!destinatarios.length) return res.status(200).json({ aviso: false, motivo: 'alerta desactivada' });
     const r = await s.enviarA(db, destinatarios, aviso);

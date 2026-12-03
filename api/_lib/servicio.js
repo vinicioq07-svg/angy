@@ -41,11 +41,13 @@ async function cargarContexto(db, hoy, soloLoteId) {
   const desde = sumarDias(hoy, -30);
   let qLotes = db.from('lotes').select('*, razas(nombre, tipo_crianza, plan_manejo)');
   qLotes = soloLoteId != null ? qLotes.eq('id', soloLoteId) : qLotes.eq('finalizado', false);
-  const [lotes, galpones, usuarios, asignaciones] = await Promise.all([
+  const [lotes, galpones, usuarios, asignaciones, asigGranjas] = await Promise.all([
     qLotes, db.from('galpones').select('id, nombre, granja_id'),
-    db.from('usuarios').select('id, email, nombre, rol'), db.from('usuario_galpones').select('usuario_id, galpon_id')
+    db.from('usuarios').select('id, email, nombre, rol'), db.from('usuario_galpones').select('usuario_id, galpon_id'),
+    db.from('usuario_granjas').select('usuario_id, granja_id')
   ]);
   for (const r of [lotes, galpones, usuarios, asignaciones]) if (r.error) throw r.error;
+  const granjasDe = id => (asigGranjas.error ? [] : (asigGranjas.data || [])).filter(a => a.usuario_id === id).map(a => a.granja_id);
   const ids = lotes.data.map(l => l.id);
   let registros = [], medicinas = [];
   if (ids.length) {
@@ -75,7 +77,7 @@ async function cargarContexto(db, hoy, soloLoteId) {
   ]);
   return {
     lotes: lotes.data, galpones: galpones.data, registros, medicinas,
-    usuarios: usuarios.data.map(u => ({ ...u, galpones: asignaciones.data.filter(a => a.usuario_id === u.id).map(a => a.galpon_id) })),
+    usuarios: usuarios.data.map(u => ({ ...u, galpones: asignaciones.data.filter(a => a.usuario_id === u.id).map(a => a.galpon_id), granjas: u.rol === 'supervisor' ? granjasDe(u.id) : [] })),
     existencias: existencias.error ? [] : existencias.data, bodegas: bodegas.error ? [] : bodegas.data,
     productos: productos.error ? [] : productos.data, movimientos: movimientos.error ? [] : movimientos.data,
     config: config.error ? [] : config.data, preferencias: preferencias.error ? [] : preferencias.data

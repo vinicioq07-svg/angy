@@ -112,6 +112,18 @@ function armarCuerpo(lineas, max = 5) {
 }
 
 // Resumen de la mañana para cada usuario con rol
+// ¿El administrador o supervisor ve este galpón? (supervisor con granjas asignadas: solo esas)
+function staffVeGalpon(ctx, u, galponId) {
+  if (u.rol === 'admin') return true;
+  if (u.rol !== 'supervisor') return false;
+  if (!u.granjas || !u.granjas.length) return true;
+  const g = ctx.galpones.find(x => x.id === galponId);
+  return !!g && u.granjas.includes(g.granja_id);
+}
+function staffVeGranja(u, granjaId) {
+  return u.rol === 'admin' || !u.granjas || !u.granjas.length || u.granjas.includes(granjaId);
+}
+
 function avisosDiarios(ctx, hoy) {
   const nombreGalpon = id => { const g = ctx.galpones.find(x => x.id === id); return g ? g.nombre : 'Galpón'; };
   const vigentes = ctx.lotes.filter(l => !l.finalizado);
@@ -133,20 +145,22 @@ function avisosDiarios(ctx, hoy) {
       if (lineas.length) mensajes.push({ tipo: 'resumen_galponero', email: u.email, titulo: 'Angy · Para hoy', cuerpo: armarCuerpo(lineas), url: '/' });
     } else if (u.rol === 'admin' || u.rol === 'supervisor') {
       const lineas = [];
-      analisis.forEach(({ galpon, a }) => {
+      const visibles = analisis.filter(x => staffVeGalpon(ctx, u, x.lote.galpon_id));
+      const bajosVisibles = bajos.filter(b => staffVeGranja(u, b.granjaId));
+      visibles.forEach(({ galpon, a }) => {
         if (a.mortalidadAyer) lineas.push(`⚠ ${galpon}: mortalidad alta ayer (${a.mortalidadAyer.mortalidad} aves${a.mortalidadAyer.promedio != null ? `; promedio ${a.mortalidadAyer.promedio}/día` : ''})`);
       });
-      analisis.forEach(({ galpon, a }) => {
+      visibles.forEach(({ galpon, a }) => {
         if (a.vacunasAtrasadas.length) lineas.push(`${galpon}: vacuna atrasada (${a.vacunasAtrasadas.map(v => v.producto).join(', ')})`);
       });
-      const sinRegistro = analisis.filter(x => x.a.faltaAyer).map(x => x.galpon);
+      const sinRegistro = visibles.filter(x => x.a.faltaAyer).map(x => x.galpon);
       if (sinRegistro.length) lineas.push(`Sin registro de ayer: ${sinRegistro.join(', ')}`);
-      bajos.forEach(b => lineas.push(`Alimento por acabarse: ${b.producto} en ${b.bodega} (${b.dias} días)`));
+      bajosVisibles.forEach(b => lineas.push(`Alimento por acabarse: ${b.producto} en ${b.bodega} (${b.dias} días)`));
       mensajes.push({
         tipo: lineas.length ? 'resumen_staff' : 'todo_en_orden',
         email: u.email,
         titulo: lineas.length ? 'Angy · Resumen del día' : 'Angy · Todo en orden',
-        cuerpo: lineas.length ? armarCuerpo(lineas) : `${analisis.length} lote(s) vigente(s) sin alertas. ¡Buen día!`,
+        cuerpo: lineas.length ? armarCuerpo(lineas) : `${visibles.length} lote(s) vigente(s) sin alertas. ¡Buen día!`,
         url: '/'
       });
     }
@@ -182,4 +196,4 @@ function aplicarPreferencias(mensajes, config, preferencias) {
   return mensajes.filter(m => debeRecibir(m.tipo, m.email, config, preferencias));
 }
 
-module.exports = { TIPOS_AVISO, debeRecibir, aplicarPreferencias, hoyEcuador, sumarDias, diasEntre, mismoProducto, edadDias, evaluarMortalidad, analizarLote, stockBajo, avisosDiarios, avisoPorRegistro };
+module.exports = { TIPOS_AVISO, debeRecibir, aplicarPreferencias, hoyEcuador, sumarDias, diasEntre, mismoProducto, edadDias, evaluarMortalidad, analizarLote, stockBajo, avisosDiarios, avisoPorRegistro, staffVeGalpon };

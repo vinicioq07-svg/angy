@@ -161,6 +161,13 @@
       <div id="contenidoRanking"></div>
     </div>
 
+    <div class="panel" id="panelEconomiaGranja" style="display:none;">
+      <h3>Economía de la granja</h3>
+      <div class="sub">Lotes en curso: lo invertido y vendido hasta hoy. Lotes cerrados: resultado de los últimos 12 meses.</div>
+      <div id="economiaGranjaKpis" class="kpis"></div>
+      <div id="economiaGranjaDetalle"></div>
+    </div>
+
     <div id="panelDetalleDashboard" style="display:none;">
       <div class="volver" onclick="volverAResumenDashboard()">← Volver al resumen</div>
       <div id="kpisDetalleDashboard" class="kpis"></div>
@@ -341,22 +348,15 @@
 
   <!-- TAB CONFIGURACIÓN -->
   <section id="tab-config" class="tab-content">
-    <div class="panel">
-      <h3>Tipos de crianza</h3>
-      <div class="sub">Los tipos disponibles al configurar un lote nuevo</div>
-      <div id="listaTiposCrianza"></div>
-      <div class="fila-campos">
-        <div class="campo"><label>Nuevo tipo de crianza</label><input type="text" id="nuevoTipoCrianza" placeholder="Ej: Pavos de engorde"></div>
+    <div class="panel" id="selectorConfig">
+      <div class="botones-fila" style="margin-top:0; flex-wrap:wrap;">
+        <button data-seccion="empresa" onclick="mostrarSeccionConfig('empresa')">Empresa y usuarios</button>
+        <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">Crianza, razas y productos</button>
+        <button data-seccion="bitacora" class="btn-secundario" onclick="mostrarSeccionConfig('bitacora')">Bitácora</button>
       </div>
-      <button onclick="agregarTipoCrianza()">+ Agregar tipo</button>
     </div>
 
-    <div class="panel">
-      <h3>Usuarios</h3>
-      <div class="sub">Asigna cada usuario a una granja y, si es galponero, a un galpón específico</div>
-      <div id="listaUsuarios"></div>
-      <button onclick="toggleFormNuevoUsuario()">+ Agregar usuario</button>
-    </div>
+    <div class="config-seccion" data-seccion="empresa">
 
     <div class="panel" id="panelEmpresa">
       <h3>Datos de la empresa</h3>
@@ -379,10 +379,11 @@
       </form>
     </div>
 
-    <div class="panel" id="panelConfigAvisos">
-      <h3>Avisos al celular</h3>
-      <div class="sub">Decide qué avisos se envían. <b>Opcional</b>: cada persona puede silenciarlo en su celular. <b>Obligatorio</b>: quien tenga los avisos activos no puede silenciarlo. Las tareas siguen visibles en la app aunque los avisos estén apagados.</div>
-      <div id="listaConfigAvisos"></div>
+    <div class="panel">
+      <h3>Usuarios</h3>
+      <div class="sub">Galponero: los galpones que atiende. Supervisor: las granjas que supervisa (o todas).</div>
+      <div id="listaUsuarios"></div>
+      <button onclick="toggleFormNuevoUsuario()">+ Agregar usuario</button>
     </div>
 
     <div class="panel" id="panelNuevoUsuario" style="display:none; max-width:460px;">
@@ -403,6 +404,11 @@
           <label>Galpones que atiende (puede ser más de uno)</label>
           <div id="uGalpones"></div>
         </div>
+        <div class="campo" id="campoGranjasUsuario" style="display:none;">
+          <label>Granjas que supervisa</label>
+          <div class="sub" style="margin:0 0 4px;">Si no marcas ninguna, verá todas las granjas.</div>
+          <div id="uGranjas"></div>
+        </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button type="submit">Guardar usuario</button>
           <button type="button" class="btn-secundario" onclick="document.getElementById('panelNuevoUsuario').style.display='none'">Cancelar</button>
@@ -411,59 +417,24 @@
       </form>
     </div>
 
-    <div class="panel">
-      <h3>Productos e insumos</h3>
-      <div class="sub">Alimentos, medicinas y vacunas. Indica para qué tipo de crianza sirve cada uno: el galponero solo verá los que correspondan a su lote</div>
-      <div id="listaProductos"></div>
-      <button onclick="toggleFormProducto()">+ Agregar producto</button>
+    <div class="panel" id="panelConfigAvisos">
+      <h3>Avisos al celular</h3>
+      <div class="sub">Decide qué avisos se envían. <b>Opcional</b>: cada persona puede silenciarlo en su celular. <b>Obligatorio</b>: quien tenga los avisos activos no puede silenciarlo. Las tareas siguen visibles en la app aunque los avisos estén apagados.</div>
+      <div id="listaConfigAvisos"></div>
     </div>
 
-    <div class="panel" id="panelProducto" style="display:none; max-width:560px;">
-      <h3 id="tituloProducto">Agregar producto</h3>
-      <form onsubmit="event.preventDefault(); guardarProducto();">
-        <div class="fila-campos">
-          <div class="campo"><label>Nombre</label><input type="text" id="prodNombre" placeholder="Ej: Inicial Engorde"></div>
-          <div class="campo"><label>Categoría</label>
-            <select id="prodCategoria" onchange="actualizarCamposProducto()">
-              <option value="alimento">Alimento</option>
-              <option value="medicina">Medicina / vacuna</option>
-              <option value="otro">Otro insumo</option>
-            </select>
-          </div>
-        </div>
-        <div class="fila-campos">
-          <div class="campo"><label>Unidad de medida</label>
-            <select id="prodUnidad" onchange="actualizarCamposProducto()">
-              <option value="kg">kg</option>
-              <option value="ml">ml</option>
-              <option value="dosis">dosis</option>
-              <option value="unidad">unidad</option>
-            </select>
-          </div>
-          <div class="campo" id="campoKgSaco"><label>Saco habitual (kg)</label><input type="number" id="prodKgSaco" min="1" step="0.5" placeholder="40"></div>
-          <div class="campo" id="campoPresentacion" style="display:none;"><label>Se compra en</label>
-            <select id="prodPresentacion">
-              <option value="">— Sin presentación —</option>
-              <option value="frasco">Frascos</option>
-              <option value="caja">Cajas</option>
-              <option value="sobre">Sobres</option>
-              <option value="ampolla">Ampollas</option>
-              <option value="galón">Galones</option>
-              <option value="bolsa">Bolsas</option>
-            </select></div>
-          <div class="campo" id="campoRetiro" style="display:none;"><label>Días de retiro</label><input type="number" id="prodDiasRetiro" min="0" step="1" placeholder="0 si no tiene"></div>
-          <div class="campo" id="campoContenido" style="display:none;"><label id="etqContenido">Contenido de cada una</label><input type="number" id="prodContenido" min="0" step="any" placeholder="Ej: 500"></div>
-          <div class="campo"><label>Descripción (opcional)</label><input type="text" id="prodDescripcion" placeholder="Ej: Alimento para etapa inicial"></div>
-        </div>
-        <div class="campo">
-          <label>Se usa en (si no marcas ninguno, sirve para todos)</label>
-          <div id="prodTiposCrianza"></div>
-        </div>
-        <div style="display:flex; gap:10px;">
-          <button type="submit">Guardar producto</button>
-          <button type="button" class="btn-secundario" onclick="document.getElementById('panelProducto').style.display='none'">Cancelar</button>
-        </div>
-      </form>
+    </div>
+
+    <div class="config-seccion" data-seccion="produccion" style="display:none;">
+
+    <div class="panel">
+      <h3>Tipos de crianza</h3>
+      <div class="sub">Los tipos disponibles al configurar un lote nuevo</div>
+      <div id="listaTiposCrianza"></div>
+      <div class="fila-campos">
+        <div class="campo"><label>Nuevo tipo de crianza</label><input type="text" id="nuevoTipoCrianza" placeholder="Ej: Pavos de engorde"></div>
+      </div>
+      <button onclick="agregarTipoCrianza()">+ Agregar tipo</button>
     </div>
 
     <div class="panel">
@@ -524,6 +495,65 @@
       </form>
     </div>
 
+    <div class="panel">
+      <h3>Productos e insumos</h3>
+      <div class="sub">Alimentos, medicinas y vacunas. Indica para qué tipo de crianza sirve cada uno: el galponero solo verá los que correspondan a su lote</div>
+      <div id="listaProductos"></div>
+      <button onclick="toggleFormProducto()">+ Agregar producto</button>
+    </div>
+
+    <div class="panel" id="panelProducto" style="display:none; max-width:560px;">
+      <h3 id="tituloProducto">Agregar producto</h3>
+      <form onsubmit="event.preventDefault(); guardarProducto();">
+        <div class="fila-campos">
+          <div class="campo"><label>Nombre</label><input type="text" id="prodNombre" placeholder="Ej: Inicial Engorde"></div>
+          <div class="campo"><label>Categoría</label>
+            <select id="prodCategoria" onchange="actualizarCamposProducto()">
+              <option value="alimento">Alimento</option>
+              <option value="medicina">Medicina / vacuna</option>
+              <option value="otro">Otro insumo</option>
+            </select>
+          </div>
+        </div>
+        <div class="fila-campos">
+          <div class="campo"><label>Unidad de medida</label>
+            <select id="prodUnidad" onchange="actualizarCamposProducto()">
+              <option value="kg">kg</option>
+              <option value="ml">ml</option>
+              <option value="dosis">dosis</option>
+              <option value="unidad">unidad</option>
+            </select>
+          </div>
+          <div class="campo" id="campoKgSaco"><label>Saco habitual (kg)</label><input type="number" id="prodKgSaco" min="1" step="0.5" placeholder="40"></div>
+          <div class="campo" id="campoPresentacion" style="display:none;"><label>Se compra en</label>
+            <select id="prodPresentacion">
+              <option value="">— Sin presentación —</option>
+              <option value="frasco">Frascos</option>
+              <option value="caja">Cajas</option>
+              <option value="sobre">Sobres</option>
+              <option value="ampolla">Ampollas</option>
+              <option value="galón">Galones</option>
+              <option value="bolsa">Bolsas</option>
+            </select></div>
+          <div class="campo" id="campoRetiro" style="display:none;"><label>Días de retiro</label><input type="number" id="prodDiasRetiro" min="0" step="1" placeholder="0 si no tiene"></div>
+          <div class="campo" id="campoContenido" style="display:none;"><label id="etqContenido">Contenido de cada una</label><input type="number" id="prodContenido" min="0" step="any" placeholder="Ej: 500"></div>
+          <div class="campo"><label>Descripción (opcional)</label><input type="text" id="prodDescripcion" placeholder="Ej: Alimento para etapa inicial"></div>
+        </div>
+        <div class="campo">
+          <label>Se usa en (si no marcas ninguno, sirve para todos)</label>
+          <div id="prodTiposCrianza"></div>
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button type="submit">Guardar producto</button>
+          <button type="button" class="btn-secundario" onclick="document.getElementById('panelProducto').style.display='none'">Cancelar</button>
+        </div>
+      </form>
+    </div>
+
+    </div>
+
+    <div class="config-seccion" data-seccion="bitacora" style="display:none;">
+
     <div class="panel" id="panelBitacora">
       <div class="panel-header-con-boton">
         <h3>Bitácora de cambios</h3>
@@ -532,6 +562,9 @@
       <div class="sub">Ediciones hechas por supervisores y administradores (últimos 200 movimientos) — solo administradores</div>
       <div class="tabla-scroll" id="contenidoBitacora"><div class="sub">Cargando...</div></div>
     </div>
+
+    </div>
+
   </section>
 
   <!-- TAB REGISTROS -->

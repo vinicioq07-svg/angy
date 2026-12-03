@@ -71,6 +71,7 @@ let granjas = [];
 let galpones = [];
 let lotes = [];
 let granjaActual = null;
+let granjasPermitidas = null;   // supervisor con granjas asignadas (null = todas)
 let razasDB = [];            // [{id, nombre, tipo_crianza, guia_semanas, plan_manejo}]
 let bodegasDB = [];          // bodegas visibles para el usuario
 let existenciasDB = [];      // stock por bodega y producto
@@ -147,7 +148,8 @@ function fmtNum(n, dec = 1){
   return Number(n || 0).toLocaleString('es', { maximumFractionDigits: dec, minimumFractionDigits: 0 });
 }
 function fmtDinero(n){
-  return '$' + Number(n || 0).toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const v = Number(n || 0);
+  return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 // "3 sacos (120 kg)" o "120 kg"
 function textoCantidadConsumo(c){
@@ -163,10 +165,11 @@ async function cargarExistencias(){
     throw errB;
   }
   inventarioDisponible = true;
-  bodegasDB = dbBodegas || [];
+  bodegasDB = (dbBodegas || []).filter(b => !granjasPermitidas || granjasPermitidas.includes(b.granja_id));
   const { data: dbExist, error: errE } = await supabaseClient.from('existencias').select('*');
   if (errE) throw errE;
-  existenciasDB = dbExist || [];
+  const idsBodegas = bodegasDB.map(b => b.id);
+  existenciasDB = (dbExist || []).filter(e => idsBodegas.includes(e.bodega_id));
 }
 
 // ¿El producto sirve para este tipo de crianza? (sin tipos asignados = sirve para todos)
@@ -743,6 +746,7 @@ function volverAGalpones(){
 
 function volverAResumenDashboard(){
   document.getElementById('panelResumenDashboard').style.display = 'block';
+  cargarEconomiaGranja();
   document.getElementById('panelDetalleDashboard').style.display = 'none';
   chartsDetalleActivos.forEach(c => c.destroy());
   chartsDetalleActivos = [];
@@ -1072,7 +1076,8 @@ async function seleccionarLote(id){
   document.getElementById('modoSimple').style.display = 'block';
 
   const aves = `${textoAves(g)} aves`;
-  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves}${edadIngresoSem(g) ? ` · Ingresaron con ${edadIngresoSem(g)} semanas` : ''} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
+  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves}${edadIngresoSem(g) ? ` · Ingresaron con ${edadIngresoSem(g)} semanas` : ''} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`
+    + (esStaff() && !g.finalizado ? ` <button class="btn-secundario" style="padding:2px 8px; min-height:auto; font-size:11px; margin-left:6px;" onclick="abrirEditarLote(${g.id})">✏️ Editar datos del lote</button>` : '');
 
   // --- LÓGICA PARA MOSTRAR U OCULTAR LA VISTA TÁCTIL ---
   const vistaTactil = document.getElementById('vistaGalponeroTactil');
@@ -2616,9 +2621,12 @@ async function cargarUsuarios(){
     if (error) throw error;
     const { data: asignaciones, error: errA } = await supabaseClient.from('usuario_galpones').select('usuario_id, galpon_id');
     if (errA) throw errA;
+    const { data: asigGranjas, error: errG } = await supabaseClient.from('usuario_granjas').select('usuario_id, granja_id');
+    _granjasSupervisorDisponible = !errG;
     usuarios = (dbUsuarios || []).map(u => ({
       id: u.id, nombre: u.nombre, email: u.email, rol: u.rol,
-      galpones: (asignaciones || []).filter(a => a.usuario_id === u.id).map(a => a.galpon_id)
+      galpones: (asignaciones || []).filter(a => a.usuario_id === u.id).map(a => a.galpon_id),
+      granjas: (errG ? [] : (asigGranjas || [])).filter(a => a.usuario_id === u.id).map(a => a.granja_id)
     }));
   } catch (err) {
     console.error('Error cargando usuarios', err);
@@ -2635,7 +2643,9 @@ function renderListaUsuarios(){
     const granjasIds = [...new Set(susGalpones.map(g => g.granjaId))];
     const granja = u.rol === 'galponero'
       ? (granjasIds.map(id => granjas.find(g => g.id === id)?.nombre).filter(Boolean).join(', ') || '—')
-      : 'Todas';
+      : u.rol === 'supervisor' && (u.granjas || []).length
+        ? u.granjas.map(id => granjas.find(g => g.id === id)?.nombre).filter(Boolean).join(', ')
+        : 'Todas';
     const galponTxt = susGalpones.map(g => g.nombre).join(', ') || '—';
     return `<div class="card-galpon" style="margin-bottom:10px;">
       <h4>${esc(u.nombre)}</h4>
@@ -2647,6 +2657,7 @@ function renderListaUsuarios(){
 }
 
 let _usuarioEnEdicion = null;
+let _granjasSupervisorDisponible = true;   // false si aún no se ejecutó el SQL 14
 
 function toggleFormNuevoUsuario(id){
   if (rolActual !== 'admin') return;
@@ -2666,14 +2677,26 @@ function toggleFormNuevoUsuario(id){
   rol.value = usuario ? usuario.rol : 'galponero';
   rol.disabled = !!esYoMismo;   // nadie se quita a sí mismo el rol de administrador
   document.getElementById('btnQuitarAcceso').style.display = usuario && !esYoMismo ? 'inline-flex' : 'none';
-  actualizarCamposUsuario(usuario ? usuario.galpones : []);
+  actualizarCamposUsuario(usuario ? usuario.galpones : [], usuario ? (usuario.granjas || []) : []);
   if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // Lista de galpones con casillas, agrupada por granja
-function actualizarCamposUsuario(seleccionados){
+function actualizarCamposUsuario(seleccionados, granjasSeleccionadas){
   const esGalponero = document.getElementById('uRol').value === 'galponero';
+  const esSupervisor = document.getElementById('uRol').value === 'supervisor';
   document.getElementById('campoGalponUsuario').style.display = esGalponero ? 'block' : 'none';
+  const campoGranjas = document.getElementById('campoGranjasUsuario');
+  if (campoGranjas){
+    campoGranjas.style.display = esSupervisor ? 'block' : 'none';
+    const contG = document.getElementById('uGranjas');
+    const marcadasG = Array.isArray(granjasSeleccionadas)
+      ? granjasSeleccionadas.map(String)
+      : [...contG.querySelectorAll('input:checked')].map(i => i.value);
+    contG.innerHTML = granjas.map(gr => `<label style="display:inline-flex; align-items:center; gap:6px; margin:4px 16px 4px 0; color:var(--texto);">
+        <input type="checkbox" value="${esc(gr.id)}" ${marcadasG.includes(String(gr.id)) ? 'checked' : ''} style="width:auto; min-height:auto;">
+        ${esc(gr.nombre)}</label>`).join('') || '<div class="sub">Todavía no hay granjas creadas.</div>';
+  }
   const cont = document.getElementById('uGalpones');
   const marcados = Array.isArray(seleccionados)
     ? seleccionados.map(String)
@@ -2737,6 +2760,32 @@ async function guardarUsuario(){
     mostrarToast('El usuario se guardó, pero no se pudieron actualizar sus galpones: ' + mensajeError(errorAsignacion), 'error', 7000);
   }
 
+  // 3. Granjas que supervisa (solo supervisor; sin ninguna = todas)
+  const marcadasG = rol === 'supervisor' ? [...document.querySelectorAll('#uGranjas input:checked')].map(i => i.value) : [];
+  const granjaIds = granjas.filter(g => marcadasG.includes(String(g.id))).map(g => g.id);
+  const actualesG = editando ? (editando.granjas || []).map(String) : [];
+  const quitarG = actualesG.filter(id => !granjaIds.map(String).includes(id));
+  const agregarG = granjaIds.filter(id => !actualesG.includes(String(id)));
+  if (!errorAsignacion && (quitarG.length || agregarG.length)){
+    if (!_granjasSupervisorDisponible){
+      errorAsignacion = new Error('Primero ejecuta en Supabase el archivo sql/14_editar_lote_y_supervisor_por_granja.sql.');
+    } else {
+      if (quitarG.length){
+        const { error } = await supabaseClient.from('usuario_granjas').delete().eq('usuario_id', usuarioId)
+          .in('granja_id', granjas.filter(g => quitarG.includes(String(g.id))).map(g => g.id));
+        if (error) errorAsignacion = error;
+      }
+      if (agregarG.length && !errorAsignacion){
+        const { error } = await supabaseClient.from('usuario_granjas').insert(agregarG.map(granja_id => ({ usuario_id: usuarioId, granja_id })));
+        if (error) errorAsignacion = error;
+      }
+    }
+    if (errorAsignacion){
+      console.error(errorAsignacion);
+      mostrarToast('El usuario se guardó, pero no se pudieron actualizar sus granjas: ' + mensajeError(errorAsignacion), 'error', 8000);
+    }
+  }
+
   document.getElementById('panelNuevoUsuario').style.display = 'none';
   _usuarioEnEdicion = null;
   await cargarUsuarios();
@@ -2755,6 +2804,7 @@ async function quitarAccesoUsuario(){
   if (!confirm(`¿Quitar el acceso a ${u.nombre}? Ya no podrá entrar a Angy. Los registros que hizo se conservan.`)) return;
   const { error: errA } = await supabaseClient.from('usuario_galpones').delete().eq('usuario_id', u.id);
   if (errA){ mostrarToast('No se pudo quitar el acceso: ' + mensajeError(errA), 'error'); return; }
+  if (_granjasSupervisorDisponible) await supabaseClient.from('usuario_granjas').delete().eq('usuario_id', u.id);
   const { error } = await supabaseClient.from('usuarios').delete().eq('id', u.id);
   if (error){ mostrarToast('No se pudo quitar el acceso: ' + mensajeError(error), 'error'); return; }
   document.getElementById('panelNuevoUsuario').style.display = 'none';
@@ -3707,7 +3757,7 @@ async function cargarInventario(){
     if (prov.error) throw prov.error;
     if (movs.error) throw movs.error;
     proveedoresDB = prov.data || [];
-    movimientosDB = movs.data || [];
+    movimientosDB = (movs.data || []).filter(m => bodegasDB.some(b => b.id === m.bodega_id));
     guardarCacheLocal();
   } catch (err) {
     console.error(err);
@@ -4220,6 +4270,7 @@ function renderRanking(){
 }
 
 function renderDashboardResumen(){
+  cargarEconomiaGranja();
   // Validación para evitar errores si no hay granja cargada
   if (!granjaActual) {
     const nombreEl = document.getElementById('nombreGranjaDashboard');
@@ -4332,6 +4383,8 @@ async function mostrarDetalleGalpon(id){
 
   document.getElementById('panelResumenDashboard').style.display = 'none';
   document.getElementById('panelDetalleDashboard').style.display = 'block';
+  const panelEco = document.getElementById('panelEconomiaGranja');
+  if (panelEco) panelEco.style.display = 'none';
   chartsDetalleActivos.forEach(c => c.destroy());
   chartsDetalleActivos = [];
   
@@ -5654,6 +5707,24 @@ async function cargarDatosDesdeNube() {
       lotes = lotes.filter(l => misGalponesIds.includes(l.galponId));
     }
 
+    // Supervisor por granja: si tiene granjas asignadas, solo ve esas (sin asignar = todas)
+    granjasPermitidas = null;
+    if (rolActual === 'supervisor') {
+      const { data: perfilS } = await supabaseClient
+        .from('usuarios').select('id, email').ilike('email', usuarioActualEmail).limit(1);
+      const idS = perfilS && perfilS[0] ? perfilS[0].id : null;
+      if (idS != null) {
+        const { data: asigG, error: errG } = await supabaseClient.from('usuario_granjas').select('granja_id').eq('usuario_id', idS);
+        if (!errG && asigG && asigG.length) granjasPermitidas = asigG.map(a => a.granja_id);
+      }
+      if (granjasPermitidas) {
+        granjas = granjas.filter(g => granjasPermitidas.includes(g.id));
+        galpones = galpones.filter(g => granjasPermitidas.includes(g.granjaId));
+        const idsGalpones = galpones.map(g => g.id);
+        lotes = lotes.filter(l => idsGalpones.includes(l.galponId));
+      }
+    }
+
     // Inventario (si ya existe en la base)
     await cargarExistencias();
 
@@ -5700,6 +5771,9 @@ async function cargarDatosDesdeNube() {
     cargarUsuarios();
     cargarBitacora();
     renderEmpresa();
+    let seccion = 'empresa';
+    try { seccion = localStorage.getItem('angy_seccion_config') || 'empresa'; } catch (e) {}
+    mostrarSeccionConfig(seccion);
   }
 }
 
@@ -5980,7 +6054,7 @@ function construirPDFLiquidacion(d){
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 14;
   const AZUL = [15, 76, 129], AZUL_CLARO = [227, 242, 253], GRIS = [96, 110, 125], VERDE = [46, 125, 50], ROJO = [198, 40, 40];
   const T = textoPDF;
-  const dinero = v => (num(v) < 0 ? '-' : '') + fmtDinero(Math.abs(num(v)));
+  const dinero = fmtDinero;
   const fechaNum = iso => iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—';
   const { g, galpon, granja, lote, r, preliminar, empresa } = d;
   const conHuevos = g.tipo === 'ponedora' || g.tipo === 'reproductora';
@@ -6217,6 +6291,165 @@ function construirPDFLiquidacion(d){
   return doc;
 }
 
+// ============================================================
+//  EDITAR LOS DATOS DE UN LOTE EN CURSO (administrador y supervisor)
+// ============================================================
+let _loteEditando = null;
+
+async function abrirEditarLote(id){
+  if (!esStaff()) return;
+  const g = lotes.find(x => x.id === id);
+  if (!g || g.finalizado) return;
+  const { data: fila, error } = await supabaseClient.from('lotes').select('*').eq('id', id).maybeSingle();
+  if (error){ mostrarToast('No se pudo leer el lote: ' + mensajeError(error), 'error'); return; }
+  const l = fila || {};
+  _loteEditando = g;
+  const razasMismoTipo = razasDB.filter(r => r.tipo_crianza === g.tipo);
+  const mixto = sexoDeLote(g) === 'mixto';
+  const conEdad = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const campo = (etiqueta, html) => `<div class="campo"><label>${etiqueta}</label>${html}</div>`;
+  document.getElementById('modalTitulo').textContent = `✏️ Datos del lote ${g.numero}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="sub" style="margin-bottom:10px;">Corrige los datos con los que se creó el lote. El cambio queda en la bitácora.</div>
+    <div class="fila-campos">
+      ${campo('Número de lote', `<input type="number" id="elNumero" min="1" value="${esc(l.numero_lote ?? g.numero)}">`)}
+      ${campo('Fecha de ingreso', `<input type="date" id="elFecha" max="${hoyISO()}" value="${esc(l.fecha_ingreso || g.fechaIngreso)}">`)}
+    </div>
+    <div class="fila-campos">
+      ${campo('Raza', `<select id="elRaza">${razasMismoTipo.map(r => `<option value="${r.id}" ${r.id === l.raza_id ? 'selected' : ''}>${esc(r.nombre)}</option>`).join('')}</select>`)}
+      ${g.tipo === 'engorde' ? campo('Sexo', `<select id="elSexo" onchange="actualizarCamposEditarLote()">${Object.entries(NOMBRES_SEXO).map(([v, t]) => `<option value="${v}" ${sexoDeLote(g) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`) : ''}
+    </div>
+    <div class="fila-campos" id="elAvesUno" style="display:${mixto ? 'none' : 'flex'};">
+      ${campo('Aves iniciales', `<input type="number" id="elAves" min="1" value="${g.numInicial}">`)}
+    </div>
+    <div class="fila-campos" id="elAvesDos" style="display:${mixto ? 'flex' : 'none'};">
+      ${campo('Hembras', `<input type="number" id="elHembras" min="0" value="${g.numInicialH}">`)}
+      ${campo('Machos', `<input type="number" id="elMachos" min="0" value="${g.numInicialM}">`)}
+    </div>
+    <div class="fila-campos">
+      ${campo('Precio por ave ($)', `<input type="number" id="elPrecio" min="0" step="0.01" value="${l.precio_ave ?? ''}" placeholder="Opcional">`)}
+      ${conEdad ? campo('Edad al ingreso (semanas)', `<input type="number" id="elEdad" min="0" max="120" value="${edadIngresoSem(g)}">`) : ''}
+    </div>
+    <div class="modal-actions">
+      <button class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+      <button onclick="guardarEditarLote()">Guardar cambios</button>
+    </div>`;
+  document.getElementById('modalEdicion').classList.add('active');
+}
+
+function actualizarCamposEditarLote(){
+  const sexo = document.getElementById('elSexo');
+  const mixto = sexo ? sexo.value === 'mixto' : sexoDeLote(_loteEditando) === 'mixto';
+  document.getElementById('elAvesUno').style.display = mixto ? 'none' : 'flex';
+  document.getElementById('elAvesDos').style.display = mixto ? 'flex' : 'none';
+}
+
+async function guardarEditarLote(){
+  const g = _loteEditando;
+  if (!g || !esStaff()) return;
+  const valor = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  const sexoEl = document.getElementById('elSexo');
+  const sexo = sexoEl ? sexoEl.value : sexoDeLote(g);
+  let h = 0, m = 0;
+  if (sexo === 'mixto'){ h = parseInt(valor('elHembras')) || 0; m = parseInt(valor('elMachos')) || 0; }
+  else { const n = parseInt(valor('elAves')) || 0; if (sexo === 'machos') m = n; else h = n; }
+  const numero = parseInt(valor('elNumero')) || 0;
+  const fecha = valor('elFecha');
+  if (numero <= 0){ mostrarToast('El número de lote debe ser mayor que cero.', 'advertencia'); return; }
+  if (!fecha || fecha > hoyISO()){ mostrarToast('La fecha de ingreso no puede estar vacía ni ser futura.', 'advertencia'); return; }
+  if (h + m <= 0){ mostrarToast('Ingresa el número de aves.', 'advertencia'); return; }
+  if (sexo === 'mixto' && (h <= 0 || m <= 0)){ mostrarToast('En un lote mixto indica cuántas hembras y cuántos machos ingresaron.', 'advertencia'); return; }
+  const precio = valor('elPrecio') === '' ? null : parseFloat(valor('elPrecio'));
+  if (precio != null && (isNaN(precio) || precio < 0)){ mostrarToast('El precio por ave no es válido.', 'advertencia'); return; }
+  const datos = {
+    numero_lote: numero, fecha_ingreso: fecha, raza_id: valor('elRaza') ? Number(valor('elRaza')) : undefined,
+    sexo, aves_iniciales_h: h, aves_iniciales_m: m, precio_ave: precio
+  };
+  if (document.getElementById('elEdad')){
+    const edad = parseInt(valor('elEdad')) || 0;
+    if (edad < 0 || edad > 120){ mostrarToast('La edad al ingreso debe estar entre 0 y 120 semanas.', 'advertencia'); return; }
+    datos.edad_ingreso_semanas = edad;
+  }
+  if (datos.raza_id === undefined) delete datos.raza_id;
+  const { error } = await supabaseClient.rpc('editar_lote', { p_lote_id: g.id, p: datos });
+  if (error){
+    mostrarToast(funcionNoExiste(error) ? 'Primero ejecuta en Supabase el archivo sql/14_editar_lote_y_supervisor_por_granja.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error', 7000);
+    return;
+  }
+  cerrarModal();
+  _loteEditando = null;
+  mostrarToast('Datos del lote actualizados.', 'exito');
+  await cargarDatosDesdeNube();
+  await seleccionarLote(g.id);
+}
+
+// ============================================================
+//  CONFIGURACIÓN POR SECCIONES
+// ============================================================
+function mostrarSeccionConfig(seccion){
+  const secciones = [...document.querySelectorAll('.config-seccion')];
+  if (!secciones.some(x => x.dataset.seccion === seccion)) seccion = 'empresa';
+  secciones.forEach(x => { x.style.display = x.dataset.seccion === seccion ? 'block' : 'none'; });
+  document.querySelectorAll('#selectorConfig button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.seccion !== seccion));
+  try { localStorage.setItem('angy_seccion_config', seccion); } catch (e) {}
+}
+
+// ============================================================
+//  ECONOMÍA DE LA GRANJA (dashboard de administrador y supervisor)
+// ============================================================
+let _turnoEconomiaGranja = 0;
+
+async function cargarEconomiaGranja(){
+  const panel = document.getElementById('panelEconomiaGranja');
+  if (!panel) return;
+  if (!esStaff() || !granjaActual){ panel.style.display = 'none'; return; }
+  const turno = ++_turnoEconomiaGranja;
+  const idsGalpones = galpones.filter(g => String(g.granjaId) === String(granjaActual.id)).map(g => g.id);
+  const deLaGranja = lotes.filter(l => idsGalpones.includes(l.galponId));
+  const vigentes = deLaGranja.filter(l => !l.finalizado);
+  const cerrados = deLaGranja.filter(l => l.finalizado);
+  if (!deLaGranja.length){ panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const hace12 = new Date(); hace12.setFullYear(hace12.getFullYear() - 1);
+  const [resumenes, liqs] = await Promise.all([
+    Promise.all(vigentes.map(l => supabaseClient.rpc('resumen_lote', { p_lote_id: l.id }))),
+    cerrados.length
+      ? supabaseClient.from('liquidaciones').select('lote_id, fecha_cierre, resumen').in('lote_id', cerrados.map(l => l.id)).gte('fecha_cierre', fechaISO(hace12))
+      : Promise.resolve({ data: [] })
+  ]);
+  if (turno !== _turnoEconomiaGranja) return;   // ya se cambió de granja
+  const falta = resumenes.find(r => r.error && funcionNoExiste(r.error)) || (liqs.error && funcionNoExiste(liqs.error));
+  if (falta){
+    document.getElementById('economiaGranjaKpis').innerHTML = '';
+    document.getElementById('economiaGranjaDetalle').innerHTML = '<div class="sub">Falta activar costos y ventas: ejecuta en Supabase el archivo <b>sql/08_costos_ventas_liquidacion.sql</b>.</div>';
+    return;
+  }
+  const filas = vigentes.map((l, i) => ({ l, r: resumenes[i].data })).filter(x => x.r);
+  const cerradas = (liqs.data || []).filter(x => x.resumen);
+  const suma = (arr, f) => arr.reduce((s, x) => s + num(f(x)), 0);
+  const invertido = suma(filas, x => x.r.costo_total), vendido = suma(filas, x => x.r.ingreso_total);
+  const utilCerr = suma(cerradas, x => x.resumen.utilidad), costoCerr = suma(cerradas, x => x.resumen.costo_total);
+  const color = v => v >= 0 ? 'var(--verde)' : 'var(--rojo)';
+  document.getElementById('economiaGranjaKpis').innerHTML = `
+    <div class="kpi"><div class="label">Invertido en lotes en curso</div><div class="valor">${fmtDinero(invertido)}</div><div class="delta" style="color:var(--texto-secundario);">${filas.length} lote(s)</div></div>
+    <div class="kpi"><div class="label">Vendido de lotes en curso</div><div class="valor">${fmtDinero(vendido)}</div></div>
+    <div class="kpi"><div class="label">Resultado lotes cerrados</div><div class="valor" style="color:${color(utilCerr)};">${cerradas.length ? fmtDinero(utilCerr) : '—'}</div><div class="delta" style="color:var(--texto-secundario);">${cerradas.length} lote(s) en 12 meses</div></div>
+    <div class="kpi"><div class="label">Rentabilidad cerrados</div><div class="valor" style="color:${color(utilCerr)};">${cerradas.length && costoCerr > 0 ? fmtNum(100 * utilCerr / costoCerr, 1) + '%' : '—'}</div><div class="delta" style="color:var(--texto-secundario);">utilidad / costo</div></div>`;
+  const nombreGalpon = l => { const g = galponDeLote(l); return g ? g.nombre : 'Galpón'; };
+  document.getElementById('economiaGranjaDetalle').innerHTML = filas.length ? `<div class="tabla-scroll"><table>
+    <tr><th>Lote en curso</th><th>Días</th><th>Costo acumulado</th><th>Vendido</th><th>Resultado hasta hoy</th><th>Costo por ave viva</th></tr>
+    ${filas.map(({ l, r }) => `<tr style="cursor:pointer;" onclick="seleccionarLote(${l.id})">
+      <td><b>${esc(nombreGalpon(l))}</b> · Lote ${esc(l.numero)}</td>
+      <td>${fmtNum(r.dias, 0)}</td>
+      <td>${fmtDinero(r.costo_total)}</td>
+      <td>${fmtDinero(r.ingreso_total)}</td>
+      <td style="color:${color(num(r.utilidad))};"><b>${fmtDinero(r.utilidad)}</b></td>
+      <td>${num(r.saldo_aves) > 0 ? fmtDinero(num(r.costo_total) / num(r.saldo_aves)) : '—'}</td>
+    </tr>`).join('')}
+  </table></div>
+  <div class="sub" style="margin-top:6px;">En un lote en curso el resultado suele ser negativo hasta que se vende: es lo invertido que falta recuperar.</div>` : '<div class="sub">No hay lotes en curso en esta granja.</div>';
+}
+
 // Al recuperar la conexión, subir lo pendiente
 window.addEventListener('online', () => {
   if (!usuarioActualEmail) return;
@@ -6225,7 +6458,7 @@ window.addEventListener('online', () => {
 });
 
 // Exponer las funciones que usa el HTML
-Object.assign(window, { descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
+Object.assign(window, { mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,
   volverAGalpones,
   volverAResumenDashboard,
