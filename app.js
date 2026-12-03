@@ -862,6 +862,8 @@ function actualizarSelectorGranja(){
 function renderGridGalpones(){
   const grid = document.getElementById('gridGalpones');
   if (!grid) return;
+  const subG = document.getElementById('subGalpones');
+  if (subG) subG.textContent = rolActual === 'galponero' ? 'Toca tu galpón para registrar el día.' : 'Toca un galpón para entrar a su lote, o inicia un lote nuevo.';
   grid.innerHTML = '';
   
   // Administrador y supervisor ven los galpones de la granja elegida;
@@ -889,11 +891,28 @@ function renderGridGalpones(){
       const alertas = esStaff() ? evaluarAlertasLote(lote, obtenerMortalidadSerie(lote)) : [];
       const badgeAlerta = alertas.length ? `<span class="badge-alerta" title="${esc(alertas.join(' | '))}">⚠ Revisar (${alertas.length})</span>` : '';
 
-      div.innerHTML = `<h4>${esc(galpon.nombre)} ${badgeAlerta}</h4>
-        <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
-        <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
-        <button onclick="seleccionarLote(${lote.id})">Ir a registros →</button>
-        ${esStaff() ? `<button class="btn-secundario" onclick="verHistorialGalpon(${galpon.id})">📊 Historial</button>` : ''}`;
+      // Toda la tarjeta abre el lote
+      div.style.cursor = 'pointer';
+      div.setAttribute('role', 'button');
+      div.tabIndex = 0;
+      div.onclick = () => seleccionarLote(lote.id);
+      div.onkeydown = e => { if (e.key === 'Enter') seleccionarLote(lote.id); };
+      if (rolActual === 'galponero'){
+        // Tarjeta compacta que parece un botón
+        div.classList.add('card-boton');
+        div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
+          <div class="datos-galpon">
+            <div><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Raza: ${esc(lote.raza)}</div>
+            <div>Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
+            <div>Aves inicial: ${aves}</div>
+            <div>Semana ${semanaDeGalpon(lote)}</div>
+          </div>`;
+      } else {
+        div.innerHTML = `<h4 style="display:flex; align-items:center; gap:6px;">${esc(galpon.nombre)} ${badgeAlerta}<span style="margin-left:auto; font-size:20px; color:var(--texto-secundario);" aria-hidden="true">›</span></h4>
+          <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
+          <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
+          <button class="btn-secundario" onclick="event.stopPropagation(); verHistorialGalpon(${galpon.id})">📊 Historial</button>`;
+      }
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
       if (esStaff()) {
@@ -3190,7 +3209,7 @@ function renderParaHoyGalponero(){
         <span>🔔 Activa los avisos para recibir cada mañana las tareas de tu galpón.</span>
         <button type="button" class="btn-secundario" style="padding:6px 12px; min-height:auto; font-size:13px;" onclick="activarAvisos()">Activar avisos</button>
       </div>` : '';
-  cont.innerHTML = recordatorio + (agenda.length
+  cont.innerHTML = recordatorio + htmlAyerYSugerido(g, true) + (agenda.length
     ? `<div class="rol-nota" style="margin:0 0 12px; background:var(--amarillo-suave); border-color:var(--amarillo);">
         <b>📋 Para hoy</b>${agenda.map(a => `<div style="margin-top:4px;">• <b>${esc(a.cuando)}:</b> ${esc(a.texto)}</div>`).join('')}
       </div>`
@@ -6448,6 +6467,92 @@ async function cargarEconomiaGranja(){
     </tr>`).join('')}
   </table></div>
   <div class="sub" style="margin-top:6px;">En un lote en curso el resultado suele ser negativo hasta que se vende: es lo invertido que falta recuperar.</div>` : '<div class="sub">No hay lotes en curso en esta granja.</div>';
+}
+
+// ============================================================
+//  GALPONERO: LO QUE SE HIZO AYER Y EL ALIMENTO SUGERIDO PARA HOY
+//  (para que quien reemplace al galponero sepa cuánto suministrar)
+// ============================================================
+function infoAlimentoHoy(g){
+  const entradas = registrosSimple[g.id] || {};
+  const hoy = hoyISO();
+  const ayer = fechaISO(new Date(new Date(hoy + 'T00:00:00').getTime() - 86400000));
+  const claves = Object.keys(entradas).sort();
+  // Aves vivas hoy: lo registrado antes de hoy
+  let vivas = g.numInicial || 0;
+  claves.filter(k => k < hoy).forEach(k => { vivas -= (entradas[k].mort || 0) + (entradas[k].salida || 0); });
+  const conDatos = claves.filter(k => k < hoy && !entradas[k].soloVentas);
+  const ultimaClave = conDatos[conDatos.length - 1] || null;
+  // Guía de la raza: g/ave/día de la semana de vida actual
+  const dia = diaDeVida(g, hoy);
+  const sem = Math.max(1, Math.ceil(dia / 7));
+  const semanas = guiasRaza[g.raza] && guiasRaza[g.raza].semanas;
+  let gAveGuia = null;
+  if (semanas && semanas[sem] && semanas[sem].consumoAcumG != null){
+    const previo = sem > 1 ? (semanas[sem - 1] && semanas[sem - 1].consumoAcumG) : 0;
+    if (previo != null) gAveGuia = (semanas[sem].consumoAcumG - previo) / 7;
+  }
+  // Promedio real de los últimos 3 días con consumo
+  let saldo = g.numInicial || 0;
+  const porAve = [];
+  claves.filter(k => k < hoy).forEach(k => {
+    const e = entradas[k];
+    const antes = saldo;
+    saldo -= (e.mort || 0) + (e.salida || 0);
+    if (!e.soloVentas && num(e.cons) > 0 && antes > 0) porAve.push(num(e.cons) * 1000 / antes);
+  });
+  const ult3 = porAve.slice(-3);
+  const gAveReal = ult3.length ? ult3.reduce((a, b) => a + b, 0) / ult3.length : null;
+  let kg = null, fuente = '';
+  if (gAveGuia > 0 && vivas > 0){ kg = gAveGuia * vivas / 1000; fuente = `según la guía de ${g.raza} para ${fmtNum(vivas, 0)} aves`; }
+  else if (gAveReal > 0 && vivas > 0){ kg = gAveReal * vivas / 1000; fuente = `según lo que comieron en los últimos ${ult3.length} día(s), para ${fmtNum(vivas, 0)} aves`; }
+  // Tamaño del saco: el del último alimento suministrado
+  let kgSaco = null;
+  for (let i = conDatos.length - 1; i >= 0 && !kgSaco; i--){
+    const c = (entradas[conDatos[i]].consumos || []).find(x => x.kg_por_saco);
+    if (c) kgSaco = num(c.kg_por_saco);
+  }
+  return {
+    ultimaClave, esAyer: ultimaClave === ayer, ultimo: ultimaClave ? entradas[ultimaClave] : null,
+    hoyRegistrado: !!(entradas[hoy] && !entradas[hoy].soloVentas),
+    kg, kgSaco, fuente, vivas
+  };
+}
+
+function htmlAyerYSugerido(g, enLote){
+  if (!g || g.finalizado) return '';
+  const info = infoAlimentoHoy(g);
+  const margen = enLote ? 'margin:0 0 12px;' : 'margin:10px 0 0;';
+  let ayer;
+  if (!info.ultimo){
+    ayer = '<div>Todavía no hay días registrados en este lote.</div>';
+  } else {
+    const d = info.ultimo;
+    const alimento = (d.consumos || []).length
+      ? d.consumos.map(c => `${esc(textoCantidadConsumo(c))} de ${esc(c.nombre)}`).join('; ')
+      : (num(d.cons) > 0 ? `${fmtNum(d.cons)} kg` : 'no se registró');
+    const otros = [`Mortalidad: ${fmtNum(d.mort || 0, 0)}`];
+    if (d.agua != null && num(d.agua) > 0) otros.push(`Agua: ${fmtNum(d.agua)} L`);
+    const huevos = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
+    if (g.tipo !== 'engorde' && huevos > 0) otros.push(`Huevos: ${fmtNum(huevos, 0)}`);
+    if ((d.medicinas || []).length) otros.push(`Medicinas: ${d.medicinas.map(m => esc(m.nombre)).join(', ')}`);
+    ayer = `<div><b>${info.esAyer ? 'Ayer' : 'Último día registrado'} (${esc(fechaCorta(info.ultimaClave))})</b></div>
+      <div>Alimento: ${alimento}</div>
+      <div>${otros.join(' · ')}</div>`;
+  }
+  let sugerido = '';
+  if (info.kg){
+    const sacos = info.kgSaco ? Math.round(info.kg / info.kgSaco * 2) / 2 : null;
+    const cantidad = sacos
+      ? `${fmtNum(sacos, 1)} saco${sacos === 1 ? '' : 's'} de ${fmtNum(info.kgSaco)} kg (≈ ${fmtNum(info.kg, 0)} kg)`
+      : `≈ ${fmtNum(info.kg, 0)} kg`;
+    sugerido = `<div style="margin-top:6px; padding-top:6px; border-top:1px solid var(--borde);">
+      <b>Alimento sugerido para hoy:</b> ${cantidad}
+      <div style="font-size:12px; color:var(--texto-secundario);">Referencia ${esc(info.fuente)}. Ajusta según lo que coman.</div>
+    </div>`;
+  }
+  const estadoHoy = info.hoyRegistrado ? '<div style="margin-top:6px; color:var(--verde);"><b>✔ Hoy ya está registrado</b></div>' : '';
+  return `<div class="rol-nota" style="${margen} text-align:left;">${ayer}${sugerido}${estadoHoy}</div>`;
 }
 
 // Al recuperar la conexión, subir lo pendiente

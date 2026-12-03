@@ -2017,3 +2017,25 @@ input[type=number]::-webkit-outer-spin-button {
    ============================================================ */
 .tab-content { display: none; }
 .tab-content.active { display: block; }
+
+/* ============================================================
+   TARJETA-BOTÓN DEL GALPÓN (vista del galponero)
+   ============================================================ */
+.card-galpon.card-boton{
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(15, 76, 129, 0.14);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.card-galpon.card-boton:hover{ box-shadow: 0 6px 16px rgba(15, 76, 129, 0.18); }
+.card-galpon.card-boton:active{ transform: scale(0.98); box-shadow: 0 1px 4px rgba(15, 76, 129, 0.14); }
+.card-boton .datos-galpon{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 14px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--texto-secundario);
+  margin-top: 6px;
+}
+.card-boton .datos-galpon > div{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
