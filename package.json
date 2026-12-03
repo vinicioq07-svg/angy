@@ -1,0 +1,9 @@
+{
+  "name": "angy",
+  "private": true,
+  "description": "Angy — gestión avícola",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "web-push": "^3.6.7"
+  }
+}

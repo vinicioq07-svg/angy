@@ -140,6 +140,7 @@
         </label>
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
     <div class="topbar-controles">
+        <button id="btnAvisos" onclick="activarAvisos()" style="display:none; background: var(--azul-claro); color: var(--azul-profundo); padding: 6px 12px; font-size: 12px; border-radius: 6px; border: none; cursor: pointer;">🔔 Activar avisos</button>
         <button onclick="cerrarSesion()" style="background: #E53935; color: white; padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: none; cursor: pointer;">
           Cerrar Sesión
         </button>
@@ -355,6 +356,12 @@
       <div class="sub">Asigna cada usuario a una granja y, si es galponero, a un galpón específico</div>
       <div id="listaUsuarios"></div>
       <button onclick="toggleFormNuevoUsuario()">+ Agregar usuario</button>
+    </div>
+
+    <div class="panel" id="panelConfigAvisos">
+      <h3>Avisos al celular</h3>
+      <div class="sub">Decide qué avisos se envían. <b>Opcional</b>: cada persona puede silenciarlo en su celular. <b>Obligatorio</b>: quien tenga los avisos activos no puede silenciarlo. Las tareas siguen visibles en la app aunque los avisos estén apagados.</div>
+      <div id="listaConfigAvisos"></div>
     </div>
 
     <div class="panel" id="panelNuevoUsuario" style="display:none; max-width:460px;">

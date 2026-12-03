@@ -2241,6 +2241,7 @@ async function guardarEdicionModal() {
   try {
     await guardarDiaEnNube(registro, consumos, medicinas);
     await cargarRegistrosDelLote(g.id);
+    avisarRegistro(g.id, key);
     cerrarModal();
     renderizarSemanas();
     renderCopilotoLote();
@@ -3132,11 +3133,17 @@ function renderParaHoyGalponero(){
   const g = loteActual;
   if (!g || rolActual !== 'galponero'){ cont.innerHTML = ''; return; }
   const agenda = agendaLote(g).filter(a => a.cuando === 'Hoy' || a.cuando === 'Mañana' || a.cuando.startsWith('Atrasada'));
-  cont.innerHTML = agenda.length
+  // Recordatorio amable si el administrador definió las tareas del día como obligatorias y aquí no están activas
+  const recordatorio = (typeof estadoAviso === 'function' && estadoAviso('resumen_galponero') === 'obligatorio' && !_avisosActivos && (pushDisponible() || esIphoneSinInstalar()))
+    ? `<div class="rol-nota" style="margin:0 0 12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span>🔔 Activa los avisos para recibir cada mañana las tareas de tu galpón.</span>
+        <button type="button" class="btn-secundario" style="padding:6px 12px; min-height:auto; font-size:13px;" onclick="activarAvisos()">Activar avisos</button>
+      </div>` : '';
+  cont.innerHTML = recordatorio + (agenda.length
     ? `<div class="rol-nota" style="margin:0 0 12px; background:var(--amarillo-suave); border-color:var(--amarillo);">
         <b>📋 Para hoy</b>${agenda.map(a => `<div style="margin-top:4px;">• <b>${esc(a.cuando)}:</b> ${esc(a.texto)}</div>`).join('')}
       </div>`
-    : '';
+    : '');
 }
 
 // Resumen del último lote cerrado de cada galpón sin lote vigente (sin dinero; también para el galponero)
@@ -5106,6 +5113,7 @@ async function guardarTactil() {
     try { await cargarExistencias(); } catch (e) { console.warn(e); }
     guardarCacheLocal();
     mostrarToast('¡Guardado en la nube!', 'exito');
+    avisarRegistro(g.id, datos.registro.fecha);
   } catch (err) {
     if (esErrorDeRed(err)) {
       // Sin internet: queda en el celular y se sube solo al volver la conexión
@@ -5134,6 +5142,233 @@ function salirModoGalponero() {
   document.getElementById('vistaGalponeroTactil').style.display = 'none';
   document.getElementById('semanasContainer').style.display = 'block';
   volverAGalpones();
+}
+
+// ============================================================
+//  NOTIFICACIONES AL CELULAR
+// ============================================================
+// Clave pública VAPID (la privada vive solo en Vercel)
+const VAPID_PUBLIC_KEY = 'BM1KXRiKbw-51OeVRKi9imt9YuGLQgP-zc2tGR5YmqvO8CxpvNmAskHzU-rhXK6Q4ikW516JXd9hpAQghSbidks';
+
+// ---------- Qué avisos se envían (administrador) y preferencias de cada usuario ----------
+const TIPOS_AVISO = {
+  resumen_galponero: { nombre: 'Tareas del día', para: 'Galponero', roles: ['galponero'], porDefecto: 'obligatorio',
+    desc: 'Cada mañana: vacunas, pesaje y días sin registrar de sus galpones.' },
+  resumen_staff: { nombre: 'Resumen del día', para: 'Administrador y supervisor', roles: ['admin', 'supervisor'], porDefecto: 'opcional',
+    desc: 'Cada mañana: mortalidad alta, vacunas atrasadas, galpones sin registro y alimento por acabarse.' },
+  alerta_mortalidad: { nombre: 'Alerta de mortalidad alta', para: 'Administrador y supervisor', roles: ['admin', 'supervisor'], porDefecto: 'opcional',
+    desc: 'Al instante, cuando se registra un día con mortalidad anormal.' },
+  todo_en_orden: { nombre: '"Todo en orden"', para: 'Administrador y supervisor', roles: ['admin', 'supervisor'], porDefecto: 'apagado',
+    desc: 'Cada mañana, cuando no hay novedades.' }
+};
+let configAvisos = {};        // tipo -> estado
+let preferenciasAvisos = {};  // tipo -> true/false (del usuario actual)
+let _avisosActivos = false;   // ¿este celular tiene los avisos activos?
+
+function estadoAviso(tipo){ return configAvisos[tipo] || (TIPOS_AVISO[tipo] && TIPOS_AVISO[tipo].porDefecto) || 'opcional'; }
+
+async function cargarConfigAvisos(){
+  try {
+    const [c, p] = await Promise.all([
+      supabaseClient.from('config_avisos').select('*'),
+      supabaseClient.from('preferencias_avisos').select('*')
+    ]);
+    configAvisos = {};
+    (c.data || []).forEach(f => { configAvisos[f.tipo] = f.estado; });
+    preferenciasAvisos = {};
+    (p.data || []).filter(f => String(f.usuario_email).toLowerCase() === usuarioActualEmail).forEach(f => { preferenciasAvisos[f.tipo] = f.activo; });
+  } catch (e) { console.warn('No se pudo cargar la configuración de avisos', e); }
+  if (rolActual === 'admin') renderConfigAvisos();
+}
+
+function renderConfigAvisos(){
+  const cont = document.getElementById('listaConfigAvisos');
+  if (!cont) return;
+  const etiquetas = { apagado: 'Apagado', opcional: 'Opcional', obligatorio: 'Obligatorio' };
+  cont.innerHTML = `<div class="tabla-scroll"><table>
+    <tr><th>Aviso</th><th>Para</th><th>Envío</th></tr>
+    ${Object.entries(TIPOS_AVISO).map(([tipo, t]) => `<tr>
+      <td><b>${esc(t.nombre)}</b><div class="sub" style="margin:0;">${esc(t.desc)}</div></td>
+      <td>${esc(t.para)}</td>
+      <td><select onchange="guardarConfigAviso('${tipo}', this.value)" style="width:auto;">
+        ${Object.entries(etiquetas).map(([v, txt]) => `<option value="${v}" ${estadoAviso(tipo) === v ? 'selected' : ''}>${txt}</option>`).join('')}
+      </select></td>
+    </tr>`).join('')}
+  </table></div>`;
+}
+
+async function guardarConfigAviso(tipo, estado){
+  if (rolActual !== 'admin') return;
+  const { error } = await supabaseClient.from('config_avisos').upsert([{ tipo, estado }], { onConflict: 'tipo' });
+  if (error){
+    mostrarToast(funcionNoExiste(error) ? 'Primero ejecuta en Supabase el archivo sql/12_notificaciones.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error');
+    renderConfigAvisos();
+    return;
+  }
+  configAvisos[tipo] = estado;
+  mostrarToast(`"${TIPOS_AVISO[tipo].nombre}": ${estado}.`, 'exito');
+}
+
+// Panel personal: qué avisos quiero recibir en este celular
+function abrirPanelAvisos(){
+  const tipos = Object.entries(TIPOS_AVISO).filter(([tipo, t]) => t.roles.includes(rolActual) && estadoAviso(tipo) !== 'apagado');
+  const hayObligatorio = tipos.some(([tipo]) => estadoAviso(tipo) === 'obligatorio');
+  document.getElementById('modalTitulo').textContent = '🔔 Mis avisos';
+  document.getElementById('modalBody').innerHTML = `
+    <div class="sub" style="margin-bottom:10px;">Elige qué avisos quieres recibir en este celular.</div>
+    ${tipos.length ? tipos.map(([tipo, t]) => {
+      const obligatorio = estadoAviso(tipo) === 'obligatorio';
+      const activo = obligatorio || preferenciasAvisos[tipo] !== false;
+      return `<label class="fila-manejo" style="cursor:${obligatorio ? 'default' : 'pointer'};">
+        <input type="checkbox" class="pref-aviso" value="${tipo}" ${activo ? 'checked' : ''} ${obligatorio ? 'disabled' : ''} style="width:auto; min-height:auto;">
+        <div><b>${esc(t.nombre)}</b>${obligatorio ? ' <span class="badge-peso-referencia">Obligatorio</span>' : ''}<div class="sub" style="margin:0;">${esc(t.desc)}</div></div>
+      </label>`;
+    }).join('') : '<div class="sub">El administrador no tiene avisos activos para tu rol.</div>'}
+    ${hayObligatorio ? '<div class="rol-nota">Los avisos marcados como obligatorios los definió el administrador porque son parte de tu trabajo diario.</div>' : ''}
+    <div class="modal-actions">
+      <button class="btn-secundario" onclick="desactivarAvisosDesdePanel(${hayObligatorio})">Desactivar en este celular</button>
+      <button onclick="guardarPreferenciasAvisos()">Guardar</button>
+    </div>`;
+  document.getElementById('modalEdicion').classList.add('active');
+}
+
+async function guardarPreferenciasAvisos(){
+  const filas = [...document.querySelectorAll('.pref-aviso')].filter(i => !i.disabled)
+    .map(i => ({ usuario_email: usuarioActualEmail, tipo: i.value, activo: i.checked }));
+  if (filas.length){
+    const { error } = await supabaseClient.from('preferencias_avisos').upsert(filas, { onConflict: 'usuario_email,tipo' });
+    if (error){ mostrarToast('No se pudieron guardar tus preferencias: ' + mensajeError(error), 'error'); return; }
+    filas.forEach(f => { preferenciasAvisos[f.tipo] = f.activo; });
+  }
+  cerrarModal();
+  mostrarToast('Preferencias de avisos guardadas.', 'exito');
+}
+
+async function desactivarAvisosDesdePanel(hayObligatorio){
+  const texto = hayObligatorio
+    ? 'Si desactivas los avisos, igual deberás revisar tus tareas en "Para hoy" dentro de la app; el supervisor seguirá viendo los días sin registrar. ¿Desactivar en este celular?'
+    : '¿Desactivar los avisos en este celular?';
+  if (!confirm(texto)) return;
+  await desactivarAvisosEnEsteEquipo();
+  cerrarModal();
+  mostrarToast('Avisos desactivados en este celular.', 'info');
+  actualizarBotonAvisos();
+}
+
+function pushDisponible(){
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function esIphoneSinInstalar(){
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  const instalada = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  return ios && !instalada;
+}
+function claveAUint8(base64){
+  const relleno = '='.repeat((4 - base64.length % 4) % 4);
+  const b64 = (base64 + relleno).replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64);
+  return Uint8Array.from([...bin].map(c => c.charCodeAt(0)));
+}
+async function suscripcionActual(){
+  if (!pushDisponible()) return null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    return await reg.pushManager.getSubscription();
+  } catch (e) { return null; }
+}
+async function tokenSesion(){
+  try {
+    const { data } = await supabaseClient.auth.getSession();
+    return data && data.session ? data.session.access_token : null;
+  } catch (e) { return null; }
+}
+// Guarda (o vuelve a enlazar) la suscripción de este celular con el usuario actual
+async function guardarSuscripcion(sub){
+  const j = sub.toJSON();
+  const { error } = await supabaseClient.from('push_suscripciones').upsert([{
+    usuario_email: usuarioActualEmail, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
+    dispositivo: String(navigator.userAgent || '').slice(0, 150)
+  }], { onConflict: 'endpoint' });
+  if (error) throw error;
+}
+
+async function actualizarBotonAvisos(){
+  const btn = document.getElementById('btnAvisos');
+  if (!btn) return;
+  if (!usuarioActualEmail || (!pushDisponible() && !esIphoneSinInstalar())){ btn.style.display = 'none'; return; }
+  btn.style.display = 'inline-flex';
+  if (esIphoneSinInstalar()){ btn.textContent = '🔔 Activar avisos'; _avisosActivos = false; if (rolActual === 'galponero') renderParaHoyGalponero(); return; }
+  const sub = await suscripcionActual();
+  _avisosActivos = Notification.permission === 'granted' && !!sub;
+  if (Notification.permission === 'denied') btn.textContent = '🔕 Avisos bloqueados';
+  else if (_avisosActivos) btn.textContent = '🔔 Avisos activos';
+  else btn.textContent = '🔔 Activar avisos';
+  if (rolActual === 'galponero') renderParaHoyGalponero();
+}
+
+async function activarAvisos(){
+  if (esIphoneSinInstalar()){
+    mostrarToast('En iPhone, primero instala Angy: botón Compartir → "Agregar a inicio". Luego ábrela desde el ícono y activa los avisos.', 'advertencia', 9000);
+    return;
+  }
+  if (!pushDisponible()){ mostrarToast('Este navegador no permite notificaciones.', 'advertencia'); return; }
+  if (Notification.permission === 'denied'){
+    mostrarToast('Los avisos están bloqueados para Angy. Actívalos en la configuración del navegador (permisos del sitio → Notificaciones).', 'advertencia', 9000);
+    return;
+  }
+  const existente = await suscripcionActual();
+  if (existente && Notification.permission === 'granted'){
+    abrirPanelAvisos();   // elegir qué avisos recibir o desactivarlos
+    return;
+  }
+  try {
+    const permiso = await Notification.requestPermission();
+    if (permiso !== 'granted'){ mostrarToast('No se activaron los avisos (permiso no concedido).', 'advertencia'); actualizarBotonAvisos(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveAUint8(VAPID_PUBLIC_KEY) });
+    await guardarSuscripcion(sub);
+    // Notificación de prueba
+    const token = await tokenSesion();
+    const r = await fetch('/api/probar-aviso', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+    if (r.status === 503) mostrarToast('Avisos activados en este celular. Falta configurar el envío en Vercel (ver INSTRUCCIONES).', 'advertencia', 8000);
+    else if (!r.ok) mostrarToast('Avisos activados, pero la notificación de prueba falló. Se reintentará con el próximo aviso.', 'advertencia', 7000);
+    else mostrarToast('¡Avisos activados! Te llegó una notificación de prueba.', 'exito');
+  } catch (e) {
+    console.error(e);
+    mostrarToast('No se pudieron activar los avisos: ' + mensajeError(e), 'error', 7000);
+  }
+  actualizarBotonAvisos();
+}
+
+// Quita la suscripción de este equipo (al desactivar o al cerrar sesión)
+async function desactivarAvisosEnEsteEquipo(){
+  const sub = await suscripcionActual();
+  if (!sub) return;
+  try { await supabaseClient.from('push_suscripciones').delete().eq('endpoint', sub.endpoint); } catch (e) { console.warn(e); }
+  try { await sub.unsubscribe(); } catch (e) { console.warn(e); }
+}
+
+// Si los avisos ya estaban activos en este celular, se enlazan con el usuario que entra
+async function enlazarAvisosAlEntrar(){
+  await cargarConfigAvisos();
+  try {
+    const sub = await suscripcionActual();
+    if (sub && Notification.permission === 'granted') await guardarSuscripcion(sub);
+  } catch (e) { console.warn('No se pudo enlazar la suscripción', e); }
+  actualizarBotonAvisos();
+}
+
+// Tras guardar un día: el servidor decide si hay que avisar (mortalidad alta)
+async function avisarRegistro(loteId, fecha){
+  try {
+    const token = await tokenSesion();
+    if (!token) return;
+    await fetch('/api/avisar-registro', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ lote_id: loteId, fecha })
+    });
+  } catch (e) { /* sin internet o sin configurar: no es crítico */ }
 }
 
 // ============================================================
@@ -5174,6 +5409,7 @@ async function sincronizarPendientes() {
     try {
       await guardarDiaEnNube(item.registro, item.consumos, item.medicinas);
       subidos++;
+      avisarRegistro(item.registro.lote_id, item.registro.fecha);
     } catch (err) {
       if (esErrorDeRed(err)) {
         restantes.push(...mios.slice(idx));   // se reintenta más tarde
@@ -5296,6 +5532,7 @@ async function completarLogin(rol, email) {
   document.getElementById('pantallaLogin').style.display = 'none';
 
   sincronizarPendientes();
+  enlazarAvisosAlEntrar();
 }
 
 async function cerrarSesion() {
@@ -5305,6 +5542,7 @@ async function cerrarSesion() {
     ? `Tienes ${pendientes} registro(s) sin subir. Se subirán cuando vuelvas a iniciar sesión con internet. ¿Cerrar sesión de todos modos?`
     : '¿Cerrar sesión?';
   if (!confirm(aviso)) return;
+  await desactivarAvisosEnEsteEquipo();   // este celular deja de recibir los avisos de este usuario
   try { await supabaseClient.auth.signOut(); } catch (e) { console.warn(e); }
   localStorage.removeItem('angy_cache_datos');
   localStorage.removeItem('angy_perfil');
@@ -5524,6 +5762,10 @@ Object.assign(window, {
   salirModoGalponero,
   iniciarSesion,
   cerrarSesion,
+  activarAvisos,
+  guardarConfigAviso,
+  guardarPreferenciasAvisos,
+  desactivarAvisosDesdePanel,
   // Razas
   toggleFormNuevaRaza,
   agregarFilaGuia,
