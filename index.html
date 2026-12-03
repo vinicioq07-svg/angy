@@ -358,6 +358,27 @@
       <button onclick="toggleFormNuevoUsuario()">+ Agregar usuario</button>
     </div>
 
+    <div class="panel" id="panelEmpresa">
+      <h3>Datos de la empresa</h3>
+      <div class="sub">Aparecen en el encabezado de la liquidación en PDF.</div>
+      <form onsubmit="event.preventDefault(); guardarEmpresa();">
+        <div class="fila-campos">
+          <div class="campo"><label>Nombre de la empresa</label><input type="text" id="empNombre" placeholder="Ej: Avícola Los Tíos"></div>
+          <div class="campo"><label>RUC</label><input type="text" id="empRuc" placeholder="Opcional"></div>
+        </div>
+        <div class="fila-campos">
+          <div class="campo"><label>Dirección</label><input type="text" id="empDireccion" placeholder="Opcional"></div>
+          <div class="campo"><label>Teléfono</label><input type="text" id="empTelefono" placeholder="Opcional"></div>
+          <div class="campo"><label>Correo</label><input type="text" id="empCorreo" placeholder="Opcional"></div>
+        </div>
+        <div class="fila-campos" style="align-items:center;">
+          <div class="campo"><label>Logo (PNG o JPG)</label><input type="file" id="empLogo" accept="image/png,image/jpeg,image/webp" onchange="seleccionarLogoEmpresa(this)"></div>
+          <div id="logoEmpresaPreview"></div>
+        </div>
+        <div class="botones-fila"><button type="submit">Guardar datos de la empresa</button></div>
+      </form>
+    </div>
+
     <div class="panel" id="panelConfigAvisos">
       <h3>Avisos al celular</h3>
       <div class="sub">Decide qué avisos se envían. <b>Opcional</b>: cada persona puede silenciarlo en su celular. <b>Obligatorio</b>: quien tenga los avisos activos no puede silenciarlo. Las tareas siguen visibles en la app aunque los avisos estén apagados.</div>
@@ -820,6 +841,7 @@
           <div class="botones-fila" style="margin-top:0;">
             <button onclick="abrirFormEconomia('venta')">+ Registrar venta</button>
             <button class="btn-secundario" onclick="abrirFormEconomia('costo')">+ Registrar costo</button>
+            <button class="btn-secundario" onclick="descargarLiquidacionPDF(loteActual && loteActual.id)">📄 PDF</button>
           </div>
         </div>
         <div class="sub">El costo de las aves, del alimento y de las medicinas se calcula solo (precio por ave e inventario). Aquí agregas los demás costos y las ventas.</div>

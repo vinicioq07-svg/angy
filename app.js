@@ -971,7 +971,8 @@ async function verDetalleLoteCerrado(id){
         <span>¿Faltó registrar un gasto o una venta? Puedes reabrir el lote, corregir y volver a finalizarlo.</span>
         <button class="btn-secundario" onclick="reabrirLote(${g.id})">↺ Reabrir lote</button>
       </div>` : '';
-  document.getElementById('contenidoDetalleCerrado').innerHTML = botonReabrir + liquidacion + filas;
+  const botonPDF = `<div class="botones-fila" style="margin:0 0 12px;"><button onclick="descargarLiquidacionPDF(${g.id})">📄 Descargar liquidación en PDF</button></div>`;
+  document.getElementById('contenidoDetalleCerrado').innerHTML = botonPDF + botonReabrir + liquidacion + filas;
   const panelDet = document.getElementById('panelDetalleCerrado');
   panelDet.style.display = 'block';
   if (typeof panelDet.scrollIntoView === 'function') panelDet.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -5698,7 +5699,522 @@ async function cargarDatosDesdeNube() {
     renderListaRazas();
     cargarUsuarios();
     cargarBitacora();
+    renderEmpresa();
   }
+}
+
+// ============================================================
+//  DATOS DE LA EMPRESA (encabezado de la liquidación en PDF)
+// ============================================================
+let empresaDB = null;          // { nombre, ruc, direccion, telefono, correo, logo }
+let _empresaDisponible = true; // false si aún no se ejecutó el SQL 13
+let _logoEmpresaTemp;          // undefined = sin cambios, null = quitar, string = nuevo logo
+
+async function cargarEmpresa(){
+  const { data, error } = await supabaseClient.from('empresa').select('*').eq('id', 1).maybeSingle();
+  if (error){
+    _empresaDisponible = !funcionNoExiste(error) && !/relation .* does not exist|empresa/i.test(error.message || '');
+    empresaDB = null;
+    return null;
+  }
+  _empresaDisponible = true;
+  empresaDB = data || {};
+  return empresaDB;
+}
+
+async function renderEmpresa(){
+  const panel = document.getElementById('panelEmpresa');
+  if (!panel) return;
+  await cargarEmpresa();
+  const e = empresaDB || {};
+  const poner = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  poner('empNombre', e.nombre); poner('empRuc', e.ruc); poner('empDireccion', e.direccion);
+  poner('empTelefono', e.telefono); poner('empCorreo', e.correo);
+  _logoEmpresaTemp = undefined;
+  mostrarLogoEmpresa(e.logo);
+}
+
+function mostrarLogoEmpresa(logo){
+  const prev = document.getElementById('logoEmpresaPreview');
+  if (!prev) return;
+  prev.innerHTML = logo
+    ? `<img src="${logo}" alt="Logo" style="max-height:70px; max-width:180px; display:block; margin-bottom:6px;">
+       <button type="button" class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="quitarLogoEmpresa()">Quitar logo</button>`
+    : '<div class="sub" style="margin:0;">Sin logo</div>';
+}
+
+// Reduce la imagen (máx. 500 px) para que el logo pese poco
+function reducirImagen(archivo, maximo = 500){
+  return new Promise((resolve, reject) => {
+    const lector = new FileReader();
+    lector.onerror = () => reject(new Error('No se pudo leer la imagen'));
+    lector.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('El archivo no es una imagen válida'));
+      img.onload = () => {
+        const escala = Math.min(1, maximo / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * escala));
+        c.height = Math.max(1, Math.round(img.height * escala));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        resolve(archivo.type === 'image/jpeg' ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png'));
+      };
+      img.src = lector.result;
+    };
+    lector.readAsDataURL(archivo);
+  });
+}
+
+async function seleccionarLogoEmpresa(input){
+  const archivo = input.files && input.files[0];
+  if (!archivo) return;
+  try {
+    _logoEmpresaTemp = await reducirImagen(archivo);
+    mostrarLogoEmpresa(_logoEmpresaTemp);
+  } catch (e) {
+    mostrarToast(e.message, 'error');
+  }
+}
+
+function quitarLogoEmpresa(){
+  _logoEmpresaTemp = null;
+  const input = document.getElementById('empLogo');
+  if (input) input.value = '';
+  mostrarLogoEmpresa(null);
+}
+
+async function guardarEmpresa(){
+  if (rolActual !== 'admin') return;
+  const valor = id => (document.getElementById(id).value || '').trim();
+  const datos = {
+    nombre: valor('empNombre'), ruc: valor('empRuc'), direccion: valor('empDireccion'),
+    telefono: valor('empTelefono'), correo: valor('empCorreo'),
+    actualizado_en: new Date().toISOString(), actualizado_por: usuarioActualEmail
+  };
+  if (_logoEmpresaTemp !== undefined) datos.logo = _logoEmpresaTemp;
+  const { error } = await supabaseClient.from('empresa').update(datos).eq('id', 1);
+  if (error){
+    mostrarToast(/empresa/i.test(error.message || '') || funcionNoExiste(error)
+      ? 'Primero ejecuta en Supabase el archivo sql/13_empresa_y_pdf.sql.'
+      : 'No se pudo guardar: ' + mensajeError(error), 'error', 7000);
+    return;
+  }
+  empresaDB = { ...(empresaDB || {}), ...datos };
+  _logoEmpresaTemp = undefined;
+  mostrarToast('Datos de la empresa guardados.', 'exito');
+}
+
+// ============================================================
+//  LIQUIDACIÓN EN PDF
+// ============================================================
+const LIBS_PDF = [
+  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'
+];
+
+function cargarScript(url){
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('No se pudo descargar ' + url.split('/').pop()));
+    document.head.appendChild(s);
+  });
+}
+
+async function asegurarLibreriaPDF(){
+  if (window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable) return;
+  if (!(window.jspdf && window.jspdf.jsPDF)) await cargarScript(LIBS_PDF[0]);
+  if (!window.jspdf.jsPDF.API.autoTable) await cargarScript(LIBS_PDF[1]);
+}
+
+// El PDF usa la fuente estándar: se cambian los símbolos que no puede mostrar
+function textoPDF(v){
+  return String(v == null ? '' : v)
+    .replace(/→/g, '->').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    .replace(/[^\x00-\xFF€—–•…]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function fechaLarga(iso){
+  if (!iso) return '—';
+  const d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+  return d.toLocaleDateString('es', { day: '2-digit', month: 'long', year: 'numeric' });
+}
+
+// Resumen semanal del lote (semana de vida) para la tabla y la gráfica del PDF
+function resumenSemanalLote(g){
+  const entradas = registrosSimple[g.id] || {};
+  const dias = diasDeVida(g, entradas);
+  const conHuevos = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const guia = guiasRaza[g.raza] && guiasRaza[g.raza].semanas ? guiasRaza[g.raza].semanas : {};
+  // Hembras vivas por día (para el % de postura)
+  let hembras = g.tipo === 'reproductora' ? (g.numInicialH || 0) : (g.numInicial || 0);
+  const hembrasAntes = {};
+  Object.keys(entradas).sort().forEach(k => {
+    const e = entradas[k];
+    hembrasAntes[k] = hembras;
+    if (g.tipo === 'reproductora') hembras -= e.mortH || 0;
+    else hembras -= (e.mort || 0) + (e.salida || 0);
+  });
+  const semanas = new Map();
+  dias.forEach(d => {
+    const sem = Math.ceil(d.dia / 7);
+    if (!semanas.has(sem)) semanas.set(sem, { semana: sem, dias: 0, mort: 0, salida: 0, cons: 0, avesDia: 0, peso: null, huevos: 0, hdSuma: 0, hdDias: 0, saldo: d.saldo });
+    const s = semanas.get(sem);
+    s.dias++; s.mort += d.mort || 0; s.salida += d.salida || 0; s.cons += num(d.cons); s.avesDia += d.saldoAntes || 0;
+    s.saldo = d.saldo;
+    if (d.peso) s.peso = num(d.peso);
+    if (conHuevos){
+      const total = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
+      s.huevos += total;
+      if (hembrasAntes[d.fecha] > 0){ s.hdSuma += 100 * total / hembrasAntes[d.fecha]; s.hdDias++; }
+    }
+  });
+  return [...semanas.values()].sort((a, b) => a.semana - b.semana).map(s => ({
+    ...s,
+    mortPct: g.numInicial ? 100 * s.mort / g.numInicial : null,
+    gAveDia: s.avesDia > 0 ? 1000 * s.cons / s.avesDia : null,
+    postura: s.hdDias ? s.hdSuma / s.hdDias : null,
+    pesoGuia: guia[s.semana] ? guia[s.semana].pesoEsperadoG : null,
+    posturaGuia: guia[s.semana] ? guia[s.semana].produccionPct : null
+  }));
+}
+
+// Gráfica semanal como imagen (si Chart.js está disponible)
+async function graficaSemanalPDF(g, semanas){
+  if (typeof Chart === 'undefined' || !semanas.length) return null;
+  const conHuevos = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const real = semanas.map(s => conHuevos ? (s.postura != null ? +s.postura.toFixed(1) : null) : s.peso);
+  const guia = semanas.map(s => conHuevos ? s.posturaGuia : s.pesoGuia);
+  if (!real.some(v => v != null) && !semanas.some(s => s.mort > 0)) return null;
+  const caja = document.createElement('div');
+  caja.style.cssText = 'position:fixed; left:-10000px; top:0; width:900px; height:360px;';
+  const canvas = document.createElement('canvas');
+  canvas.width = 900; canvas.height = 360;
+  caja.appendChild(canvas);
+  document.body.appendChild(caja);
+  let grafica = null;
+  try {
+    const datasets = [
+      { type: 'line', label: conHuevos ? '% de postura' : 'Peso real (g)', data: real, borderColor: '#1976D2', backgroundColor: '#1976D2', borderWidth: 3, pointRadius: 3, spanGaps: true, yAxisID: 'y' }
+    ];
+    if (guia.some(v => v != null)) datasets.push({ type: 'line', label: conHuevos ? '% postura guía' : 'Peso guía (g)', data: guia, borderColor: '#90A4AE', borderDash: [6, 4], borderWidth: 2, pointRadius: 0, spanGaps: true, yAxisID: 'y' });
+    datasets.push({ type: 'bar', label: 'Mortalidad de la semana (%)', data: semanas.map(s => s.mortPct != null ? +s.mortPct.toFixed(2) : 0), backgroundColor: 'rgba(229,57,53,0.45)', yAxisID: 'y1' });
+    grafica = new Chart(canvas, {
+      data: { labels: semanas.map(s => 'S' + s.semana), datasets },
+      options: {
+        responsive: false, animation: false, devicePixelRatio: 2,
+        plugins: { legend: { position: 'bottom', labels: { font: { size: 13 } } } },
+        scales: {
+          y: { position: 'left', beginAtZero: true, title: { display: true, text: conHuevos ? '% postura' : 'Peso (g)' } },
+          y1: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: 'Mortalidad %' } }
+        }
+      }
+    });
+    return canvas.toDataURL('image/png');
+  } catch (e) {
+    console.warn('No se pudo dibujar la gráfica del PDF', e);
+    return null;
+  } finally {
+    try { if (grafica) grafica.destroy(); } catch (e) {}
+    caja.remove();
+  }
+}
+
+async function descargarLiquidacionPDF(loteId){
+  if (!esStaff()) return;
+  const g = lotes.find(x => x.id === loteId);
+  if (!g){ mostrarToast('Primero abre un lote.', 'advertencia'); return; }
+  mostrarToast('Preparando el PDF...', 'info', 2500);
+  try {
+    await asegurarLibreriaPDF();
+  } catch (e) {
+    mostrarToast('No se pudo preparar el PDF. Revisa tu conexión a internet e inténtalo de nuevo.', 'error', 7000);
+    return;
+  }
+  const galpon = galponDeLote(g);
+  const granja = galpon ? granjas.find(x => x.id === galpon.granjaId) : null;
+  await cargarRegistrosDelLote(g.id);
+  const [loteRow, liq, ventas, costos, resp] = await Promise.all([
+    supabaseClient.from('lotes').select('*').eq('id', g.id).maybeSingle(),
+    supabaseClient.from('liquidaciones').select('*').eq('lote_id', g.id).maybeSingle(),
+    supabaseClient.from('ventas_lote').select('*').eq('lote_id', g.id).order('fecha'),
+    supabaseClient.from('costos_lote').select('*').eq('lote_id', g.id).order('fecha'),
+    galpon ? supabaseClient.rpc('responsables_galpon', { p_galpon_id: galpon.id }) : Promise.resolve({ data: [] })
+  ]);
+  if (empresaDB === null) await cargarEmpresa();
+  let r = null, preliminar = true;
+  if (liq.data && liq.data.resumen){
+    r = { ...liq.data.resumen, fecha_cierre: liq.data.fecha_cierre };
+    preliminar = false;
+  } else {
+    const res = await supabaseClient.rpc('resumen_lote', { p_lote_id: g.id });
+    if (res.error){
+      mostrarToast(funcionNoExiste(res.error) ? 'Primero ejecuta en Supabase el archivo sql/08_costos_ventas_liquidacion.sql.' : 'No se pudo calcular la liquidación: ' + mensajeError(res.error), 'error', 7000);
+      return;
+    }
+    r = res.data || {};
+  }
+  try {
+    const doc = construirPDFLiquidacion({
+      g, galpon, granja, lote: loteRow.data || {}, r, preliminar,
+      ventas: ventas.data || [], costos: costos.data || [],
+      responsables: (resp && !resp.error && resp.data) || [],
+      empresa: empresaDB || {},
+      grafica: await graficaSemanalPDF(g, resumenSemanalLote(g)),
+      semanas: resumenSemanalLote(g)
+    });
+    const nombre = ['Liquidacion', granja && granja.nombre, galpon && galpon.nombre, 'Lote ' + g.numero, preliminar ? 'preliminar' : '']
+      .filter(Boolean).join('_').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_');
+    doc.save(nombre + '.pdf');
+    mostrarToast('PDF descargado.', 'exito');
+  } catch (e) {
+    console.error(e);
+    mostrarToast('No se pudo generar el PDF: ' + (e.message || e), 'error', 7000);
+  }
+}
+
+function construirPDFLiquidacion(d){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 14;
+  const AZUL = [15, 76, 129], AZUL_CLARO = [227, 242, 253], GRIS = [96, 110, 125], VERDE = [46, 125, 50], ROJO = [198, 40, 40];
+  const T = textoPDF;
+  const dinero = v => (num(v) < 0 ? '-' : '') + fmtDinero(Math.abs(num(v)));
+  const fechaNum = iso => iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—';
+  const { g, galpon, granja, lote, r, preliminar, empresa } = d;
+  const conHuevos = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  let y = 12;
+
+  // ---------- Encabezado ----------
+  let xTexto = M;
+  if (empresa.logo){
+    try {
+      const p = doc.getImageProperties(empresa.logo);
+      const maxW = 40, maxH = 22;
+      const k = Math.min(maxW / p.width, maxH / p.height);
+      doc.addImage(empresa.logo, p.fileType || 'PNG', M, y, p.width * k, p.height * k);
+      xTexto = M + p.width * k + 5;
+    } catch (e) { console.warn('Logo no válido', e); }
+  }
+  doc.setTextColor(...AZUL); doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
+  doc.text(T(empresa.nombre || 'Angy — Gestión Avícola'), xTexto, y + 6, { maxWidth: 105 - (xTexto - M) });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GRIS);
+  const lineasEmpresa = [
+    empresa.ruc ? 'RUC: ' + empresa.ruc : '',
+    empresa.direccion || '',
+    [empresa.telefono ? 'Tel.: ' + empresa.telefono : '', empresa.correo || ''].filter(Boolean).join(' · ')
+  ].filter(Boolean);
+  lineasEmpresa.forEach((l, i) => doc.text(T(l), xTexto, y + 11.5 + i * 4, { maxWidth: 110 - (xTexto - M) }));
+  doc.setTextColor(...AZUL); doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+  doc.text(preliminar ? 'LIQUIDACIÓN PRELIMINAR' : 'LIQUIDACIÓN DE LOTE', W - M, y + 6, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...GRIS);
+  doc.text(T(`${granja ? granja.nombre : ''} · ${galpon ? galpon.nombre : ''} · Lote ${g.numero}`), W - M, y + 11.5, { align: 'right' });
+  doc.text(T(preliminar ? 'Lote en curso — valores al ' + fechaLarga(new Date().toISOString()) : 'Cerrado el ' + fechaLarga(r.fecha_cierre)), W - M, y + 15.5, { align: 'right' });
+  y += 26;
+  doc.setDrawColor(...AZUL); doc.setLineWidth(0.6); doc.line(M, y, W - M, y);
+  y += 6;
+
+  const titulo = texto => {
+    if (y > H - 40){ doc.addPage(); y = 16; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...AZUL);
+    doc.text(T(texto), M, y);
+    y += 2.5;
+  };
+  const estiloTabla = {
+    styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 1.6, textColor: [26, 43, 60], lineColor: [220, 228, 236], lineWidth: 0.1 },
+    headStyles: { fillColor: AZUL, textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [247, 250, 253] },
+    margin: { left: M, right: M, bottom: 18 }
+  };
+  const tabla = (opciones) => {
+    doc.autoTable({ ...estiloTabla, startY: y, ...opciones,
+      body: opciones.body.map(f => f.map(c => (c && typeof c === 'object') ? { ...c, content: T(c.content) } : T(c))),
+      head: opciones.head ? opciones.head.map(f => f.map(T)) : undefined });
+    y = doc.lastAutoTable.finalY + 7;
+  };
+
+  // ---------- Datos del lote ----------
+  titulo('Datos del lote');
+  const avesTexto = g.tipo === 'reproductora' || (g.numInicialH && g.numInicialM)
+    ? `${fmtNum(g.numInicial, 0)} (${fmtNum(g.numInicialH, 0)} hembras · ${fmtNum(g.numInicialM, 0)} machos)`
+    : fmtNum(g.numInicial, 0);
+  const responsables = d.responsables.filter(u => u.rol === 'galponero').map(u => u.nombre || u.email);
+  const precioAve = lote.precio_ave != null ? dinero(lote.precio_ave) : '—';
+  const datos = [
+    ['Granja', granja ? granja.nombre : '—'], ['Galpón', galpon ? galpon.nombre : '—'],
+    ['Lote N.º', String(g.numero)], ['Tipo de crianza', nombresTipo[g.tipo] || g.tipo],
+    ['Raza', g.raza], ['Sexo', NOMBRES_SEXO[sexoDeLote(g)] || '—'],
+    ['Fecha de ingreso', fechaLarga(g.fechaIngreso)], [preliminar ? 'Estado' : 'Fecha de cierre', preliminar ? 'En curso' : fechaLarga(r.fecha_cierre)],
+    ['Aves iniciales', avesTexto], ['Precio por ave', precioAve],
+    ['Días del lote', fmtNum(r.dias, 0)], ['Edad al ingreso', edadIngresoSem(g) ? edadIngresoSem(g) + ' semanas' : '1 día'],
+    ['Responsable(s) del galpón', responsables.length ? responsables.join(', ') : '—'], ['Generado por', (leerRolDeCache(usuarioActualEmail) || {}).nombre || usuarioActualEmail || '—']
+  ];
+  const filasDatos = [];
+  for (let i = 0; i < datos.length; i += 2) filasDatos.push([datos[i][0], datos[i][1], datos[i + 1] ? datos[i + 1][0] : '', datos[i + 1] ? datos[i + 1][1] : '']);
+  tabla({
+    body: filasDatos, theme: 'grid',
+    columnStyles: { 0: { fontStyle: 'bold', textColor: GRIS, cellWidth: 34 }, 1: { cellWidth: 57 }, 2: { fontStyle: 'bold', textColor: GRIS, cellWidth: 34 }, 3: { cellWidth: 57 } },
+    alternateRowStyles: {}
+  });
+
+  // ---------- Resultado económico (tarjetas) ----------
+  titulo('Resultado económico');
+  y += 1.5;
+  const util = num(r.utilidad);
+  const tarjetas = [
+    ['Costo total', dinero(r.costo_total), AZUL],
+    ['Ingresos', dinero(r.ingreso_total), AZUL],
+    [util >= 0 ? 'Utilidad' : 'Pérdida', dinero(util), util >= 0 ? VERDE : ROJO],
+    ['Rentabilidad', r.rentabilidad_pct != null ? fmtNum(r.rentabilidad_pct, 1) + ' %' : '—', util >= 0 ? VERDE : ROJO]
+  ];
+  const anchoT = (W - 2 * M - 3 * 4) / 4;
+  tarjetas.forEach(([et, val, color], i) => {
+    const x = M + i * (anchoT + 4);
+    doc.setFillColor(...AZUL_CLARO); doc.roundedRect(x, y, anchoT, 17, 2, 2, 'F');
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GRIS);
+    doc.text(T(et), x + 3.5, y + 5.5);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(...color);
+    doc.text(T(val), x + 3.5, y + 13);
+  });
+  y += 24;
+
+  // ---------- Costos e ingresos (lado a lado) ----------
+  const costosFilas = Object.entries(r.costos || {}).filter(([, v]) => num(v) > 0).sort((a, b) => num(b[1]) - num(a[1]))
+    .map(([k, v]) => [NOMBRES_COSTO_RESUMEN[k] || k, dinero(v)]);
+  const ingresosFilas = Object.entries(r.ingresos || {}).filter(([, v]) => num(v) !== 0)
+    .map(([k, v]) => [TIPOS_VENTA[k] || k, dinero(v)]);
+  if (y > H - 60){ doc.addPage(); y = 16; }
+  const yInicio = y, mitad = (W - 2 * M - 6) / 2;
+  const tablaLado = (encabezado, filas, total, izquierda) => {
+    doc.autoTable({ ...estiloTabla, startY: yInicio,
+      head: [[T(encabezado), 'Valor']],
+      body: (filas.length ? filas : [['Sin registros', '']]).map(f => f.map(T)),
+      foot: [['Total', T(dinero(total))]],
+      footStyles: { fillColor: AZUL_CLARO, textColor: AZUL, fontStyle: 'bold' },
+      columnStyles: { 1: { halign: 'right', cellWidth: 28 } },
+      margin: izquierda ? { left: M, right: M + mitad + 6, bottom: 18 } : { left: M + mitad + 6, right: M, bottom: 18 }
+    });
+    return doc.lastAutoTable.finalY;
+  };
+  const finCostos = tablaLado('Costos', costosFilas, r.costo_total, true);
+  const finIngresos = tablaLado('Ingresos', ingresosFilas, r.ingreso_total, false);
+  y = Math.max(finCostos, finIngresos) + 7;
+
+  // ---------- Indicadores productivos ----------
+  titulo('Indicadores productivos');
+  const ip = indicadoresProductivos(g) || {};
+  const ipost = indicadoresPostura(g);
+  const ind = [
+    ['Mortalidad', `${fmtNum(r.mortalidad, 0)} aves (${r.mortalidad_pct != null ? fmtNum(r.mortalidad_pct, 2) + ' %' : '—'})`],
+    ['Viabilidad', ip.viabilidadPct != null ? fmtNum(ip.viabilidadPct, 2) + ' %' : '—'],
+    ['Aves vendidas', fmtNum(r.aves_vendidas, 0)],
+    ['Saldo de aves', fmtNum(r.saldo_aves, 0)],
+    ['Alimento consumido', fmtNum(r.kg_alimento, 0) + ' kg'],
+    ['Alimento por ave inicial', g.numInicial ? fmtNum(num(r.kg_alimento) / g.numInicial, 2) + ' kg' : '—']
+  ];
+  if (!conHuevos){
+    ind.push(['Peso final', ip.pesoUlt ? `${fmtNum(ip.pesoUlt, 0)} g (día ${ip.diaPeso})` : '—']);
+    ind.push(['Conversión alimenticia', ip.conversion ? fmtNum(ip.conversion, 2) : (r.conversion ? fmtNum(r.conversion, 2) : '—')]);
+    ind.push(['IEP (índice de eficiencia)', ip.iep ? fmtNum(ip.iep, 0) : '—']);
+    if (num(r.kg_vendidos) > 0) ind.push(['Kg vendidos', fmtNum(r.kg_vendidos, 1) + ' kg']);
+  } else if (ipost){
+    ind.push(['Huevos producidos', fmtNum(ipost.huevosTotales, 0)]);
+    ind.push(['Postura (últimos 7 días)', ipost.hd7 != null ? fmtNum(ipost.hd7, 1) + ' %' : '—']);
+    ind.push(['Huevos por ave alojada', ipost.haa != null ? fmtNum(ipost.haa, 1) : '—']);
+    ind.push(['Kg de alimento por docena', ipost.kgDocena != null ? fmtNum(ipost.kgDocena, 2) : '—']);
+    ind.push(['Huevo roto / sucio', ipost.pctRoto != null ? fmtNum(ipost.pctRoto, 1) + ' %' : '—']);
+    if (ipost.pesoHuevo) ind.push(['Peso del huevo', fmtNum(ipost.pesoHuevo, 1) + ' g']);
+    if (g.tipo === 'reproductora'){
+      ind.push(['Huevo incubable', ipost.pctIncubable != null ? fmtNum(ipost.pctIncubable, 1) + ' %' : '—']);
+      ind.push(['Incubables por gallina alojada', ipost.higa != null ? fmtNum(ipost.higa, 1) : '—']);
+    }
+  }
+  if (r.costo_por_ave_vendida != null) ind.push(['Costo por ave vendida', dinero(r.costo_por_ave_vendida)]);
+  if (r.costo_por_kg_vendido != null) ind.push(['Costo por kg vendido', dinero(r.costo_por_kg_vendido)]);
+  if (r.costo_por_huevo != null) ind.push(['Costo por huevo', '$' + num(r.costo_por_huevo).toFixed(4)]);
+  const filasInd = [];
+  for (let i = 0; i < ind.length; i += 2) filasInd.push([ind[i][0], ind[i][1], ind[i + 1] ? ind[i + 1][0] : '', ind[i + 1] ? ind[i + 1][1] : '']);
+  tabla({
+    body: filasInd, theme: 'grid',
+    columnStyles: { 0: { fontStyle: 'bold', textColor: GRIS, cellWidth: 46 }, 1: { cellWidth: 45 }, 2: { fontStyle: 'bold', textColor: GRIS, cellWidth: 46 }, 3: { cellWidth: 45 } },
+    alternateRowStyles: {}
+  });
+
+  // ---------- Gráfica ----------
+  if (d.grafica){
+    const altoG = (W - 2 * M) * 360 / 900;
+    if (y + altoG + 8 > H - 18){ doc.addPage(); y = 16; }
+    titulo(conHuevos ? 'Evolución semanal: postura y mortalidad' : 'Evolución semanal: peso y mortalidad');
+    y += 1;
+    doc.addImage(d.grafica, 'PNG', M, y, W - 2 * M, altoG);
+    y += altoG + 7;
+  }
+
+  // ---------- Resumen semanal ----------
+  if (d.semanas.length){
+    titulo('Resumen por semana de vida');
+    const head = conHuevos
+      ? [['Semana', 'Mortalidad', 'Mort. %', 'Saldo aves', 'Alimento (kg)', 'g/ave/día', 'Huevos', '% postura', '% guía']]
+      : [['Semana', 'Mortalidad', 'Mort. %', 'Saldo aves', 'Alimento (kg)', 'g/ave/día', 'Peso (g)', 'Peso guía (g)']];
+    const body = d.semanas.map(s => conHuevos
+      ? [s.semana, fmtNum(s.mort, 0), s.mortPct != null ? fmtNum(s.mortPct, 2) : '—', fmtNum(s.saldo, 0), fmtNum(s.cons, 0), s.gAveDia != null ? fmtNum(s.gAveDia, 0) : '—', fmtNum(s.huevos, 0), s.postura != null ? fmtNum(s.postura, 1) : '—', s.posturaGuia != null ? fmtNum(s.posturaGuia, 0) : '—']
+      : [s.semana, fmtNum(s.mort, 0), s.mortPct != null ? fmtNum(s.mortPct, 2) : '—', fmtNum(s.saldo, 0), fmtNum(s.cons, 0), s.gAveDia != null ? fmtNum(s.gAveDia, 0) : '—', s.peso ? fmtNum(s.peso, 0) : '—', s.pesoGuia ? fmtNum(s.pesoGuia, 0) : '—']);
+    tabla({ head, body: body.map(f => f.map(String)), styles: { ...estiloTabla.styles, halign: 'right' }, headStyles: { ...estiloTabla.headStyles, halign: 'center' }, columnStyles: { 0: { halign: 'center' } } });
+  }
+
+  // ---------- Detalle de ventas ----------
+  titulo('Detalle de ventas');
+  if (d.ventas.length){
+    tabla({
+      head: [['Fecha', 'Tipo', 'Clasificación', 'Cantidad', 'Precio', 'Total', 'Cliente / doc.']],
+      body: d.ventas.map(v => [
+        fechaNum(v.fecha), TIPOS_VENTA[v.tipo] || v.tipo, v.clasificacion || '—',
+        fmtNum(v.cantidad, 2) + (v.modalidad === 'peso' ? ` (${fmtNum(v.peso_kg, 2)} kg)` : ''),
+        dinero(v.precio_unitario) + (v.modalidad === 'peso' ? '/kg' : '/u'), dinero(v.total),
+        [v.cliente, v.documento].filter(Boolean).join(' · ') || '—'
+      ]),
+      columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } }
+    });
+  } else { doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5); doc.setTextColor(...GRIS); y += 3; doc.text('Sin ventas registradas.', M, y); y += 7; }
+
+  // ---------- Otros costos ----------
+  titulo('Otros costos registrados');
+  if (d.costos.length){
+    tabla({
+      head: [['Fecha', 'Categoría', 'Descripción', 'Monto']],
+      body: d.costos.map(c => [fechaNum(c.fecha), CATEGORIAS_COSTO[c.categoria] || c.categoria, c.descripcion || '—', dinero(c.monto)]),
+      columnStyles: { 3: { halign: 'right', fontStyle: 'bold' } }
+    });
+  } else { doc.setFont('helvetica', 'italic'); doc.setFontSize(8.5); doc.setTextColor(...GRIS); y += 3; doc.text('Sin otros costos registrados.', M, y); y += 7; }
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...GRIS);
+  doc.text('El costo de las aves, del alimento y de las medicinas del inventario se calcula automáticamente.', M, y - 3);
+
+  // ---------- Firmas ----------
+  if (y + 30 > H - 18){ doc.addPage(); y = 30; } else y += 18;
+  doc.setDrawColor(...GRIS); doc.setLineWidth(0.3);
+  const anchoF = 65;
+  [['Elaborado por', (leerRolDeCache(usuarioActualEmail) || {}).nombre || ''], ['Revisado / aprobado por', '']].forEach(([et, nombre], i) => {
+    const x = i === 0 ? M + 8 : W - M - 8 - anchoF;
+    doc.line(x, y, x + anchoF, y);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(26, 43, 60);
+    doc.text(T(nombre || ' '), x + anchoF / 2, y + 4.5, { align: 'center' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GRIS);
+    doc.text(T(et), x + anchoF / 2, y + 8.5, { align: 'center' });
+  });
+
+  // ---------- Pie de página ----------
+  const ahora = new Date();
+  const generado = `Generado el ${ahora.toLocaleDateString('es')} a las ${ahora.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`;
+  const paginas = doc.getNumberOfPages();
+  for (let i = 1; i <= paginas; i++){
+    doc.setPage(i);
+    doc.setDrawColor(220, 228, 236); doc.setLineWidth(0.3); doc.line(M, H - 12, W - M, H - 12);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...GRIS);
+    doc.text(T(generado + (preliminar ? ' · Documento preliminar: el lote sigue en curso' : '')), M, H - 8);
+    doc.text(`Angy — Gestión Avícola · Página ${i} de ${paginas}`, W - M, H - 8, { align: 'right' });
+  }
+  return doc;
 }
 
 // Al recuperar la conexión, subir lo pendiente
@@ -5709,7 +6225,7 @@ window.addEventListener('online', () => {
 });
 
 // Exponer las funciones que usa el HTML
-Object.assign(window, { probarAvisoDesdePanel,
+Object.assign(window, { descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,
   volverAGalpones,
   volverAResumenDashboard,
