@@ -177,15 +177,7 @@
 
   <!-- TAB GALPONES -->
   <section id="tab-lotes" class="tab-content">
-    <div class="panel">
-      <h3>Galpones</h3>
-      <div class="sub" id="subGalpones">Toca un galpón para entrar a su lote, o inicia un lote nuevo</div>
-      <div id="gridGalpones" class="grid-cards"></div>
-      <div class="botones-fila">
-        <button id="btnNuevoGalpon" style="display:none;" onclick="toggleFormNuevoGalpon()">+ Agregar galpón</button>
-        <button id="btnNuevoLote" style="display:none;" onclick="toggleFormNuevoLote()">+ Iniciar lote nuevo</button>
-      </div>
-    </div>
+    <div class="volver" id="volverListaGalpones" style="display:none;" onclick="cerrarSubvistasGalpones()">← Volver a la lista de galpones</div>
 
     <div class="panel" id="panelNuevoGalpon" style="display:none; max-width:420px;">
       <h3>Agregar galpón</h3>
@@ -273,23 +265,28 @@
         <button type="submit">Crear lote</button>
       </form>
     </div>
+    <div class="panel" id="panelListaGalpones">
+      <div class="panel-header-con-boton">
+        <h3>Galpones</h3>
+        <div class="botones-fila" style="margin-top:0;">
+          <button id="btnNuevoLote" style="display:none;" onclick="toggleFormNuevoLote()">+ Iniciar lote nuevo</button>
+          <button id="btnNuevoGalpon" class="btn-secundario" style="display:none;" onclick="toggleFormNuevoGalpon()">+ Agregar galpón</button>
+        </div>
+      </div>
+      <div class="sub" id="subGalpones">Toca un galpón para entrar a su lote, o inicia un lote nuevo</div>
+      <div id="gridGalpones" class="grid-cards"></div>
+    </div>
+
   </section>
 
   <!-- TAB INVENTARIO -->
   <section id="tab-inventario" class="tab-content">
-    <div class="panel">
-      <div class="panel-header-con-boton">
-        <h3>Inventario — <span id="invGranjaNombre"></span></h3>
-        <div class="botones-fila" style="margin-top:0;">
-          <button onclick="abrirFormMovimiento('compra')">+ Compra</button>
-          <button class="btn-secundario" onclick="abrirFormMovimiento('produccion')">+ Producción propia</button>
-          <button class="btn-secundario" onclick="abrirFormMovimiento('traslado')">Traslado</button>
-          <button class="btn-secundario" onclick="abrirFormMovimiento('ajuste')">Ajuste por conteo</button>
-        </div>
+    <div class="panel" id="selectorInventario">
+      <div class="botones-fila selector-pestanas" style="margin-top:0;">
+        <button data-pestana="existencias" onclick="mostrarPestanaInventario('existencias')">📦 Existencias</button>
+        <button data-pestana="movimientos" class="btn-secundario" onclick="mostrarPestanaInventario('movimientos')">🔄 Movimientos</button>
+        <button data-pestana="bodegas" class="btn-secundario" onclick="mostrarPestanaInventario('bodegas')">🏠 Bodegas y proveedores</button>
       </div>
-      <div class="sub">Existencias por bodega, valoradas al costo promedio. El consumo que registra el galponero se descuenta solo.</div>
-      <div id="invKpis" class="kpis"></div>
-      <div id="invExistencias"><div class="sub">Cargando...</div></div>
     </div>
 
     <div class="panel" id="panelMovimiento" style="display:none;">
@@ -307,6 +304,25 @@
       </form>
     </div>
 
+    <div class="pestana-inventario" data-pestana="existencias">
+    <div class="panel">
+      <div class="panel-header-con-boton">
+        <h3>Inventario — <span id="invGranjaNombre"></span></h3>
+        <div class="botones-fila" style="margin-top:0;">
+          <button onclick="abrirFormMovimiento('compra')">+ Compra</button>
+          <button class="btn-secundario" onclick="abrirFormMovimiento('produccion')">+ Producción propia</button>
+          <button class="btn-secundario" onclick="abrirFormMovimiento('traslado')">Traslado</button>
+          <button class="btn-secundario" onclick="abrirFormMovimiento('ajuste')">Ajuste por conteo</button>
+        </div>
+      </div>
+      <div class="sub">Existencias por bodega, valoradas al costo promedio. El consumo que registra el galponero se descuenta solo.</div>
+      <div id="invKpis" class="kpis"></div>
+      <div id="invExistencias"><div class="sub">Cargando...</div></div>
+    </div>
+
+    </div>
+
+    <div class="pestana-inventario" data-pestana="movimientos" style="display:none;">
     <div class="panel">
       <div class="panel-header-con-boton">
         <h3>Movimientos</h3>
@@ -322,6 +338,9 @@
       <div id="invMovimientos"></div>
     </div>
 
+    </div>
+
+    <div class="pestana-inventario" data-pestana="bodegas" style="display:none;">
     <div class="panel" id="panelBodegas">
       <h3>Bodegas</h3>
       <div class="sub">Una bodega central por granja y, si quieres, una bodega propia para cada galpón. El consumo de un galpón sale de su propia bodega; si no tiene, de la central de su granja.</div>
@@ -344,12 +363,15 @@
       </div>
       <button onclick="crearProveedor()">+ Agregar proveedor</button>
     </div>
+
+    </div>
+
   </section>
 
   <!-- TAB CONFIGURACIÓN -->
   <section id="tab-config" class="tab-content">
     <div class="panel" id="selectorConfig">
-      <div class="botones-fila" style="margin-top:0; flex-wrap:wrap;">
+      <div class="botones-fila selector-pestanas" style="margin-top:0;">
         <button data-seccion="empresa" onclick="mostrarSeccionConfig('empresa')">Empresa y usuarios</button>
         <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">Crianza, razas y productos</button>
         <button data-seccion="bitacora" class="btn-secundario" onclick="mostrarSeccionConfig('bitacora')">Bitácora</button>
@@ -684,12 +706,16 @@
 
     <!-- MODO SIMPLE -->
     <div id="modoSimple" style="display:none;">
-      <div class="panel" id="panelCopiloto" style="display:none;">
-        <h3 id="tituloCopiloto">Copiloto del lote</h3>
-        <div class="sub" id="indicadoresCopiloto"></div>
-        <div id="mensajesCopiloto"></div>
-        <div id="agendaCopiloto"></div>
+      <div class="panel" id="selectorLote" style="display:none;">
+        <div class="botones-fila selector-pestanas" style="margin-top:0;">
+          <button data-pestana="registros" onclick="mostrarPestanaLote('registros')">📋 Registros</button>
+          <button data-pestana="copiloto" class="btn-secundario" onclick="mostrarPestanaLote('copiloto')">🧭 Copiloto</button>
+          <button data-pestana="economia" class="btn-secundario" onclick="mostrarPestanaLote('economia')">💲 Economía</button>
+          <button data-pestana="incubacion" class="btn-secundario" id="btnPestanaIncubacion" onclick="mostrarPestanaLote('incubacion')">🥚 Incubación</button>
+        </div>
       </div>
+
+      <div class="pestana-lote" data-pestana="registros">
       <div class="panel">
         <h3 id="loteNombreTituloSimple">Galpón B — Lote 1</h3>
         <div class="sub">Vista tipo papel · los días con candado ya están guardados · <b>Haz clic en una semana para expandirla</b></div>
@@ -861,13 +887,24 @@
       </div>
         <div id="semanasContainer" class="semanas-container"></div>
       </div>
+      </div>
+
+      <div class="pestana-lote" data-pestana="copiloto">
+      <div class="panel" id="panelCopiloto" style="display:none;">
+        <h3 id="tituloCopiloto">Copiloto del lote</h3>
+        <div class="sub" id="indicadoresCopiloto"></div>
+        <div id="mensajesCopiloto"></div>
+        <div id="agendaCopiloto"></div>
+      </div>
 
       <div class="panel" id="panelCalendarioManejo" style="display:none;">
         <h3>Calendario de manejo</h3>
         <div class="sub">Vacunas y medicinas programadas para esta raza, comparadas contra lo aplicado realmente</div>
         <div id="contenidoCalendarioManejo"></div>
       </div>
+      </div>
 
+      <div class="pestana-lote" data-pestana="economia">
       <div class="panel" id="panelEconomiaLote" style="display:none;">
         <div class="panel-header-con-boton">
           <h3>Costos, ventas y rentabilidad</h3>
@@ -882,7 +919,9 @@
         <div id="economiaForm"></div>
         <div id="economiaDetalle"></div>
       </div>
+      </div>
 
+      <div class="pestana-lote" data-pestana="incubacion">
       <div class="panel" id="panelIncubacion" style="display:none;">
         <div class="panel-header-con-boton">
           <h3>Incubación</h3>
@@ -893,11 +932,15 @@
         <div id="incubacionForm"></div>
         <div id="incubacionLista"></div>
       </div>
+      </div>
 
       <div class="panel" id="panelFinalizarSimple">
-        <h3>Finalizar lote</h3>
-        <div class="sub">Cierra el ciclo por completo y guarda su liquidación (costos, ventas y rentabilidad) en el historial del galpón. Ya no se podrá capturar ni editar nada de este lote.</div>
-        <button onclick="finalizarLote()" class="btn-peligro">Finalizar lote</button>
+        <h3>Acciones del lote</h3>
+        <div class="sub">Corrige los datos con los que se creó el lote, o ciérralo al terminar el ciclo: al finalizar se guarda su liquidación en el historial del galpón y ya no se podrá capturar ni editar nada.</div>
+        <div class="botones-fila">
+          <button class="btn-secundario" id="btnEditarLote" onclick="loteActual && abrirEditarLote(loteActual.id)">✏️ Editar datos del lote</button>
+          <button onclick="finalizarLote()" class="btn-peligro" id="btnFinalizarLote">Finalizar lote</button>
+        </div>
       </div>
     </div>
   </section>

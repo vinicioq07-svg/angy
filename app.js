@@ -792,7 +792,9 @@ function aplicarRol(){
   const panelCostos = document.getElementById('panelCostosSimple');
   
   if (panelFinalizarRepro) panelFinalizarRepro.style.display = esAdmin ? 'block' : 'none';
-  if (panelFinalizarSimple) panelFinalizarSimple.style.display = esAdmin ? 'block' : 'none';
+  if (panelFinalizarSimple) panelFinalizarSimple.style.display = (esAdmin || esSupervisor) ? 'block' : 'none';
+  const btnFinalizarLote = document.getElementById('btnFinalizarLote');
+  if (btnFinalizarLote) btnFinalizarLote.style.display = esAdmin ? '' : 'none';
   if (panelCostos) panelCostos.style.display = esAdmin ? 'block' : 'none';
 
   // ESCUDO 4: Limpiar paneles abiertos si cambia de rol
@@ -1095,8 +1097,7 @@ async function seleccionarLote(id){
   document.getElementById('modoSimple').style.display = 'block';
 
   const aves = `${textoAves(g)} aves`;
-  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves}${edadIngresoSem(g) ? ` · Ingresaron con ${edadIngresoSem(g)} semanas` : ''} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`
-    + (esStaff() && !g.finalizado ? ` <button class="btn-secundario" style="padding:2px 8px; min-height:auto; font-size:11px; margin-left:6px;" onclick="abrirEditarLote(${g.id})">✏️ Editar datos del lote</button>` : '');
+  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves}${edadIngresoSem(g) ? ` · Ingresaron con ${edadIngresoSem(g)} semanas` : ''} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
 
   // --- LÓGICA PARA MOSTRAR U OCULTAR LA VISTA TÁCTIL ---
   const vistaTactil = document.getElementById('vistaGalponeroTactil');
@@ -1117,6 +1118,7 @@ async function seleccionarLote(id){
     renderizarSemanas();
   }
   aplicarRol();
+  mostrarPestanaLote('registros');
   cerrarFormEconomia();
   cargarEconomiaLote();
   renderCopilotoLote();
@@ -6410,6 +6412,7 @@ function mostrarSeccionConfig(seccion){
   if (!secciones.some(x => x.dataset.seccion === seccion)) seccion = 'empresa';
   secciones.forEach(x => { x.style.display = x.dataset.seccion === seccion ? 'block' : 'none'; });
   document.querySelectorAll('#selectorConfig button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.seccion !== seccion));
+  mostrarBotonActivo('selectorConfig');
   try { localStorage.setItem('angy_seccion_config', seccion); } catch (e) {}
 }
 
@@ -6561,6 +6564,70 @@ function htmlAyerYSugerido(g, enLote){
   </details>`;
 }
 
+// ============================================================
+//  PESTAÑAS DENTRO DEL LOTE (administrador y supervisor)
+// ============================================================
+function mostrarPestanaLote(pestana){
+  const selector = document.getElementById('selectorLote');
+  const envolturas = [...document.querySelectorAll('.pestana-lote')];
+  if (!esStaff()){
+    // El galponero ve su vista táctil sin pestañas
+    if (selector) selector.style.display = 'none';
+    envolturas.forEach(x => { x.style.display = 'block'; });
+    return;
+  }
+  const esRepro = loteActual && loteActual.tipo === 'reproductora';
+  if (pestana === 'incubacion' && !esRepro) pestana = 'registros';
+  if (selector) selector.style.display = 'block';
+  const btnInc = document.getElementById('btnPestanaIncubacion');
+  if (btnInc) btnInc.style.display = esRepro ? '' : 'none';
+  envolturas.forEach(x => { x.style.display = x.dataset.pestana === pestana ? 'block' : 'none'; });
+  document.querySelectorAll('#selectorLote button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.pestana !== pestana));
+  mostrarBotonActivo('selectorLote');
+}
+
+// Pestañas del inventario
+function mostrarPestanaInventario(pestana){
+  const envolturas = [...document.querySelectorAll('.pestana-inventario')];
+  if (!envolturas.some(x => x.dataset.pestana === pestana)) pestana = 'existencias';
+  envolturas.forEach(x => { x.style.display = x.dataset.pestana === pestana ? 'block' : 'none'; });
+  document.querySelectorAll('#selectorInventario button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.pestana !== pestana));
+  mostrarBotonActivo('selectorInventario');
+}
+
+// ============================================================
+//  GALPONES: el historial, el detalle de un lote cerrado y los formularios
+//  se abren en lugar de la lista (con "← Volver a la lista de galpones")
+// ============================================================
+const SUBVISTAS_GALPONES = ['panelNuevoGalpon', 'panelLotesCerrados', 'panelDetalleCerrado', 'panelNuevoLote'];
+
+function sincronizarVistaGalpones(){
+  const abierta = SUBVISTAS_GALPONES.some(id => { const el = document.getElementById(id); return el && el.style.display !== 'none'; });
+  const lista = document.getElementById('panelListaGalpones');
+  const volver = document.getElementById('volverListaGalpones');
+  if (lista) lista.style.display = abierta ? 'none' : 'block';
+  if (volver) volver.style.display = abierta ? 'block' : 'none';
+}
+
+function cerrarSubvistasGalpones(){
+  SUBVISTAS_GALPONES.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+  sincronizarVistaGalpones();
+}
+
+(function vigilarSubvistasGalpones(){
+  if (typeof MutationObserver === 'undefined') return;
+  const obs = new MutationObserver(sincronizarVistaGalpones);
+  SUBVISTAS_GALPONES.forEach(id => { const el = document.getElementById(id); if (el) obs.observe(el, { attributes: true, attributeFilter: ['style'] }); });
+})();
+
+// En el celular las pestañas se deslizan: deja visible la pestaña activa
+function mostrarBotonActivo(selectorId){
+  const fila = document.querySelector('#' + selectorId + ' .selector-pestanas');
+  const activo = fila && fila.querySelector('button:not(.btn-secundario)');
+  if (!fila || !activo || fila.scrollWidth <= fila.clientWidth) return;
+  fila.scrollLeft = Math.max(0, activo.offsetLeft - fila.offsetLeft - 12);
+}
+
 // Al recuperar la conexión, subir lo pendiente
 window.addEventListener('online', () => {
   if (!usuarioActualEmail) return;
@@ -6569,7 +6636,7 @@ window.addEventListener('online', () => {
 });
 
 // Exponer las funciones que usa el HTML
-Object.assign(window, { mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
+Object.assign(window, { cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,
   volverAGalpones,
   volverAResumenDashboard,

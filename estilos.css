@@ -2048,3 +2048,12 @@ details.plegable[open] > summary .flecha-plegable::after{ content: 'Ocultar ▲'
 details.plegable:not([open]) > summary .flecha-plegable::after{ content: 'Ver ▼'; }
 details.plegable[open] > summary .solo-cerrado{ display: none; }
 details.plegable > summary .solo-cerrado{ color: var(--texto-secundario); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Pestañas (lote, inventario, configuración): en el celular, una sola fila deslizable */
+.selector-pestanas{ flex-wrap: wrap; }
+@media (max-width: 700px){
+  #selectorLote, #selectorInventario, #selectorConfig{ padding: 10px 12px; }
+  .selector-pestanas{ flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 8px; }
+  .selector-pestanas::-webkit-scrollbar{ display: none; }
+  .selector-pestanas button{ flex: 0 0 auto; white-space: nowrap; padding: 7px 12px; font-size: 14px !important; min-height: 38px; }
+}
