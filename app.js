@@ -209,7 +209,8 @@ function mapearRegistro(reg){
     huevoExtra: reg.huevo_extra || 0,
     huevoRoto: reg.huevo_roto || 0,
     agua: reg.agua_litros != null ? num(reg.agua_litros) : null,
-    soloVentas: !!reg.solo_ventas,   // día que solo tiene ventas de aves (falta el registro del galponero)
+    soloVentas: !!reg.solo_ventas,
+    pesoHuevo: reg.peso_huevo_g != null ? num(reg.peso_huevo_g) : null,   // día que solo tiene ventas de aves (falta el registro del galponero)
     pesosMuestra: Array.isArray(reg.pesos_muestra) ? reg.pesos_muestra.map(Number) : [],
     uniformidad: reg.uniformidad_pct != null ? num(reg.uniformidad_pct) : null,
     cv: reg.cv_pct != null ? num(reg.cv_pct) : null,
@@ -438,8 +439,13 @@ function calcularSemanaDesdeIngreso(fechaIngresoISO){
   return Math.floor(diffDias / 7);
 }
 
+// Semanas y días de vida de las aves: incluyen la edad con la que ingresaron al galpón
+// (pollitas de 16-18 semanas en ponedoras/reproductoras; 0 en pollitos de un día)
+function edadIngresoDias(g){ return (Number(g && g.edadIngresoSemanas) || 0) * 7; }
+function edadIngresoSem(g){ return Number(g && g.edadIngresoSemanas) || 0; }
+
 function semanaDeGalpon(g){
-  return esFechaCalculable(g.fechaIngreso) ? calcularSemanaDesdeIngreso(g.fechaIngreso) + 1 : g.semana;
+  return esFechaCalculable(g.fechaIngreso) ? calcularSemanaDesdeIngreso(g.fechaIngreso) + 1 + edadIngresoSem(g) : g.semana;
 }
 
 function fechaDelDia(fechaIngresoISO, semana, indiceDia){
@@ -496,7 +502,7 @@ function obtenerAplicacionesMedicina(lote){
     const d = entradas[key];
     if (d.medicinas && d.medicinas.length){
       const fecha = new Date(key + 'T00:00:00');
-      const diaVida = Math.round((fecha - ingreso) / 86400000) + 1;
+      const diaVida = Math.round((fecha - ingreso) / 86400000) + 1 + edadIngresoDias(lote);
       d.medicinas.forEach(med => {
         resultado.push({ diaVida, producto: med.nombre, cantidad: med.cantidad || 0 });
       });
@@ -520,10 +526,11 @@ function calcularEstadoManejo(lote){
 
   const ingreso = new Date(lote.fechaIngreso + 'T00:00:00');
   const hoy = new Date(); hoy.setHours(0,0,0,0);
-  const diaVidaHoy = Math.round((hoy - ingreso) / 86400000) + 1;
+  const diaVidaHoy = Math.round((hoy - ingreso) / 86400000) + 1 + edadIngresoDias(lote);
   const aplicaciones = obtenerAplicacionesMedicina(lote);
 
-  return guia.manejo.map(item => {
+  // Las aplicaciones previas al ingreso al galpón (hechas en la cría) no se evalúan
+  return guia.manejo.filter(item => item.diaVida > edadIngresoDias(lote)).map(item => {
     let mejorDiff = null, aplicacion = null;
     // Solo cuenta la aplicación del MISMO producto (antes cualquier medicina cercana marcaba la vacuna como aplicada)
     aplicaciones.filter(ap => mismoProducto(ap.producto, item.producto)).forEach(ap => {
@@ -555,7 +562,7 @@ function obtenerMedicinasPendientesParaDia(lote, numDia) {
   const ingreso = new Date(lote.fechaIngreso + 'T00:00:00');
   const fechaDia = new Date(ingreso);
   fechaDia.setDate(ingreso.getDate() + numDia - 1);
-  const diaVida = Math.round((fechaDia - ingreso) / 86400000) + 1;
+  const diaVida = Math.round((fechaDia - ingreso) / 86400000) + 1 + edadIngresoDias(lote);
   
   const aplicaciones = obtenerAplicacionesMedicina(lote);
   
@@ -1064,7 +1071,7 @@ async function seleccionarLote(id){
   document.getElementById('modoSimple').style.display = 'block';
 
   const aves = `${textoAves(g)} aves`;
-  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
+  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves}${edadIngresoSem(g) ? ` · Ingresaron con ${edadIngresoSem(g)} semanas` : ''} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
 
   // --- LÓGICA PARA MOSTRAR U OCULTAR LA VISTA TÁCTIL ---
   const vistaTactil = document.getElementById('vistaGalponeroTactil');
@@ -1088,6 +1095,8 @@ async function seleccionarLote(id){
   cerrarFormEconomia();
   cargarEconomiaLote();
   renderCopilotoLote();
+  cerrarFormIncubacion();
+  cargarIncubaciones();
 }
 
 function actualizarEncabezados(){
@@ -1199,6 +1208,9 @@ function actualizarCamposNuevoLote(soloSexo){
   const sexo = sexoNuevoLote();
   // Ponedora (hembras) y reproductora (mixto) tienen el sexo definido; el resto lo elige
   document.getElementById('campoSexoLote').style.display = ['ponedora', 'reproductora'].includes(tipo) ? 'none' : 'block';
+  // Edad al ingreso: pollitas que llegan criadas (ponedoras y reproductoras)
+  const campoEdad = document.getElementById('campoEdadIngreso');
+  if (campoEdad) campoEdad.style.display = ['ponedora', 'reproductora'].includes(tipo) ? 'block' : 'none';
   const doble = sexo === 'mixto';
   document.getElementById('nlAvesSimple').style.display = doble ? 'none' : 'flex';
   document.getElementById('nlAvesDoble').style.display = doble ? 'flex' : 'none';
@@ -1251,6 +1263,8 @@ async function crearLote(){
   if (sexo === 'mixto' && (numH <= 0 || numM <= 0)) { mostrarToast('En un lote mixto indica cuántas hembras y cuántos machos ingresan.', 'advertencia'); return; }
   if (numH + numM <= 0) { mostrarToast('Ingresa el número de aves.', 'advertencia'); return; }
   if (fechaIngreso > hoyISO()) { mostrarToast('La fecha de ingreso no puede ser futura.', 'advertencia'); return; }
+  const edadIngreso = ['ponedora', 'reproductora'].includes(tipo) ? (parseInt(document.getElementById('nlEdadIngreso').value) || 0) : 0;
+  if (edadIngreso < 0 || edadIngreso > 120) { mostrarToast('La edad al ingreso debe estar entre 0 y 120 semanas.', 'advertencia'); return; }
 
   const precioAve = parseFloat(document.getElementById(esRepro ? 'nlPrecioAveRepro' : 'nlPrecioAve').value);
 
@@ -1272,6 +1286,7 @@ async function crearLote(){
         aves_iniciales_h: numH,
         aves_iniciales_m: numM,
         sexo,
+        ...(edadIngreso > 0 ? { edad_ingreso_semanas: edadIngreso } : {}),
         precio_ave: isNaN(precioAve) ? null : precioAve,
         finalizado: false
       }])
@@ -1566,7 +1581,7 @@ function renderizarSemanas() {
     
     semanaItem.innerHTML = `
       <div class="semana-header" onclick="toggleSemana(${semanaNum})">
-        <span class="semana-titulo">Semana ${semanaNum}</span>
+        <span class="semana-titulo">Semana ${semanaNum + edadIngresoSem(g)}</span>
         <div class="semana-resumen">
           <div class="col">
             <span class="label">Mortalidad</span>
@@ -2759,7 +2774,7 @@ function fechaCorta(iso){
 }
 
 function diaDeVida(g, fechaIso){
-  return Math.round((new Date(fechaIso + 'T00:00:00') - new Date(g.fechaIngreso + 'T00:00:00')) / 86400000) + 1;
+  return Math.round((new Date(fechaIso + 'T00:00:00') - new Date(g.fechaIngreso + 'T00:00:00')) / 86400000) + 1 + edadIngresoDias(g);
 }
 
 // Convierte los registros (por fecha) en un arreglo por día de vida, con el saldo de aves de cada día
@@ -2802,9 +2817,51 @@ function indicadoresProductivos(g){
     ind.conversion = kgAlimento / (avesProductivas * pesoUlt / 1000);
     ind.iep = ind.viabilidadPct * (pesoUlt / 1000) / (ultimo.dia * ind.conversion) * 100;
   }
-  // Postura del último día (ponedoras y reproductoras)
-  if ((g.tipo === 'ponedora' || g.tipo === 'reproductora') && ultimo.postura > 0 && ultimo.saldoAntes > 0){
-    ind.posturaPct = 100 * ultimo.postura / ultimo.saldoAntes;
+  return ind;
+}
+
+// Indicadores de postura (ponedoras y reproductoras), calculados sobre las aves que ponen (hembras)
+function indicadoresPostura(g){
+  if (g.tipo !== 'ponedora' && g.tipo !== 'reproductora') return null;
+  const entradas = registrosSimple[g.id] || {};
+  const claves = Object.keys(entradas).sort();
+  if (!claves.length) return null;
+  const hembrasIni = g.tipo === 'reproductora' ? (g.numInicialH || 0) : (g.numInicial || 0);
+  let hembras = hembrasIni, machos = g.numInicialM || 0;
+  const dias = [];
+  claves.forEach(k => {
+    const e = entradas[k];
+    const hembrasAntes = hembras;
+    if (g.tipo === 'reproductora'){ hembras -= e.mortH || 0; machos -= e.mortM || 0; }
+    else hembras -= (e.mort || 0) + (e.salida || 0);
+    if (e.soloVentas) return;
+    const total = (e.huevoComercial || 0) + (e.huevoFertil || 0) + (e.huevoExtra || 0) + (e.huevoRoto || 0);
+    dias.push({ fecha: k, total, fertil: e.huevoFertil || 0, roto: e.huevoRoto || 0, cons: num(e.cons), pesoHuevo: e.pesoHuevo ? num(e.pesoHuevo) : null,
+      hd: hembrasAntes > 0 ? 100 * total / hembrasAntes : null });
+  });
+  if (!dias.some(d => d.total > 0)) return null;
+  const suma = (arr, k) => arr.reduce((s, d) => s + (d[k] || 0), 0);
+  const ult7 = dias.slice(-7), prev7 = dias.slice(-14, -7);
+  const total7 = suma(ult7, 'total');
+  const ind = {
+    hdDia: dias[dias.length - 1].hd,
+    hd7: promedio(ult7.map(d => d.hd)),
+    hdPrev7: prev7.length >= 4 ? promedio(prev7.map(d => d.hd)) : null,
+    huevosTotales: suma(dias, 'total'),
+    haa: hembrasIni ? suma(dias, 'total') / hembrasIni : null,                       // huevos por ave alojada
+    pctRoto: total7 ? 100 * suma(ult7, 'roto') / total7 : null,
+    kgDocena: total7 && suma(ult7, 'cons') ? suma(ult7, 'cons') / (total7 / 12) : null,  // kg de alimento por docena
+    hembrasVivas: hembras
+  };
+  const pesos = dias.filter(d => d.pesoHuevo).slice(-7).map(d => d.pesoHuevo);
+  if (pesos.length){
+    ind.pesoHuevo = promedio(pesos);
+    if (ind.hd7 != null) ind.masaHuevo = ind.hd7 / 100 * ind.pesoHuevo;              // g de huevo por ave al día
+  }
+  if (g.tipo === 'reproductora'){
+    ind.pctIncubable = total7 ? 100 * suma(ult7, 'fertil') / total7 : null;
+    ind.higa = hembrasIni ? suma(dias, 'fertil') / hembrasIni : null;                // huevos incubables por gallina alojada
+    ind.relacionMH = hembras > 0 ? 100 * machos / hembras : null;                    // machos por cada 100 hembras
   }
   return ind;
 }
@@ -2984,16 +3041,27 @@ function copilotoLote(g, hist){
       }
     }
 
-    // 6. Postura (ponedoras y reproductoras) contra la guía
-    const ind = indicadoresProductivos(g);
-    if (ind && ind.posturaPct != null && guia && guia.semanas){
-      const fila = guia.semanas[Math.ceil(ultimo.dia / 7)];
-      if (fila && fila.produccionPct != null){
-        if (ind.posturaPct < fila.produccionPct - 5){
-          add('atencion', `Postura ${fmtNum(ind.posturaPct)} % el último día, por debajo de la guía (${fila.produccionPct} % en la semana ${Math.ceil(ultimo.dia / 7)}).`);
+    // 6. Postura (ponedoras y reproductoras)
+    const post = indicadoresPostura(g);
+    if (post){
+      const semana = Math.ceil(ultimo.dia / 7);
+      const fila = guia && guia.semanas ? guia.semanas[semana] : null;
+      if (post.hd7 != null && fila && fila.produccionPct != null){
+        if (post.hd7 < fila.produccionPct - 5){
+          add('atencion', `Postura ${fmtNum(post.hd7)} % (promedio de 7 días), por debajo de la guía (${fila.produccionPct} % en la semana ${semana}).`);
         } else {
-          add('ok', `Postura ${fmtNum(ind.posturaPct)} %: acorde a la guía (${fila.produccionPct} %).`);
+          add('ok', `Postura ${fmtNum(post.hd7)} %: acorde a la guía (${fila.produccionPct} % en la semana ${semana}).`);
         }
+      }
+      // Una caída brusca de la postura suele ser la primera señal de un problema
+      if (post.hd7 != null && post.hdPrev7 != null && post.hdPrev7 - post.hd7 >= 5){
+        add('alerta', `La postura bajó de ${fmtNum(post.hdPrev7)} % a ${fmtNum(post.hd7)} % en la última semana. Revisar alimento, agua, luz, temperatura y salud.`);
+      }
+      if (post.pctRoto != null && post.pctRoto > 5){
+        add('atencion', `Huevo roto o sucio: ${fmtNum(post.pctRoto)} % en los últimos 7 días (conviene mantenerlo bajo el 3-5 %). Revisar nidos, recolección y calidad de cáscara.`);
+      }
+      if (g.tipo === 'reproductora' && post.relacionMH != null && (post.relacionMH < 7 || post.relacionMH > 12)){
+        add('atencion', `Relación macho:hembra de ${fmtNum(post.relacionMH)} machos por cada 100 hembras (lo habitual es 8 a 10). ${post.relacionMH < 7 ? 'Puede bajar la fertilidad.' : 'Exceso de machos: puede haber estrés y peleas.'}`);
       }
     }
   }
@@ -3032,7 +3100,17 @@ async function renderCopilotoLote(){
       if (ind.viabilidadPct != null) chips.push(`Viabilidad <b>${fmtNum(ind.viabilidadPct, 1)} %</b>`);
       if (ind.conversion) chips.push(`Conversión <b>${fmtNum(ind.conversion, 2)}</b>`);
       if (ind.iep) chips.push(`IEP <b>${fmtNum(ind.iep, 0)}</b>`);
-      if (ind.posturaPct != null) chips.push(`Postura <b>${fmtNum(ind.posturaPct, 1)} %</b>`);
+      const post = indicadoresPostura(g);
+      if (post){
+        if (post.hd7 != null) chips.push(`Postura <b>${fmtNum(post.hd7, 1)} %</b> (7 días)`);
+        if (post.haa != null) chips.push(`Huevos por ave alojada <b>${fmtNum(post.haa, 1)}</b>`);
+        if (post.masaHuevo != null) chips.push(`Masa de huevo <b>${fmtNum(post.masaHuevo, 1)} g</b>/ave/día`);
+        if (post.kgDocena != null) chips.push(`<b>${fmtNum(post.kgDocena, 2)} kg</b> de alimento por docena`);
+        if (post.pctRoto != null) chips.push(`Roto/sucio <b>${fmtNum(post.pctRoto, 1)} %</b>`);
+        if (post.pctIncubable != null) chips.push(`Incubable <b>${fmtNum(post.pctIncubable, 1)} %</b>`);
+        if (post.higa != null) chips.push(`Incubables por gallina alojada <b>${fmtNum(post.higa, 1)}</b>`);
+        if (post.relacionMH != null) chips.push(`Machos por 100 hembras <b>${fmtNum(post.relacionMH, 1)}</b>`);
+      }
       if (ind.pesoUlt) chips.push(`Último peso <b>${fmtNum(ind.pesoUlt, 0)} g</b> (día ${ind.diaPeso})`);
     }
     if (hist && hist.lotes.length) chips.push(`Comparando con <b>${hist.lotes.length}</b> lote(s) anterior(es) de este galpón`);
@@ -3383,6 +3461,130 @@ async function anularVenta(id){
   }
   mostrarToast('Venta anulada.', 'exito');
   await cargarEconomiaLote();
+}
+
+// ============================================================
+//  INCUBACIÓN (reproductoras): fertilidad, incubabilidad y nacimiento
+// ============================================================
+let incubacionesLote = [];
+let _incubacionEnEdicion = null;
+
+async function cargarIncubaciones(){
+  const panel = document.getElementById('panelIncubacion');
+  if (!panel) return;
+  const g = loteActual;
+  if (!g || !esStaff() || g.tipo !== 'reproductora'){ panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const { data, error } = await supabaseClient.from('incubaciones').select('*').eq('lote_id', g.id).order('fecha_carga', { ascending: false });
+  if (error){
+    document.getElementById('incubacionLista').innerHTML = funcionNoExiste(error)
+      ? '<div class="sub">Falta activar esta función: ejecuta en Supabase el archivo <b>sql/11_ponedoras_reproductoras.sql</b>.</div>'
+      : `<div class="sub">No se pudo cargar: ${esc(mensajeError(error))}</div>`;
+    document.getElementById('incubacionKpis').innerHTML = '';
+    return;
+  }
+  if (loteActual !== g) return;
+  incubacionesLote = data || [];
+  renderIncubaciones();
+}
+
+function renderIncubaciones(){
+  const g = loteActual;
+  const lista = incubacionesLote;
+  const conResultado = lista.filter(i => i.nacidos != null);
+  const cargados = conResultado.reduce((s, i) => s + i.huevos_cargados, 0);
+  const fertiles = conResultado.filter(i => i.fertiles != null).reduce((s, i) => s + i.fertiles, 0);
+  const cargadosConFertil = conResultado.filter(i => i.fertiles != null).reduce((s, i) => s + i.huevos_cargados, 0);
+  const nacidosConFertil = conResultado.filter(i => i.fertiles != null).reduce((s, i) => s + i.nacidos, 0);
+  const nacidos = conResultado.reduce((s, i) => s + i.nacidos, 0);
+  const pct = (a, b) => b > 0 ? fmtNum(100 * a / b, 1) + ' %' : '—';
+  document.getElementById('incubacionKpis').innerHTML = lista.length ? `
+    <div class="kpi"><div class="label">Fertilidad</div><div class="valor">${pct(fertiles, cargadosConFertil)}</div><div class="delta" style="color:var(--texto-secundario);">fértiles ÷ cargados</div></div>
+    <div class="kpi"><div class="label">Incubabilidad</div><div class="valor">${pct(nacidosConFertil, fertiles)}</div><div class="delta" style="color:var(--texto-secundario);">nacidos ÷ fértiles</div></div>
+    <div class="kpi"><div class="label">Nacimiento</div><div class="valor">${pct(nacidos, cargados)}</div><div class="delta" style="color:var(--texto-secundario);">nacidos ÷ cargados</div></div>
+    <div class="kpi"><div class="label">Pollitos por gallina alojada</div><div class="valor">${g.numInicialH ? fmtNum(nacidos / g.numInicialH, 2) : '—'}</div><div class="delta" style="color:var(--texto-secundario);">${fmtNum(nacidos, 0)} pollitos en total</div></div>` : '';
+  document.getElementById('incubacionLista').innerHTML = lista.length ? `<div class="tabla-scroll"><table>
+    <tr><th>Carga</th><th>Huevos cargados</th><th>Fértiles</th><th>Nacidos</th><th>Fertilidad</th><th>Incubabilidad</th><th>Nacimiento</th><th>Notas</th><th></th></tr>
+    ${lista.map(i => `<tr>
+      <td style="white-space:nowrap;">${fechaCorta(i.fecha_carga)}${i.fecha_nacimiento ? `<div class="sub" style="margin:0;">nació ${fechaCorta(i.fecha_nacimiento)}</div>` : ''}</td>
+      <td>${fmtNum(i.huevos_cargados, 0)}</td>
+      <td>${i.fertiles != null ? fmtNum(i.fertiles, 0) : '—'}</td>
+      <td>${i.nacidos != null ? fmtNum(i.nacidos, 0) : '<span class="semana-badge pendiente">Pendiente</span>'}</td>
+      <td>${i.fertiles != null ? pct(i.fertiles, i.huevos_cargados) : '—'}</td>
+      <td>${i.fertiles != null && i.nacidos != null ? pct(i.nacidos, i.fertiles) : '—'}</td>
+      <td>${i.nacidos != null ? pct(i.nacidos, i.huevos_cargados) : '—'}</td>
+      <td style="font-size:12px;">${esc(i.notas || '')}</td>
+      <td style="white-space:nowrap;">
+        <button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="abrirFormIncubacion(${i.id})">${i.nacidos == null ? 'Completar' : 'Editar'}</button>
+        <button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="eliminarIncubacion(${i.id})">Quitar</button>
+      </td>
+    </tr>`).join('')}
+  </table></div>` : '<div class="sub">Todavía no hay cargas registradas.</div>';
+}
+
+function abrirFormIncubacion(id){
+  if (!esStaff() || !loteActual) return;
+  const inc = id != null ? incubacionesLote.find(i => i.id === id) : null;
+  const cont = document.getElementById('incubacionForm');
+  if (!inc && _incubacionEnEdicion === 'nueva'){ cerrarFormIncubacion(); return; }   // segundo clic: se cierra
+  _incubacionEnEdicion = inc ? inc.id : 'nueva';
+  cont.innerHTML = `<div style="border:1px dashed var(--borde); border-radius:10px; padding:12px 16px; margin:12px 0;">
+    <form onsubmit="event.preventDefault(); guardarIncubacion();">
+      <div class="seccion-titulo">${inc ? 'Resultado de la carga del ' + fechaCorta(inc.fecha_carga) : 'Nueva carga a incubadora'}</div>
+      <div class="fila-campos">
+        <div class="campo"><label>Fecha de carga</label><input type="date" id="incFecha" value="${inc ? esc(inc.fecha_carga) : hoyISO()}" min="${esc(loteActual.fechaIngreso)}" max="${hoyISO()}"></div>
+        <div class="campo"><label>Huevos cargados</label><input type="number" id="incCargados" min="1" step="1" value="${inc ? inc.huevos_cargados : ''}"></div>
+        <div class="campo"><label>Fértiles (miraje) · opcional</label><input type="number" id="incFertiles" min="0" step="1" value="${inc && inc.fertiles != null ? inc.fertiles : ''}"></div>
+      </div>
+      <div class="fila-campos">
+        <div class="campo"><label>Pollitos nacidos · al terminar</label><input type="number" id="incNacidos" min="0" step="1" value="${inc && inc.nacidos != null ? inc.nacidos : ''}"></div>
+        <div class="campo"><label>Fecha de nacimiento</label><input type="date" id="incFechaNac" value="${inc && inc.fecha_nacimiento ? esc(inc.fecha_nacimiento) : ''}" max="${hoyISO()}"></div>
+        <div class="campo"><label>Notas (opcional)</label><input type="text" id="incNotas" value="${inc ? esc(inc.notas || '') : ''}" placeholder="Ej: Incubadora 2"></div>
+      </div>
+      <div class="botones-fila"><button type="submit" id="btnGuardarIncubacion">Guardar</button>
+      <button type="button" class="btn-secundario" onclick="cerrarFormIncubacion()">Cancelar</button></div>
+    </form></div>`;
+}
+
+function cerrarFormIncubacion(){
+  _incubacionEnEdicion = null;
+  const cont = document.getElementById('incubacionForm');
+  if (cont) cont.innerHTML = '';
+}
+
+async function guardarIncubacion(){
+  if (!esStaff() || !loteActual || !_incubacionEnEdicion) return;
+  const entero = id => { const v = document.getElementById(id).value; return v === '' ? null : parseInt(v); };
+  const fila = {
+    fecha_carga: document.getElementById('incFecha').value,
+    huevos_cargados: entero('incCargados'),
+    fertiles: entero('incFertiles'),
+    nacidos: entero('incNacidos'),
+    fecha_nacimiento: document.getElementById('incFechaNac').value || null,
+    notas: document.getElementById('incNotas').value.trim() || null
+  };
+  if (!fila.fecha_carga || !(fila.huevos_cargados > 0)){ mostrarToast('Indica la fecha y los huevos cargados.', 'advertencia'); return; }
+  if (fila.fertiles != null && fila.fertiles > fila.huevos_cargados){ mostrarToast('Los fértiles no pueden ser más que los huevos cargados.', 'advertencia'); return; }
+  if (fila.nacidos != null && fila.nacidos > (fila.fertiles != null ? fila.fertiles : fila.huevos_cargados)){
+    mostrarToast('Los nacidos no pueden ser más que los fértiles (o los cargados).', 'advertencia'); return;
+  }
+  const btn = document.getElementById('btnGuardarIncubacion');
+  btn.disabled = true;
+  const { error } = _incubacionEnEdicion === 'nueva'
+    ? await supabaseClient.from('incubaciones').insert([{ ...fila, lote_id: loteActual.id }])
+    : await supabaseClient.from('incubaciones').update(fila).eq('id', _incubacionEnEdicion);
+  btn.disabled = false;
+  if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error'); return; }
+  mostrarToast('Incubación guardada.', 'exito');
+  cerrarFormIncubacion();
+  await cargarIncubaciones();
+}
+
+async function eliminarIncubacion(id){
+  if (!esStaff() || !confirm('¿Quitar esta carga? Quedará registrado en la bitácora.')) return;
+  const { error } = await supabaseClient.from('incubaciones').delete().eq('id', id);
+  if (error){ mostrarToast('No se pudo quitar: ' + mensajeError(error), 'error'); return; }
+  await cargarIncubaciones();
 }
 
 // ============================================================
@@ -4156,14 +4358,21 @@ async function mostrarDetalleGalpon(id){
       saldoInicial = g.numInicial || 0;
     }
     let saldo = saldoInicial;
-    const mortSerie = [], gramosAveSerie = [], posturaSerie = [], pesoSerie = [], tempMaxSerie = [], humedadSerie = [], aguaSerie = [], uniformidadSerie = [];
+    const mortSerie = [], gramosAveSerie = [], posturaSerie = [], pesoSerie = [], tempMaxSerie = [], humedadSerie = [], aguaSerie = [], uniformidadSerie = [], incubableSerie = [];
     let ultimaRelacion = null;
+    // Hembras vivas (las que ponen): en reproductoras se descuenta solo la mortalidad de hembras
+    let hembras = g.tipo === 'reproductora' ? (g.numInicialH || 0) : saldoInicial;
     dias.forEach(d => {
       if (!d || d.soloVentas){
-        if (d) saldo -= d.salida || 0;
-        [mortSerie, gramosAveSerie, posturaSerie, pesoSerie, tempMaxSerie, humedadSerie, aguaSerie, uniformidadSerie].forEach(sr => sr.push(null));
+        if (d) { saldo -= d.salida || 0; if (g.tipo !== 'reproductora') hembras -= d.salida || 0; }
+        [mortSerie, gramosAveSerie, posturaSerie, pesoSerie, tempMaxSerie, humedadSerie, aguaSerie, uniformidadSerie, incubableSerie].forEach(sr => sr.push(null));
         return;
       }
+      // % de postura gallina-día y % de huevo incubable
+      const huevosDia = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
+      posturaSerie.push(hembras > 0 && huevosDia > 0 ? Math.round(1000 * huevosDia / hembras) / 10 : null);
+      incubableSerie.push(huevosDia > 0 ? Math.round(1000 * (d.huevoFertil || 0) / huevosDia) / 10 : null);
+      hembras -= g.tipo === 'reproductora' ? (d.mortH || 0) : (d.mort || 0) + (d.salida || 0);
       // Agua en ml por ave al día (se calcula con el saldo de aves ANTES de restar la mortalidad del día)
       aguaSerie.push(d.agua != null && saldo > 0 ? Math.round((d.agua * 1000) / saldo) : null);
       uniformidadSerie.push(d.uniformidad != null ? d.uniformidad : null);
@@ -4171,7 +4380,6 @@ async function mostrarDetalleGalpon(id){
       saldo -= (d.mort || 0) + (d.salida||0);
       mortSerie.push(d.mort || 0);
       gramosAveSerie.push(saldo > 0 ? Math.round((d.cons*1000)/saldo) : 0);
-      posturaSerie.push(d.postura||0);
       pesoSerie.push(d.peso != null ? d.peso : null);
       tempMaxSerie.push(d.tempMax != null ? d.tempMax : null);
       humedadSerie.push(d.humedad != null ? d.humedad : null);
@@ -4200,8 +4408,12 @@ async function mostrarDetalleGalpon(id){
       { id:'chartD8', serie:uniformidadSerie, modo:'ultimo', color:'#43A047', label:'Uniformidad (%)', eje:'%' },
     ];
     if (g.tipo === 'ponedora' || g.tipo === 'reproductora'){
-      html += panelGrafica('chartD3','Producción de huevos','Por semana','#7E57C2','Postura');
-      series.push({ id:'chartD3', serie:posturaSerie, modo:'suma', color:'#7E57C2', label:'Postura', eje:'huevos' });
+      html += panelGrafica('chartD3','Postura (% gallina-día)','Huevos del día ÷ gallinas vivas, promedio de la semana — comparado contra la guía','#7E57C2','Postura real (%)','#9E9E9E','Guía');
+      series.push({ id:'chartD3', serie:posturaSerie, modo:'promedio1', color:'#7E57C2', label:'Postura (%)', eje:'%' });
+      if (g.tipo === 'reproductora'){
+        html += panelGrafica('chartD9','Huevo incubable','% de huevos aptos para incubar, promedio de la semana','#5E35B1','Incubable (%)');
+        series.push({ id:'chartD9', serie:incubableSerie, modo:'promedio1', color:'#5E35B1', label:'Incubable (%)', eje:'%' });
+      }
     }
     cont.innerHTML = html;
     window._curvaPropia = null;
@@ -4237,6 +4449,13 @@ async function agregarKpisCostoLote(g, avesVivas, dias){
     const indP = indicadoresProductivos(g);
     if (indP && indP.iep) extra += `<div class="kpi"><div class="label">IEP (índice de eficiencia)</div><div class="valor">${fmtNum(indP.iep, 0)}</div><div class="delta" style="color:var(--texto-secundario);">viabilidad × peso ÷ (edad × conversión)</div></div>`;
   }
+  const post = indicadoresPostura(g);
+  if (post){
+    if (post.hd7 != null) extra += `<div class="kpi"><div class="label">Postura (últimos 7 días)</div><div class="valor">${fmtNum(post.hd7, 1)} %</div><div class="delta" style="color:var(--texto-secundario);">${post.hdPrev7 != null ? 'semana anterior ' + fmtNum(post.hdPrev7, 1) + ' %' : 'gallina-día'}</div></div>`;
+    if (post.haa != null) extra += `<div class="kpi"><div class="label">Huevos por ave alojada</div><div class="valor">${fmtNum(post.haa, 1)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtNum(post.huevosTotales, 0)} huevos en total</div></div>`;
+    if (post.kgDocena != null) extra += `<div class="kpi"><div class="label">Alimento por docena</div><div class="valor">${fmtNum(post.kgDocena, 2)} kg</div>${post.masaHuevo != null ? `<div class="delta" style="color:var(--texto-secundario);">masa de huevo ${fmtNum(post.masaHuevo, 1)} g/ave/día</div>` : ''}</div>`;
+    if (post.pctIncubable != null) extra += `<div class="kpi"><div class="label">Huevo incubable (7 días)</div><div class="valor">${fmtNum(post.pctIncubable, 1)} %</div><div class="delta" style="color:var(--texto-secundario);">${post.relacionMH != null ? fmtNum(post.relacionMH, 1) + ' machos por 100 hembras' : ''}</div></div>`;
+  }
   if (inventarioDisponible && esStaff()){
     const { data, error } = await supabaseClient.from('movimientos_inventario')
       .select('costo_total').eq('lote_id', g.id).eq('tipo', 'consumo');
@@ -4253,7 +4472,10 @@ function agregarSemanal(serie, modo){
   const resultado = [];
   for (let s = 0; s < numSemanas; s++){
     const bloque = serie.slice(s*7, s*7+7);
-    if (modo === 'promedio'){ 
+    if (modo === 'promedio1'){
+      const conDato = bloque.filter(v => v != null);
+      resultado.push(conDato.length ? Math.round(10 * conDato.reduce((a,b)=>a+b,0) / conDato.length) / 10 : null);
+    } else if (modo === 'promedio'){ 
       const conDato = bloque.filter(v => v != null);
       resultado.push(conDato.length ? Math.round(conDato.reduce((a,b)=>a+b,0)/conDato.length) : null); 
     } else if (modo === 'ultimo'){ 
@@ -4294,14 +4516,19 @@ function renderVistaSemanalGeneral(){
   series.forEach(({id, serie, modo, color, label, eje}) => {
     const agregada = agregarSemanal(serie, modo);
     const numSemanas = agregada.length;
-    const labels = agregada.map((_,i) => `Semana ${i+1}`);
+    const off = edadIngresoSem(window._galponDetalleActual);
+    const labels = agregada.map((_,i) => `Semana ${i+1+off}`);
     const datasets = [{ label, data:agregada, backgroundColor:color }];
     
-    if (guia && (id === 'chartD1' || id === 'chartD2' || id === 'chartD4' || id === 'chartD5')){
+    if (guia && (id === 'chartD1' || id === 'chartD2' || id === 'chartD3' || id === 'chartD4' || id === 'chartD5')){
       const guiaSerie = [];
+      // Acumulados de la guía hasta la edad de ingreso (para restar desde ahí)
+      const filaIngreso = off ? guia.semanas[off] : null;
       let previoAcum = 0;
+      if (filaIngreso && id === 'chartD1' && filaIngreso.mortAcumPct != null) previoAcum = (filaIngreso.mortAcumPct / 100) * avesIniciales;
+      if (filaIngreso && id === 'chartD2' && filaIngreso.consumoAcumG != null) previoAcum = filaIngreso.consumoAcumG;
       for (let i = 0; i < numSemanas; i++){
-        const filaGuia = guia.semanas[i+1];
+        const filaGuia = guia.semanas[i+1+off];
         if (id === 'chartD1' && filaGuia && filaGuia.mortAcumPct != null){
           const acumAves = (filaGuia.mortAcumPct / 100) * avesIniciales;
           guiaSerie.push(Math.round(acumAves - previoAcum));
@@ -4313,6 +4540,8 @@ function renderVistaSemanalGeneral(){
           guiaSerie.push(filaGuia.pesoEsperadoG);
         } else if (id === 'chartD5' && filaGuia && filaGuia.tempIdealC != null){
           guiaSerie.push(filaGuia.tempIdealC);
+        } else if (id === 'chartD3' && filaGuia && filaGuia.produccionPct != null){
+          guiaSerie.push(filaGuia.produccionPct);
         } else { 
           guiaSerie.push(null); 
         }
@@ -4334,7 +4563,7 @@ function renderVistaSemanalGeneral(){
     const propia = window._curvaPropia && window._curvaPropia[id];
     if (propia && propia.some(v => v != null)){
       datasets.push({
-        label: 'Tus lotes anteriores (promedio)', data: propia.slice(0, Math.max(numSemanas, 1)), type: 'line',
+        label: 'Tus lotes anteriores (promedio)', data: propia.slice(off, off + Math.max(numSemanas, 1)), type: 'line',
         borderColor: '#00897B', backgroundColor: '#00897B', borderWidth: 2, borderDash: [2, 3], pointRadius: 3, tension: 0.25
       });
     }
@@ -4416,7 +4645,7 @@ function inicializarVistaTactil() {
 
   // 2. Producción: la ponedora solo registra huevo comercial; la reproductora, los cuatro tipos
   const visiblesPorTipo = {
-    ponedora: ['tactilHuevoComercial'],
+    ponedora: ['tactilHuevoComercial', 'tactilHuevoRoto'],
     reproductora: ['tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto']
   };
   ['tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto'].forEach(id => {
@@ -4498,7 +4727,7 @@ function actualizarFechaTactil() {
   document.getElementById('tactilAgua').value = datos.agua || 0;
   pesosMuestraTemp = datos.pesosMuestra ? [...datos.pesosMuestra] : [];
   document.getElementById('tactilPesoMuestra').value = '';
-  const huevos = { tactilHuevoComercial: datos.huevoComercial, tactilHuevoFertil: datos.huevoFertil, tactilHuevoExtra: datos.huevoExtra, tactilHuevoRoto: datos.huevoRoto };
+  const huevos = { tactilHuevoComercial: datos.huevoComercial, tactilHuevoFertil: datos.huevoFertil, tactilHuevoExtra: datos.huevoExtra, tactilHuevoRoto: datos.huevoRoto, tactilPesoHuevo: datos.pesoHuevo };
   Object.keys(huevos).forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = huevos[id] || 0;
@@ -4517,7 +4746,7 @@ function actualizarFechaTactil() {
   if (zonaMedicacion) zonaMedicacion.style.display = yaGuardado ? 'none' : 'block';
 
   const inputs = ['tactilMortH', 'tactilMortM', 'tactilPeso', 'tactilTemp', 'tactilHumedad', 'tactilAgua', 'tactilPesoMuestra',
-                  'tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto'];
+                  'tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto', 'tactilPesoHuevo'];
   inputs.forEach(id => {
     const el = document.getElementById(id);
     if (el) {
@@ -4775,6 +5004,7 @@ function registroLocalDesdeFormulario(datos){
     postura: (r.huevo_comercial || 0) + (r.huevo_fertil || 0) + (r.huevo_extra || 0) + (r.huevo_roto || 0),
     huevoComercial: r.huevo_comercial || 0, huevoFertil: r.huevo_fertil || 0,
     huevoExtra: r.huevo_extra || 0, huevoRoto: r.huevo_roto || 0,
+    pesoHuevo: r.peso_huevo_g || null,
     agua: r.agua_litros,
     pesosMuestra: r.pesos_muestra || [],
     uniformidad: muestra ? muestra.uniformidad : null,
@@ -4798,14 +5028,19 @@ async function guardarTactil() {
   const agua = parseFloat(document.getElementById('tactilAgua')?.value) || null;
   const muestra = calcularMuestra(pesosMuestraTemp);
 
-  let huevoComercial = 0, huevoFertil = 0, huevoExtra = 0, huevoRoto = 0;
+  let huevoComercial = 0, huevoFertil = 0, huevoExtra = 0, huevoRoto = 0, pesoHuevo = null;
   if (g.tipo === 'ponedora' || g.tipo === 'reproductora') {
     huevoComercial = parseInt(document.getElementById('tactilHuevoComercial')?.value) || 0;
+    huevoRoto = parseInt(document.getElementById('tactilHuevoRoto')?.value) || 0;
+    pesoHuevo = parseFloat(document.getElementById('tactilPesoHuevo')?.value) || null;
+    if (pesoHuevo != null && (pesoHuevo < 20 || pesoHuevo > 120)) {
+      mostrarToast('El peso del huevo va en gramos (normalmente entre 45 y 75 g).', 'advertencia');
+      return;
+    }
   }
   if (g.tipo === 'reproductora') {
     huevoFertil = parseInt(document.getElementById('tactilHuevoFertil')?.value) || 0;
     huevoExtra = parseInt(document.getElementById('tactilHuevoExtra')?.value) || 0;
-    huevoRoto = parseInt(document.getElementById('tactilHuevoRoto')?.value) || 0;
   }
 
   if ([mortH, mortM, huevoComercial, huevoFertil, huevoExtra, huevoRoto].some(n => n < 0) || (peso != null && peso < 0) || (agua != null && agua < 0)) {
@@ -4854,7 +5089,8 @@ async function guardarTactil() {
       huevo_comercial: huevoComercial,
       huevo_fertil: huevoFertil,
       huevo_extra: huevoExtra,
-      huevo_roto: huevoRoto
+      huevo_roto: huevoRoto,
+      ...(pesoHuevo ? { peso_huevo_g: pesoHuevo } : {})
     },
     consumos: consumosTactilesTemp.map(c => ({ producto_id: c.producto_id, nombre: c.nombre, cantidad: c.cantidad, sacos: c.sacos ?? null, kg_por_saco: c.kg_por_saco ?? null })),
     medicinas: medicinasTactilesTemp.map(m => ({ producto_id: m.producto_id, nombre: m.nombre, cantidad: m.cantidad }))
@@ -5136,6 +5372,7 @@ async function cargarDatosDesdeNube() {
       numInicial: (l.aves_iniciales_h || 0) + (l.aves_iniciales_m || 0),
       fechaIngreso: l.fecha_ingreso,
       sexo: l.sexo || null,
+      edadIngresoSemanas: Number(l.edad_ingreso_semanas) || 0,
       finalizado: l.finalizado,
       semana: calcularSemanaDesdeIngreso(l.fecha_ingreso) + 1,
       semanaFinal: l.semana_final
@@ -5260,6 +5497,10 @@ Object.assign(window, {
   guardarEconomia,
   eliminarCosto,
   anularVenta,
+  abrirFormIncubacion,
+  cerrarFormIncubacion,
+  guardarIncubacion,
+  eliminarIncubacion,
   abrirFormMovimiento,
   cerrarFormMovimiento,
   agregarLineaMovimiento,

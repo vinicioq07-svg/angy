@@ -224,6 +224,7 @@
             <input type="text" id="nlGalpon" disabled>
           </div>
           <div class="campo"><label>Fecha de ingreso / nacimiento</label><input type="date" id="nlFecha"></div>
+          <div class="campo" id="campoEdadIngreso" style="display:none;"><label>Edad al ingreso (semanas)</label><input type="number" id="nlEdadIngreso" min="0" max="120" step="1" value="0" placeholder="0 = pollita de un día"></div>
         </div>
 
         <div class="campo">
@@ -725,8 +726,12 @@
     <input type="number" id="tactilHuevoExtra" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
   </div>
   <div class="fila-tactil">
-    <div class="label-tactil">HUEVO ROTO</div>
+    <div class="label-tactil">HUEVO ROTO / SUCIO</div>
     <input type="number" id="tactilHuevoRoto" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  </div>
+  <div class="fila-tactil">
+    <div class="label-tactil">PESO PROMEDIO DEL HUEVO (G) · opcional</div>
+    <input type="number" id="tactilPesoHuevo" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
   </div>
 </div>
 
@@ -814,6 +819,17 @@
         <div id="economiaKpis" class="kpis"></div>
         <div id="economiaForm"></div>
         <div id="economiaDetalle"></div>
+      </div>
+
+      <div class="panel" id="panelIncubacion" style="display:none;">
+        <div class="panel-header-con-boton">
+          <h3>Incubación</h3>
+          <button onclick="abrirFormIncubacion()">+ Registrar carga</button>
+        </div>
+        <div class="sub">Cada carga de huevo fértil a la incubadora. Al nacimiento, completa los fértiles (miraje) y los pollitos nacidos: la app calcula fertilidad, incubabilidad y nacimiento.</div>
+        <div id="incubacionKpis" class="kpis"></div>
+        <div id="incubacionForm"></div>
+        <div id="incubacionLista"></div>
       </div>
 
       <div class="panel" id="panelFinalizarSimple">
