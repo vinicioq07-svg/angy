@@ -1,0 +1,116 @@
+// ============================================================
+//  ANGY — ACCESO A DATOS Y ENVÍO DE NOTIFICACIONES (solo en el servidor)
+//  Variables de entorno en Vercel: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+//  VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, CRON_SECRET
+// ============================================================
+const { createClient } = require('@supabase/supabase-js');
+const webpush = require('web-push');
+const { sumarDias } = require('./avisos');
+
+function faltanVariables() {
+  return ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'].filter(k => !process.env[k]);
+}
+
+function clienteAdmin() {
+  return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+function configurarPush() {
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:avisos@angy.app', process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+}
+
+// Usuario que hace la petición (a partir de su sesión) y su perfil
+async function usuarioDeLaPeticion(db, req) {
+  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!token) return null;
+  const { data, error } = await db.auth.getUser(token);
+  if (error || !data || !data.user) return null;
+  const email = String(data.user.email || '').toLowerCase();
+  const { data: perfiles } = await db.from('usuarios').select('id, email, nombre, rol').ilike('email', email).limit(1);
+  const perfil = (perfiles || []).find(p => String(p.email).toLowerCase() === email);
+  return perfil ? { ...perfil, email } : null;
+}
+
+// Carga lo necesario para decidir los avisos (lotes vigentes, últimos 30 días de registros, inventario)
+async function cargarContexto(db, hoy, soloLoteId) {
+  const desde = sumarDias(hoy, -30);
+  let qLotes = db.from('lotes').select('*, razas(nombre, tipo_crianza, plan_manejo)');
+  qLotes = soloLoteId != null ? qLotes.eq('id', soloLoteId) : qLotes.eq('finalizado', false);
+  const [lotes, galpones, usuarios, asignaciones] = await Promise.all([
+    qLotes, db.from('galpones').select('id, nombre, granja_id'),
+    db.from('usuarios').select('id, email, nombre, rol'), db.from('usuario_galpones').select('usuario_id, galpon_id')
+  ]);
+  for (const r of [lotes, galpones, usuarios, asignaciones]) if (r.error) throw r.error;
+  const ids = lotes.data.map(l => l.id);
+  let registros = [], medicinas = [];
+  if (ids.length) {
+    const regs = await db.from('registros_diarios')
+      .select('id, lote_id, fecha, mortalidad_h, mortalidad_m, salida_venta, peso_promedio_g, solo_ventas')
+      .in('lote_id', ids).gte('fecha', desde);
+    if (regs.error) throw regs.error;
+    registros = regs.data;
+    const regIds = registros.map(r => r.id);
+    if (regIds.length) {
+      const meds = await db.from('medicinas_aplicadas').select('registro_id, productos(nombre)').in('registro_id', regIds);
+      if (!meds.error) medicinas = meds.data.map(m => {
+        const r = registros.find(x => x.id === m.registro_id);
+        return { lote_id: r.lote_id, fecha: r.fecha, nombre: m.productos ? m.productos.nombre : '' };
+      });
+    }
+  }
+  // Configuración de avisos y preferencias de cada usuario (si las tablas existen)
+  const [config, preferencias] = await Promise.all([
+    db.from('config_avisos').select('*'), db.from('preferencias_avisos').select('*')
+  ]);
+  // Inventario (si existe)
+  const [existencias, bodegas, productos, movimientos] = await Promise.all([
+    db.from('existencias').select('*'), db.from('bodegas').select('*'),
+    db.from('productos').select('id, nombre, categoria'),
+    db.from('movimientos_inventario').select('bodega_id, producto_id, cantidad_kg, tipo, fecha').eq('tipo', 'consumo').gte('fecha', sumarDias(hoy, -7))
+  ]);
+  return {
+    lotes: lotes.data, galpones: galpones.data, registros, medicinas,
+    usuarios: usuarios.data.map(u => ({ ...u, galpones: asignaciones.data.filter(a => a.usuario_id === u.id).map(a => a.galpon_id) })),
+    existencias: existencias.error ? [] : existencias.data, bodegas: bodegas.error ? [] : bodegas.data,
+    productos: productos.error ? [] : productos.data, movimientos: movimientos.error ? [] : movimientos.data,
+    config: config.error ? [] : config.data, preferencias: preferencias.error ? [] : preferencias.data
+  };
+}
+
+// Registra un aviso para no repetirlo; devuelve false si ya se había enviado
+async function marcarAviso(db, clave) {
+  const { error } = await db.from('avisos_enviados').insert([{ clave }]);
+  if (error) {
+    if (String(error.code) === '23505' || /duplicate key/i.test(error.message || '')) return false;
+    throw error;
+  }
+  return true;
+}
+
+// Envía una notificación a todos los celulares suscritos de esos correos.
+// Las suscripciones vencidas (el celular ya no existe o se desinstaló) se eliminan.
+async function enviarA(db, emails, mensaje) {
+  const lista = [...new Set(emails.map(e => String(e).toLowerCase()))];
+  if (!lista.length) return { enviados: 0, eliminados: 0 };
+  const { data: subs, error } = await db.from('push_suscripciones').select('*');
+  if (error) throw error;
+  const destino = subs.filter(s => lista.includes(String(s.usuario_email).toLowerCase()));
+  let enviados = 0, eliminados = 0;
+  await Promise.all(destino.map(async s => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        JSON.stringify({ titulo: mensaje.titulo, cuerpo: mensaje.cuerpo, url: mensaje.url || '/' }), { TTL: 12 * 3600 });
+      enviados++;
+    } catch (e) {
+      if (e && (e.statusCode === 404 || e.statusCode === 410)) {
+        await db.from('push_suscripciones').delete().eq('id', s.id);
+        eliminados++;
+      } else {
+        console.error('Error enviando aviso', s.usuario_email, e && e.statusCode, e && e.body);
+      }
+    }
+  }));
+  return { enviados, eliminados };
+}
+
+module.exports = { faltanVariables, clienteAdmin, configurarPush, usuarioDeLaPeticion, cargarContexto, marcarAviso, enviarA };
