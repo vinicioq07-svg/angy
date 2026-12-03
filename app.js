@@ -5227,6 +5227,7 @@ function abrirPanelAvisos(){
     ${hayObligatorio ? '<div class="rol-nota">Los avisos marcados como obligatorios los definió el administrador porque son parte de tu trabajo diario.</div>' : ''}
     <div class="modal-actions">
       <button class="btn-secundario" onclick="desactivarAvisosDesdePanel(${hayObligatorio})">Desactivar en este celular</button>
+      <button class="btn-secundario" onclick="probarAvisoDesdePanel()">Enviar aviso de prueba</button>
       <button onclick="guardarPreferenciasAvisos()">Guardar</button>
     </div>`;
   document.getElementById('modalEdicion').classList.add('active');
@@ -5328,16 +5329,36 @@ async function activarAvisos(){
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveAUint8(VAPID_PUBLIC_KEY) });
     await guardarSuscripcion(sub);
     // Notificación de prueba
-    const token = await tokenSesion();
-    const r = await fetch('/api/probar-aviso', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+    const r = await enviarAvisoPrueba();
     if (r.status === 503) mostrarToast('Avisos activados en este celular. Falta configurar el envío en Vercel (ver INSTRUCCIONES).', 'advertencia', 8000);
-    else if (!r.ok) mostrarToast('Avisos activados, pero la notificación de prueba falló. Se reintentará con el próximo aviso.', 'advertencia', 7000);
+    else if (!r.ok) mostrarToast('Avisos activados, pero la notificación de prueba falló: ' + r.motivo, 'advertencia', 12000);
     else mostrarToast('¡Avisos activados! Te llegó una notificación de prueba.', 'exito');
   } catch (e) {
     console.error(e);
     mostrarToast('No se pudieron activar los avisos: ' + mensajeError(e), 'error', 7000);
   }
   actualizarBotonAvisos();
+}
+
+// Pide al servidor una notificación de prueba; devuelve { ok, status, motivo }
+async function enviarAvisoPrueba(){
+  try {
+    const token = await tokenSesion();
+    const r = await fetch('/api/probar-aviso', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+    let cuerpo = {};
+    try { cuerpo = await r.json(); } catch (e) {}
+    return { ok: r.ok, status: r.status, motivo: cuerpo.error || ('error ' + r.status) };
+  } catch (e) {
+    return { ok: false, status: 0, motivo: 'sin conexión con el servidor' };
+  }
+}
+
+async function probarAvisoDesdePanel(){
+  const sub = await suscripcionActual();
+  if (sub) { try { await guardarSuscripcion(sub); } catch (e) {} }
+  const r = await enviarAvisoPrueba();
+  if (r.ok) mostrarToast('Aviso de prueba enviado. Debe llegarte en unos segundos.', 'exito');
+  else mostrarToast('No se pudo enviar el aviso de prueba: ' + r.motivo, 'error', 12000);
 }
 
 // Quita la suscripción de este equipo (al desactivar o al cerrar sesión)
@@ -5688,7 +5709,7 @@ window.addEventListener('online', () => {
 });
 
 // Exponer las funciones que usa el HTML
-Object.assign(window, {
+Object.assign(window, { probarAvisoDesdePanel,
   mostrarTab,
   volverAGalpones,
   volverAResumenDashboard,

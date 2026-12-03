@@ -7,16 +7,21 @@ const { createClient } = require('@supabase/supabase-js');
 const webpush = require('web-push');
 const { sumarDias } = require('./avisos');
 
+// Valor de una variable de entorno sin espacios ni saltos de línea accidentales
+const env = k => String(process.env[k] || '').trim();
+
 function faltanVariables() {
-  return ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'].filter(k => !process.env[k]);
+  return ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'].filter(k => !env(k));
 }
 
 function clienteAdmin() {
-  return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  return createClient(env('SUPABASE_URL').replace(/\/+$/, ''), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 function configurarPush() {
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:avisos@angy.app', process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+  let sujeto = env('VAPID_SUBJECT') || 'mailto:avisos@angy.app';
+  if (!/^(mailto:|https:)/i.test(sujeto)) sujeto = 'mailto:' + sujeto.replace(/^mailto:?/i, '');
+  webpush.setVapidDetails(sujeto, env('VAPID_PUBLIC_KEY'), env('VAPID_PRIVATE_KEY'));
 }
 
 // Usuario que hace la petición (a partir de su sesión) y su perfil
@@ -95,7 +100,7 @@ async function enviarA(db, emails, mensaje) {
   const { data: subs, error } = await db.from('push_suscripciones').select('*');
   if (error) throw error;
   const destino = subs.filter(s => lista.includes(String(s.usuario_email).toLowerCase()));
-  let enviados = 0, eliminados = 0;
+  let enviados = 0, eliminados = 0, ultimoError = '';
   await Promise.all(destino.map(async s => {
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
@@ -107,10 +112,11 @@ async function enviarA(db, emails, mensaje) {
         eliminados++;
       } else {
         console.error('Error enviando aviso', s.usuario_email, e && e.statusCode, e && e.body);
+        ultimoError = 'El servicio de notificaciones respondió ' + ((e && e.statusCode) || '') + ': ' + ((e && (e.body || e.message)) || '');
       }
     }
   }));
-  return { enviados, eliminados };
+  return ultimoError ? { enviados, eliminados, error: ultimoError } : { enviados, eliminados };
 }
 
 module.exports = { faltanVariables, clienteAdmin, configurarPush, usuarioDeLaPeticion, cargarContexto, marcarAviso, enviarA };
