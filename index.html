@@ -14,10 +14,11 @@
   <!-- Fuentes -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600;700&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   
   <!-- Estilos -->
   <link rel="stylesheet" href="estilos.css">
+  <link rel="stylesheet" href="tema.css">
   
   <!-- Librerías -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -28,7 +29,7 @@
 <div id="pantallaLogin" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: var(--azul-muy-claro); width: 100vw; position: fixed; top: 0; left: 0; z-index: 9999;">
   
   <div style="background: var(--blanco); padding: 40px; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); width: 100%; max-width: 400px; text-align: center;">
-    <img src="logo.png" alt="Angy" style="width: 60px; margin-bottom: 15px;">
+    <div class="logo-animado" id="logoLogin"><img src="logo-cuerpo.png" alt="Angy"><img class="cabeza" src="logo-cabeza.png" alt=""></div>
     <h2 style="font-family: 'Fraunces', serif; color: var(--azul-profundo); margin-bottom: 5px;">Bienvenido a Angy</h2>
     <p style="color: var(--texto-secundario); font-size: 14px; margin-bottom: 25px;">Ingresa tus credenciales para continuar</p>
 
@@ -54,7 +55,7 @@
 <!-- SIDEBAR ESCRITORIO -->
 <aside class="sidebar" id="sidebarEscritorio">
   <div class="brand">
-    <img src="logo.png" alt="Angy" class="logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+    <img src="logo-angy.png" alt="Angy" class="logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
     <span class="logo-dot" style="display:none;"></span>
     <span class="brand-texto">Angy</span>
   </div>
@@ -141,7 +142,7 @@
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
     <div class="topbar-controles">
         <button id="btnAvisos" onclick="activarAvisos()" style="display:none; background: var(--azul-claro); color: var(--azul-profundo); padding: 6px 12px; font-size: 12px; border-radius: 6px; border: none; cursor: pointer;">🔔 Activar avisos</button>
-        <button onclick="cerrarSesion()" style="background: #E53935; color: white; padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: none; cursor: pointer;">
+        <button id="btnCerrarSesion" onclick="cerrarSesion()" style="background: #E53935; color: white; padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: none; cursor: pointer;">
           Cerrar Sesión
         </button>
     </div>

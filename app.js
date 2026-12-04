@@ -5572,6 +5572,7 @@ async function iniciarSesion() {
   const textoOriginal = btn.textContent;
   btn.textContent = 'Verificando...';
   btn.disabled = true;
+  animarLogoLogin(true);
 
   try {
     const { error: authError } = await supabaseClient.auth.signInWithPassword({ email, password });
@@ -5599,7 +5600,14 @@ async function iniciarSesion() {
   } finally {
     btn.textContent = textoOriginal;
     btn.disabled = false;
+    if (document.getElementById('formLogin').style.display !== 'none') animarLogoLogin(false);
   }
+}
+
+// El ave del logo picotea mientras se espera el acceso
+function animarLogoLogin(activo){
+  const logo = document.getElementById('logoLogin');
+  if (logo) logo.classList.toggle('picoteando', !!activo);
 }
 
 // Mientras se cargan los datos, la pantalla de acceso muestra "Cargando..." en lugar del formulario
@@ -5607,6 +5615,7 @@ function mostrarCargandoLogin(cargando){
   document.getElementById('pantallaLogin').style.display = 'flex';
   document.getElementById('formLogin').style.display = cargando ? 'none' : 'block';
   document.getElementById('cargandoLogin').style.display = cargando ? 'block' : 'none';
+  animarLogoLogin(cargando);
 }
 
 async function completarLogin(rol, email) {

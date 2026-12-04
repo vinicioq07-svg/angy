@@ -1,0 +1,326 @@
+/* ============================================================
+   ANGY — TEMA VISUAL "CAMPO MODERNO"
+   Se carga después de estilos.css. Si se quita este archivo,
+   la app vuelve exactamente al aspecto anterior.
+   ============================================================ */
+
+:root{
+  /* Marca (del logo) */
+  --azul-profundo: #0B3D6B;
+  --azul-principal: #1766C2;
+  --azul-medio: #4A90E2;
+  --azul-claro: #E8F1FB;
+  --azul-muy-claro: #F4F6F9;      /* fondo general, gris muy suave */
+
+  /* Acento cálido: yema de huevo */
+  --acento: #F2A516;
+  --acento-suave: #FFF6E0;
+
+  /* Textos */
+  --texto: #14243A;
+  --texto-secundario: #64748B;
+  --borde: #E3E8EF;
+
+  /* Estados */
+  --rojo: #D93636;
+  --rojo-suave: #FDECEC;
+  --amarillo: #D97A06;
+  --amarillo-suave: #FFF4E2;
+  --verde: #2E8B57;
+  --verde-suave: #E7F5EE;
+
+  --sombra: rgba(16, 24, 40, 0.06);
+  --radio: 16px;
+}
+
+body{
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: var(--azul-muy-claro);
+  font-feature-settings: 'tnum' 1, 'cv11' 1;   /* números del mismo ancho: tablas alineadas */
+}
+h1, h2, h3, h4,
+.kpi .valor, .semana-titulo, .header-tactil h2{
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  letter-spacing: -0.01em;
+}
+h2{ font-weight: 800; color: var(--texto); }
+.panel h3{ font-size: 16px; font-weight: 700; color: var(--texto); }
+.panel .sub{ color: var(--texto-secundario); }
+
+/* ---------- Barra lateral ---------- */
+.sidebar{
+  background: linear-gradient(180deg, #0B3D6B 0%, #082E52 100%);
+  padding: 22px 12px;
+}
+.sidebar .brand{ padding: 0 10px 18px; }
+.sidebar .brand .brand-texto{ font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 800; letter-spacing: -0.02em; }
+.nav-item{
+  border-left: none;
+  border-radius: 10px;
+  margin: 2px 0;
+  padding: 11px 14px;
+  font-weight: 500;
+}
+.nav-item:hover{ background: rgba(255, 255, 255, 0.07); color: #fff; }
+.nav-item.active{
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--acento);
+}
+.nav-item.active svg{ color: var(--acento); stroke: var(--acento); }
+
+/* ---------- Barra superior ---------- */
+.topbar{ margin-bottom: 22px; }
+.topbar .empresa{ color: var(--texto-secundario); font-size: 13px; margin-top: 4px; }
+#contenedorGranja h2, #contenedorGranja select{
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  color: var(--texto);
+}
+#contenedorGranja select{
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+  background-color: #fff;
+  padding: 8px 36px 8px 14px;
+  box-shadow: 0 1px 2px var(--sombra);
+}
+#btnCerrarSesion{
+  background: #fff !important;
+  color: var(--texto-secundario) !important;
+  border: 1px solid var(--borde) !important;
+  border-radius: 10px !important;
+  padding: 8px 14px !important;
+  font-size: 13px !important;
+  font-weight: 500;
+}
+#btnCerrarSesion:hover{ color: var(--rojo) !important; border-color: var(--rojo) !important; }
+#btnAvisos{
+  background: var(--acento-suave) !important;
+  color: #8A5A00 !important;
+  border-radius: 10px !important;
+  padding: 8px 14px !important;
+  font-size: 13px !important;
+  font-weight: 600;
+}
+
+/* ---------- Paneles y tarjetas ---------- */
+.panel{
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  box-shadow: 0 1px 2px var(--sombra), 0 4px 14px rgba(16, 24, 40, 0.03);
+  padding: 22px 24px;
+}
+.kpi{
+  border-radius: 14px;
+  border: 1px solid var(--borde);
+  box-shadow: none;
+  background: linear-gradient(180deg, #FFFFFF 0%, #FAFBFD 100%);
+  position: relative;
+  overflow: hidden;
+}
+.kpi::before{
+  content: '';
+  position: absolute; left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--azul-principal);
+  opacity: 0.85;
+}
+.kpi .label{ text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; font-weight: 600; color: var(--texto-secundario); }
+.kpi .valor{ font-weight: 800; color: var(--texto); }
+
+.card-galpon{
+  border-radius: 14px;
+  border: 1px solid var(--borde);
+  box-shadow: 0 1px 2px var(--sombra);
+  position: relative;
+  overflow: hidden;
+}
+.card-galpon:hover{ box-shadow: 0 8px 24px rgba(16, 24, 40, 0.08); transform: translateY(-1px); }
+.card-galpon h4{ font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 700; color: var(--texto); }
+.card-galpon.card-boton{ box-shadow: 0 2px 6px rgba(16, 24, 40, 0.06), 0 8px 20px rgba(11, 61, 107, 0.08); }
+
+.pill{ border-radius: 999px; font-weight: 600; letter-spacing: 0.01em; }
+.badge-alerta{ border-radius: 999px; }
+
+/* ---------- Botones ---------- */
+button{
+  border-radius: 10px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  box-shadow: 0 1px 2px rgba(23, 102, 194, 0.25);
+}
+button:hover{ filter: brightness(1.05); }
+.btn-secundario{
+  background: var(--azul-claro);
+  color: var(--azul-principal);
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+.btn-secundario:hover{ background: #DCEAFA; }
+.btn-peligro{ box-shadow: 0 1px 2px rgba(217, 54, 54, 0.3); }
+
+/* ---------- Pestañas tipo "control segmentado" ---------- */
+#selectorLote, #selectorInventario, #selectorConfig{
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin-bottom: 16px;
+}
+.selector-pestanas{
+  display: inline-flex !important;
+  gap: 4px !important;
+  padding: 4px;
+  background: #E9EDF3;
+  border-radius: 12px;
+  max-width: 100%;
+}
+.selector-pestanas button{
+  background: transparent;
+  color: var(--texto-secundario);
+  border: none;
+  box-shadow: none;
+  border-radius: 9px;
+  padding: 8px 16px;
+  min-height: 36px;
+  font-weight: 600;
+}
+.selector-pestanas button:not(.btn-secundario){
+  background: #fff;
+  color: var(--texto);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12);
+}
+.selector-pestanas button.btn-secundario:hover{ color: var(--texto); background: rgba(255, 255, 255, 0.5); }
+
+/* ---------- Formularios ---------- */
+input, select, textarea{
+  border: 1px solid #D5DCE5;
+  border-radius: 10px;
+}
+input:focus, select:focus, textarea:focus{
+  border-color: var(--azul-principal);
+  box-shadow: 0 0 0 3px rgba(23, 102, 194, 0.15);
+  outline: none;
+}
+label{ font-weight: 500; color: var(--texto); }
+
+/* ---------- Tablas ---------- */
+th{
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--texto-secundario);
+  border-bottom: 1px solid var(--borde);
+  background: #FAFBFC;
+}
+td{ border-bottom: 1px solid #EEF1F5; }
+tr:hover td{ background: #FAFBFD; }
+
+/* ---------- Semanas del lote ---------- */
+.semana-item{ border-radius: 12px; border: 1px solid var(--borde); box-shadow: none; }
+.semana-item:hover{ box-shadow: 0 4px 14px rgba(16, 24, 40, 0.06); }
+.semana-titulo{ font-weight: 700; color: var(--texto); }
+.semana-badge{ border-radius: 999px; font-weight: 600; }
+.totales-footer{ border-radius: 12px; background: var(--azul-claro); }
+
+/* ---------- Avisos dentro de la app ---------- */
+.rol-nota{ border-radius: 12px; border-style: solid; border-color: #DDE7F3; }
+.toast{ border-radius: 12px; box-shadow: 0 10px 30px rgba(16, 24, 40, 0.15); }
+.modal-content{ border-radius: 18px; }
+
+/* ---------- Navegación inferior (celular) ---------- */
+.bottom-nav{ border-top: 1px solid var(--borde); box-shadow: 0 -4px 20px rgba(16, 24, 40, 0.06); }
+.bottom-nav .nav-item{ border-radius: 0; box-shadow: none; background: none; margin: 0; }
+.bottom-nav .nav-item.active{ color: var(--azul-principal); background: none; box-shadow: none; }
+.bottom-nav .nav-item.active svg{
+  color: var(--azul-principal); stroke: var(--azul-principal);
+  background: var(--azul-claro);
+  border-radius: 999px;
+  padding: 3px 14px;
+  width: 50px; height: 28px;
+}
+
+/* ============================================================
+   VISTA DEL GALPONERO
+   ============================================================ */
+.vista-tactil{
+  border-radius: 20px;
+  box-shadow: 0 2px 6px rgba(16, 24, 40, 0.04), 0 16px 40px rgba(16, 24, 40, 0.06);
+}
+.selector-fecha{
+  background: #F1F4F8;
+  border: none;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-weight: 600;
+  color: var(--texto);
+}
+.selector-fecha button{ color: var(--azul-principal); box-shadow: none; font-size: 18px; }
+.info-lote-tactil strong{ font-weight: 700; }
+
+/* Pestañas del galponero: control segmentado grande */
+.tabs-tactil.sub-tabs{
+  background: #E9EDF3;
+  border-radius: 14px;
+  padding: 4px;
+  gap: 4px;
+  scrollbar-width: none;
+}
+.tabs-tactil.sub-tabs::-webkit-scrollbar{ display: none; }
+.tab-tactil{
+  border: none;
+  border-radius: 11px;
+  color: var(--texto-secundario);
+  font-weight: 600;
+  box-shadow: none;
+  background: transparent;
+}
+.tab-tactil.active{
+  background: #fff;
+  color: var(--texto);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14);
+}
+
+.fila-tactil{ background: #F6F8FB !important; border-radius: 14px !important; }
+.label-tactil{ letter-spacing: 0.02em; }
+.input-grande-tactil{
+  border: 1.5px solid #CBD6E3;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--texto);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+}
+.input-grande-tactil:focus{ border-color: var(--azul-principal); box-shadow: 0 0 0 4px rgba(23, 102, 194, 0.15); }
+
+.acciones-tactil{ gap: 12px; }
+.btn-guardar-tactil{
+  background: var(--verde);
+  border-radius: 14px;
+  box-shadow: 0 4px 12px rgba(46, 139, 87, 0.3);
+  max-width: none;
+}
+.btn-cancelar-tactil{
+  background: #fff !important;
+  color: var(--texto-secundario) !important;
+  border: 1px solid var(--borde) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+}
+
+/* ---------- Pantalla de ingreso ---------- */
+#pantallaLogin{
+  background:
+    radial-gradient(circle at 15% 20%, rgba(242, 165, 22, 0.12), transparent 40%),
+    radial-gradient(circle at 85% 80%, rgba(23, 102, 194, 0.14), transparent 45%),
+    #F4F6F9 !important;
+}
+#pantallaLogin > div{ border-radius: 22px !important; box-shadow: 0 20px 50px rgba(11, 61, 107, 0.12) !important; }
+#pantallaLogin h2{ font-family: 'Plus Jakarta Sans', sans-serif !important; font-weight: 800; color: var(--texto) !important; }
+#pantallaLogin input{ border-radius: 12px !important; }
+#pantallaLogin button[type=submit]{ border-radius: 12px !important; box-shadow: 0 6px 16px rgba(23, 102, 194, 0.3) !important; }
+#selectorGranja{ font-family: 'Plus Jakarta Sans', sans-serif !important; font-weight: 800 !important; color: var(--texto) !important; }
+select.input-grande-tactil{ font-family: 'Inter', sans-serif; font-size: 16px !important; font-weight: 500; text-align: left; }
+body.modo-galponero .aviso-scroll-movil{ display: none; }
+.sidebar .brand .logo-img{ background: #fff; border-radius: 10px; padding: 4px; width: 36px; height: 36px; }

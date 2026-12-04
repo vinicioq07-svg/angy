@@ -2093,3 +2093,22 @@ details.plegable > summary .solo-cerrado{ color: var(--texto-secundario); overfl
 }
 #tareaOtros .label-tactil{ flex: 1; min-width: 0; padding-left: 0; font-size: 13px; }
 #tareaOtros .input-grande-tactil{ flex: 0 0 110px; width: 110px; height: 48px; font-size: 20px; }
+
+/* ============================================================
+   LOGO ANIMADO DEL INGRESO: el ave picotea dos veces (0,5 s) y espera 1,5 s
+   ============================================================ */
+.logo-animado{ position: relative; width: 76px; height: 76px; margin: 0 auto 14px; }
+.logo-animado img{ position: absolute; inset: 0; width: 100%; height: 100%; }
+.logo-animado .cabeza{ transform-origin: 56.9% 41%; }
+.logo-animado.picoteando .cabeza{ animation: picoteo 2s ease-in-out infinite; }
+@keyframes picoteo{
+  0%     { transform: rotate(0deg); }
+  6.25%  { transform: rotate(30deg); }
+  12.5%  { transform: rotate(0deg); }
+  18.75% { transform: rotate(30deg); }
+  25%    { transform: rotate(0deg); }
+  100%   { transform: rotate(0deg); }
+}
+@media (prefers-reduced-motion: reduce){
+  .logo-animado.picoteando .cabeza{ animation: none; }
+}
