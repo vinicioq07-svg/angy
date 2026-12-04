@@ -324,3 +324,14 @@ tr:hover td{ background: #FAFBFD; }
 select.input-grande-tactil{ font-family: 'Inter', sans-serif; font-size: 16px !important; font-weight: 500; text-align: left; }
 body.modo-galponero .aviso-scroll-movil{ display: none; }
 .sidebar .brand .logo-img{ background: #fff; border-radius: 10px; padding: 4px; width: 36px; height: 36px; }
+#btnClave{
+  background: #fff !important;
+  color: var(--texto-secundario) !important;
+  border: 1px solid var(--borde) !important;
+  border-radius: 10px !important;
+  padding: 8px 12px !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  box-shadow: none;
+}
+@media (max-width: 600px){ #btnClave .txt-boton{ display: none; } }

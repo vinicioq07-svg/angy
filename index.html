@@ -142,6 +142,7 @@
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
     <div class="topbar-controles">
         <button id="btnAvisos" onclick="activarAvisos()" style="display:none; background: var(--azul-claro); color: var(--azul-profundo); padding: 6px 12px; font-size: 12px; border-radius: 6px; border: none; cursor: pointer;">🔔 Activar avisos</button>
+        <button id="btnClave" onclick="abrirCambiarClave(false)" title="Cambiar mi contraseña" style="background: transparent; color: var(--texto-secundario); padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: 1px solid var(--borde); cursor: pointer;">🔑<span class="txt-boton"> Contraseña</span></button>
         <button id="btnCerrarSesion" onclick="cerrarSesion()" style="background: #E53935; color: white; padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: none; cursor: pointer;">
           Cerrar Sesión
         </button>
@@ -414,7 +415,7 @@
       <form onsubmit="event.preventDefault(); guardarUsuario();">
         <div class="fila-campos">
           <div class="campo"><label>Nombre</label><input type="text" id="uNombre" placeholder="Ej: Juan Pérez"></div>
-          <div class="campo"><label>Correo (el mismo de su cuenta de acceso)</label><input type="email" id="uEmail" placeholder="ejemplo@correo.com"></div>
+          <div class="campo"><label>Correo (con el que entrará a Angy)</label><input type="email" id="uEmail" placeholder="ejemplo@correo.com"></div>
           <div class="campo"><label>Rol</label>
             <select id="uRol" onchange="actualizarCamposUsuario()">
               <option value="admin">Administrador</option>
@@ -432,8 +433,17 @@
           <div class="sub" style="margin:0 0 4px;">Si no marcas ninguna, verá todas las granjas.</div>
           <div id="uGranjas"></div>
         </div>
+        <div class="campo" id="campoClaveUsuario">
+          <label>Contraseña temporal (para su primer ingreso)</label>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input type="text" id="uClave" autocomplete="off" placeholder="Mínimo 8, con letras y números">
+            <button type="button" class="btn-secundario" onclick="generarClaveTemporal()">Generar</button>
+          </div>
+          <div class="sub" style="margin-top:4px;">Al entrar por primera vez, Angy le pedirá crear su propia contraseña.</div>
+        </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button type="submit">Guardar usuario</button>
+          <button type="button" class="btn-secundario" id="btnRestablecerClave" style="display:none;" onclick="restablecerClaveUsuario()">🔑 Nueva contraseña temporal</button>
           <button type="button" class="btn-secundario" onclick="document.getElementById('panelNuevoUsuario').style.display='none'">Cancelar</button>
           <button type="button" class="btn-peligro" id="btnQuitarAcceso" style="display:none;" onclick="quitarAccesoUsuario()">Quitar acceso</button>
         </div>

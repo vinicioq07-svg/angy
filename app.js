@@ -2105,6 +2105,7 @@ function renderModalBody(g, esPonedora, badgePeso, datosExistentes) {
 }
 
 function cerrarModal() {
+  if (_claveObligatoria) return;   // primero debe crear su contraseña
   document.getElementById('modalEdicion').classList.remove('active');
   _medicinasEditando = [];
   _valoresEditando = {};
@@ -2698,6 +2699,9 @@ function toggleFormNuevoUsuario(id){
   rol.value = usuario ? usuario.rol : 'galponero';
   rol.disabled = !!esYoMismo;   // nadie se quita a sí mismo el rol de administrador
   document.getElementById('btnQuitarAcceso').style.display = usuario && !esYoMismo ? 'inline-flex' : 'none';
+  document.getElementById('btnRestablecerClave').style.display = usuario && !esYoMismo ? 'inline-flex' : 'none';
+  document.getElementById('campoClaveUsuario').style.display = usuario ? 'none' : 'block';
+  document.getElementById('uClave').value = usuario ? '' : generarClave();
   actualizarCamposUsuario(usuario ? usuario.galpones : [], usuario ? (usuario.granjas || []) : []);
   if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -2749,6 +2753,8 @@ async function guardarUsuario(){
     ? galpones.filter(g => marcados.includes(String(g.id))).map(g => g.id)
     : [];
   if (rol === 'galponero' && !galponIds.length){ mostrarToast('Marca al menos un galpón para el galponero.', 'advertencia'); return; }
+  const claveTemporal = editando ? '' : document.getElementById('uClave').value.trim();
+  if (!editando && !claveSegura(claveTemporal)){ mostrarToast('La contraseña temporal debe tener al menos 8 caracteres, con letras y números.', 'advertencia'); return; }
 
   // 1. Perfil
   let usuarioId;
@@ -2810,11 +2816,119 @@ async function guardarUsuario(){
   document.getElementById('panelNuevoUsuario').style.display = 'none';
   _usuarioEnEdicion = null;
   await cargarUsuarios();
-  if (errorAsignacion) return;
-  mostrarToast(editando
-    ? `Usuario "${nombre}" actualizado. Verá los cambios la próxima vez que abra la app.`
-    : `Perfil de "${nombre}" creado. Recuerda crear su cuenta de acceso en Supabase (Authentication → Users) con el correo ${email}.`,
-    'exito', 8000);
+  if (editando){
+    if (!errorAsignacion) mostrarToast(`Usuario "${nombre}" actualizado. Verá los cambios la próxima vez que abra la app.`, 'exito', 6000);
+    return;
+  }
+  // 4. Cuenta de acceso (correo y contraseña temporal)
+  const r = await gestionarAcceso('crear', email, claveTemporal);
+  if (r.ok) mostrarCredenciales(nombre, email, claveTemporal, true);
+  else mostrarToast(`Perfil de "${nombre}" creado, pero no se pudo crear su cuenta de acceso: ${r.motivo}. Puedes intentarlo con "🔑 Nueva contraseña temporal".`, 'error', 10000);
+}
+
+// ============================================================
+//  CUENTAS DE ACCESO Y CONTRASEÑAS
+// ============================================================
+// Contraseña segura: al menos 8 caracteres, con letras y números
+function claveSegura(clave){
+  const c = String(clave || '');
+  return c.length >= 8 && /[A-Za-zÁÉÍÓÚáéíóúÑñ]/.test(c) && /\d/.test(c);
+}
+
+// Contraseña temporal fácil de dictar: palabra + 4 números (ej. Maiz-4821)
+function generarClave(){
+  const palabras = ['Gallina', 'Pollito', 'Maiz', 'Granja', 'Huevo', 'Plumas', 'Corral', 'Trigo', 'Galpon', 'Campo'];
+  const azar = n => { try { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; } catch (e) { return Math.floor(Math.random() * n); } };
+  return palabras[azar(palabras.length)] + '-' + String(1000 + azar(9000));
+}
+function generarClaveTemporal(){ document.getElementById('uClave').value = generarClave(); }
+
+// Llama al servidor (Vercel) que crea, cambia o elimina cuentas de acceso. Devuelve { ok, status, motivo }
+async function gestionarAcceso(accion, email, clave){
+  try {
+    const token = await tokenSesion();
+    const r = await fetch('/api/gestionar-acceso', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ accion, email, clave })
+    });
+    let cuerpo = {};
+    try { cuerpo = await r.json(); } catch (e) {}
+    const motivo = r.status === 404 && !cuerpo.error ? 'falta subir a GitHub el archivo api/gestionar-acceso.js' : (cuerpo.error || 'error ' + r.status);
+    return { ok: r.ok, status: r.status, motivo };
+  } catch (e) {
+    return { ok: false, status: 0, motivo: 'sin conexión con el servidor' };
+  }
+}
+
+function mostrarCredenciales(nombre, email, clave, nuevo){
+  document.getElementById('modalTitulo').textContent = nuevo ? '✅ Acceso creado' : '🔑 Nueva contraseña temporal';
+  document.getElementById('modalBody').innerHTML = `
+    <div class="sub" style="margin-bottom:12px;">Entrégale estos datos a <b>${esc(nombre)}</b>. Al entrar, Angy le pedirá crear su propia contraseña.</div>
+    <div class="rol-nota" style="text-align:left; font-size:15px; line-height:1.9;">
+      <div>Correo: <b>${esc(email)}</b></div>
+      <div>Contraseña temporal: <b style="font-size:18px; letter-spacing:0.03em;">${esc(clave)}</b></div>
+    </div>
+    <div class="sub" style="margin-top:10px;">Por seguridad, esta contraseña no se vuelve a mostrar.</div>
+    <div class="modal-actions"><button onclick="cerrarModal()">Listo</button></div>`;
+  document.getElementById('modalEdicion').classList.add('active');
+}
+
+async function restablecerClaveUsuario(){
+  const u = _usuarioEnEdicion;
+  if (rolActual !== 'admin' || !u) return;
+  if (!confirm(`¿Dar a ${u.nombre} una contraseña temporal nueva? La que tiene ahora dejará de funcionar.`)) return;
+  const clave = generarClave();
+  const r = await gestionarAcceso('crear', u.email, clave);   // si no tenía cuenta, se crea
+  if (!r.ok){ mostrarToast('No se pudo cambiar la contraseña: ' + r.motivo, 'error', 8000); return; }
+  mostrarCredenciales(u.nombre, u.email, clave, false);
+}
+
+// Cambiar mi contraseña (obligatorio la primera vez, o cuando el administrador puso una temporal)
+let _claveObligatoria = false;
+function abrirCambiarClave(obligatorio){
+  _claveObligatoria = !!obligatorio;
+  document.getElementById('modalTitulo').textContent = obligatorio ? '🔒 Crea tu contraseña' : '🔑 Cambiar mi contraseña';
+  document.getElementById('modalBody').innerHTML = `
+    <div class="sub" style="margin-bottom:12px;">${obligatorio
+      ? 'Entraste con una contraseña temporal. Crea ahora la tuya: solo tú la sabrás.'
+      : 'Escribe tu nueva contraseña dos veces.'}</div>
+    <div class="campo"><label>Nueva contraseña</label><input type="password" id="claveNueva" autocomplete="new-password" placeholder="Mínimo 8, con letras y números"></div>
+    <div class="campo"><label>Repite la contraseña</label><input type="password" id="claveRepetida" autocomplete="new-password"></div>
+    <div class="sub">Usa al menos 8 caracteres, con letras y números. Evita tu nombre o tu cédula.</div>
+    <div class="modal-actions">
+      ${obligatorio ? '' : '<button class="btn-secundario" onclick="cerrarModal()">Cancelar</button>'}
+      <button onclick="guardarNuevaClave()">Guardar contraseña</button>
+    </div>`;
+  const cerrar = document.querySelector('#modalEdicion .btn-cerrar-modal');
+  if (cerrar) cerrar.style.display = obligatorio ? 'none' : '';
+  document.getElementById('modalEdicion').classList.add('active');
+}
+
+async function guardarNuevaClave(){
+  const nueva = document.getElementById('claveNueva').value;
+  const repetida = document.getElementById('claveRepetida').value;
+  if (!claveSegura(nueva)){ mostrarToast('La contraseña debe tener al menos 8 caracteres, con letras y números.', 'advertencia'); return; }
+  if (nueva !== repetida){ mostrarToast('Las dos contraseñas no coinciden.', 'advertencia'); return; }
+  const { error } = await supabaseClient.auth.updateUser({ password: nueva, data: { debe_cambiar_clave: false } });
+  if (error){
+    const msg = String(error.message || '');
+    mostrarToast(/different|distinta|same/i.test(msg) ? 'La nueva contraseña debe ser distinta de la anterior.' : 'No se pudo cambiar la contraseña: ' + (esErrorDeRed(error) ? 'sin conexión.' : msg), 'error', 7000);
+    return;
+  }
+  _claveObligatoria = false;
+  const cerrar = document.querySelector('#modalEdicion .btn-cerrar-modal');
+  if (cerrar) cerrar.style.display = '';
+  cerrarModal();
+  mostrarToast('Contraseña guardada. Úsala la próxima vez que entres.', 'exito', 6000);
+}
+
+async function revisarCambioDeClave(){
+  try {
+    const { data } = await supabaseClient.auth.getSession();
+    const meta = data && data.session && data.session.user && data.session.user.user_metadata;
+    if (meta && meta.debe_cambiar_clave) abrirCambiarClave(true);
+  } catch (e) {}
 }
 
 // Quita el perfil del usuario: ya no podrá entrar a Angy (su historial y la bitácora se conservan)
@@ -2831,7 +2945,10 @@ async function quitarAccesoUsuario(){
   document.getElementById('panelNuevoUsuario').style.display = 'none';
   _usuarioEnEdicion = null;
   await cargarUsuarios();
-  mostrarToast(`${u.nombre} ya no tiene acceso a Angy. Si quieres, borra también su cuenta en Supabase (Authentication → Users).`, 'exito', 8000);
+  const r = await gestionarAcceso('eliminar', u.email);
+  mostrarToast(r.ok
+    ? `${u.nombre} ya no tiene acceso a Angy. Su cuenta de acceso también se eliminó.`
+    : `${u.nombre} ya no tiene acceso a Angy. Su cuenta de acceso no se pudo eliminar (${r.motivo}); puedes borrarla en Supabase → Authentication → Users.`, 'exito', 9000);
 }
 
 // ============================================================
@@ -4212,7 +4329,7 @@ async function cargarBitacora(){
     return;
   }
   if (!data.length){ cont.innerHTML = '<div class="sub">Todavía no hay movimientos.</div>'; return; }
-  const acciones = { INSERT: 'Creó', UPDATE: 'Editó', DELETE: 'Eliminó', REABRIR: 'Reabrió lote' };
+  const acciones = { INSERT: 'Creó', UPDATE: 'Editó', DELETE: 'Eliminó', REABRIR: 'Reabrió lote', CREAR_ACCESO: 'Creó cuenta de acceso', RESTABLECER_CLAVE: 'Dio contraseña temporal', ELIMINAR_ACCESO: 'Eliminó cuenta de acceso' };
   cont.innerHTML = `<table>
     <tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Qué</th><th>Cambios</th></tr>
     ${data.map(b => `<tr>
@@ -5641,6 +5758,7 @@ async function completarLogin(rol, email) {
 
   sincronizarPendientes();
   enlazarAvisosAlEntrar();
+  revisarCambioDeClave();
 }
 
 async function cerrarSesion() {
@@ -6648,7 +6766,7 @@ window.addEventListener('online', () => {
 });
 
 // Exponer las funciones que usa el HTML
-Object.assign(window, { cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
+Object.assign(window, { generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,
   volverAGalpones,
   volverAResumenDashboard,
