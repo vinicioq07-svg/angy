@@ -580,12 +580,16 @@ function obtenerMedicinasPendientesParaDia(lote, numDia) {
 function evaluarAlertasLote(g, mortalidadSerie){
   const alertas = [];
   const guia = guiasRaza[g.raza];
+  // Cada dato se compara con la guía de la semana en que se registró (no con la semana de hoy)
+  const clavesLote = Object.keys(registrosSimple[g.id] || {}).sort();
+  const semanaDe = fecha => Math.max(1, Math.ceil(diaDeVida(g, fecha) / 7));
+  const semanaUltimo = clavesLote.length ? semanaDe(clavesLote[clavesLote.length - 1]) : semanaDeGalpon(g);
   const avesIniciales = g.tipo === 'reproductora' ? ((g.numInicialH||0) + (g.numInicialM||0)) : (g.numInicial||0);
 
   if (guia && avesIniciales && mortalidadSerie.length){
     const totalMuertas = mortalidadSerie.reduce((a,b)=>a+b,0);
     const mortRealPct = (totalMuertas / avesIniciales) * 100;
-    const filaGuia = guia.semanas[semanaDeGalpon(g)];
+    const filaGuia = guia.semanas[semanaUltimo];
     if (filaGuia && filaGuia.mortAcumPct != null && mortRealPct > filaGuia.mortAcumPct * 1.3){
       alertas.push(`Mortalidad real ${mortRealPct.toFixed(1)}% vs. guía ${filaGuia.mortAcumPct}%`);
     }
@@ -601,7 +605,7 @@ function evaluarAlertasLote(g, mortalidadSerie){
         saldo -= d.mort + (d.salida||0);
         ultimoGramosAve = saldo > 0 ? (d.cons * 1000) / saldo : 0;
       });
-      const semanaNum = semanaDeGalpon(g);
+      const semanaNum = semanaUltimo;
       const filaGuia = guia.semanas[semanaNum];
       const filaAnterior = guia.semanas[semanaNum - 1];
       if (filaGuia && filaGuia.consumoAcumG != null){
@@ -620,7 +624,7 @@ function evaluarAlertasLote(g, mortalidadSerie){
     if (claves.length){
       const ultimaClave = claves[claves.length - 1];
       const ultimoDia = entradas[ultimaClave];
-      const filaGuia = guia.semanas[semanaDeGalpon(g)];
+      const filaGuia = guia.semanas[semanaDe(ultimaClave)];
       if (ultimoDia.tempMax != null && filaGuia && filaGuia.tempIdealC != null){
         const exceso = ultimoDia.tempMax - filaGuia.tempIdealC;
         if (exceso >= 4){
@@ -672,10 +676,10 @@ function evaluarAlertasLote(g, mortalidadSerie){
     if (claves.length){
       const ultimaClave = claves[claves.length - 1];
       const ultimoDia = entradas[ultimaClave];
-      const filaGuia = guia.semanas[semanaDeGalpon(g)];
+      const filaGuia = guia.semanas[semanaDe(ultimaClave)];
       if (ultimoDia.peso != null && filaGuia && filaGuia.pesoEsperadoG != null){
         const difPct = ((ultimoDia.peso - filaGuia.pesoEsperadoG) / filaGuia.pesoEsperadoG) * 100;
-        if (Math.abs(difPct) > 8){
+        if (difPct < -8){   // solo preocupa el peso por debajo de la guía
           alertas.push(`Peso ${ultimoDia.peso}g vs. guía ${filaGuia.pesoEsperadoG}g (${difPct.toFixed(1)}%)`);
         }
       }
@@ -6620,10 +6624,17 @@ function infoAlimentoHoy(g){
   const dia = diaDeVida(g, hoy);
   const sem = Math.max(1, Math.ceil(dia / 7));
   const semanas = guiasRaza[g.raza] && guiasRaza[g.raza].semanas;
-  let gAveGuia = null;
-  if (semanas && semanas[sem] && semanas[sem].consumoAcumG != null){
-    const previo = sem > 1 ? (semanas[sem - 1] && semanas[sem - 1].consumoAcumG) : 0;
-    if (previo != null) gAveGuia = (semanas[sem].consumoAcumG - previo) / 7;
+  // Promedio diario de cada semana según la guía; se interpola día a día (centro de la semana = día 7s-3)
+  const promSemana = s => {
+    if (!semanas || !semanas[s] || semanas[s].consumoAcumG == null) return null;
+    const previo = s > 1 ? (semanas[s - 1] && semanas[s - 1].consumoAcumG) : 0;
+    return previo == null ? null : (semanas[s].consumoAcumG - previo) / 7;
+  };
+  let gAveGuia = promSemana(sem);
+  if (gAveGuia != null){
+    const p = (dia - (7 * sem - 3)) / 7;
+    const vecino = promSemana(p < 0 ? sem - 1 : sem + 1);
+    if (vecino != null) gAveGuia += Math.abs(p) * (vecino - gAveGuia);
   }
   // Promedio real de los últimos 3 días con consumo
   let saldo = g.numInicial || 0;

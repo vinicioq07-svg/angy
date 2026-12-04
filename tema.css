@@ -335,3 +335,9 @@ body.modo-galponero .aviso-scroll-movil{ display: none; }
   box-shadow: none;
 }
 @media (max-width: 600px){ #btnClave .txt-boton{ display: none; } }
+/* La línea de datos del lote no empuja los botones de arriba */
+@media (min-width: 769px){
+  .topbar{ flex-wrap: nowrap; align-items: flex-start; }
+  .topbar > div:first-child{ min-width: 0; flex: 1; }
+  .topbar > .topbar-controles{ flex-shrink: 0; }
+}
