@@ -724,20 +724,14 @@
             <!-- VISTA TÁCTIL PARA EL GALPONERO -->
       <div id="vistaGalponeroTactil" class="vista-tactil" style="display:none;">
   
-               <div class="header-tactil">
-          <h2 id="nombreGranjaTactil">Cargando...</h2>
+        <div class="header-tactil">
           <div class="selector-fecha">
             <button onclick="cambiarDiaTactil(-1)">◀</button>
             <span id="fechaTactilHoy">Cargando...</span>
             <button onclick="cambiarDiaTactil(1)">▶</button>
           </div>
+          <h2 id="nombreGranjaTactil">Cargando...</h2>
         </div>
-
-        <!-- Contenedor dinámico para los botones de galpones (se llena solo si hay más de 1) -->
-        <div class="tabs-tactil" id="tabsGalponesTactil" style="margin-top: 10px;"></div>
-
-        <!-- Pestañas de Tareas (Se generan dinámicamente con JS) -->
-        <div class="tabs-tactil sub-tabs" id="tabsTareasTactil"></div>
 
         <!-- Información del Lote -->
         <div class="info-lote-tactil">
@@ -748,8 +742,14 @@
           <div><span>Tipo:</span> <strong id="tactilTipo">Engorde</strong></div>
         </div>
 
-        <!-- Recordatorios del copiloto para el galponero -->
-        <div id="paraHoyTactil"></div>
+        <!-- Contenedor dinámico para los botones de galpones (se llena solo si hay más de 1) -->
+        <div class="tabs-tactil" id="tabsGalponesTactil" style="margin-top: 10px;"></div>
+
+        <!-- Pestañas de Tareas (Se generan dinámicamente con JS) -->
+        <div class="tabs-tactil sub-tabs" id="tabsTareasTactil"></div>
+
+        <!-- Recordatorios del copiloto para el galponero (solo en un día por registrar) -->
+        <div id="paraHoyTactil" style="margin-top:12px;"></div>
 
 <!-- ================= PESTAÑA: CONSUMO ================= -->
 <div id="tareaConsumo" class="grid-tactil-nuevo" style="display:none;">

@@ -458,7 +458,7 @@ function fechaDelDia(fechaIngresoISO, semana, indiceDia){
   return fecha;
 }
 
-const DIAS_CORTOS = ['dom','lun','mar','mié','jué','vie','sáb'];
+const DIAS_CORTOS = ['dom','lun','mar','mié','jue','vie','sáb'];
 const MESES_CORTOS = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 
 function formatearFechaCorta(fecha){
@@ -4822,6 +4822,9 @@ function actualizarFechaTactil() {
 
   // 🔒 Si el día ya se guardó, queda bloqueado para el galponero
   const yaGuardado = !!entradas[fechaTactilActual] && !entradas[fechaTactilActual].soloVentas;
+  // "Ayer y alimento de hoy" y "Para hoy" solo cuando la fecha está disponible para registrar
+  const paraHoy = document.getElementById('paraHoyTactil');
+  if (paraHoy) paraHoy.style.display = yaGuardado ? 'none' : '';
   const zonaConsumo = document.getElementById('zonaIngresoConsumo');
   const zonaMedicacion = document.getElementById('zonaIngresoMedicacion');
   if (zonaConsumo) zonaConsumo.style.display = yaGuardado ? 'none' : 'block';
