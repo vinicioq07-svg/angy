@@ -405,3 +405,71 @@ body.modo-galponero .aviso-scroll-movil{ display: none; }
   .acciones-inventario{ display: grid !important; grid-template-columns: 1fr 1fr; gap: 10px !important; width: 100%; }
   .acciones-inventario button{ width: 100%; margin: 0 !important; padding: 10px 6px !important; font-size: 15px !important; white-space: nowrap; }
 }
+
+/* ============================================================
+   MENÚ "MI CUENTA": reemplaza a Avisos, Contraseña y Cerrar sesión
+   ============================================================ */
+#btnAvisos, #btnClave, #btnCerrarSesion{ display: none !important; }
+.menu-perfil{ position: relative; margin-left: auto; }
+.btn-perfil{
+  width: 42px; height: 42px; min-height: 0 !important; padding: 0 !important;
+  border-radius: 50% !important; background: var(--azul-principal); color: #fff;
+  font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 800; font-size: 15px !important;
+  display: inline-flex; align-items: center; justify-content: center; position: relative;
+  box-shadow: 0 2px 8px rgba(23, 102, 194, 0.3);
+}
+.btn-perfil.con-punto::after{
+  content: ''; position: absolute; top: 1px; right: 1px; width: 11px; height: 11px;
+  border-radius: 50%; background: var(--acento); border: 2px solid #fff;
+}
+.menu-perfil-lista{
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 200;
+  min-width: 230px; background: #fff; border: 1px solid var(--borde); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.16); padding: 6px; 
+}
+.menu-perfil-usuario{ padding: 10px 12px 8px; border-bottom: 1px solid var(--borde); margin-bottom: 4px; }
+.menu-perfil-usuario b{ display: block; color: var(--texto); font-size: 14px; }
+.menu-perfil-usuario span{ display: block; color: var(--texto-secundario); font-size: 12px; margin-top: 2px; }
+.menu-perfil-lista button{
+  display: block; width: 100%; text-align: left; background: transparent; color: var(--texto);
+  box-shadow: none; border: none; border-radius: 10px; padding: 11px 12px; font-size: 14px !important;
+  font-weight: 500; min-height: 0 !important; margin: 0;
+}
+.menu-perfil-lista button:hover{ background: var(--azul-muy-claro); filter: none; }
+.menu-perfil-lista .menu-perfil-salir{ color: var(--rojo); }
+.topbar{ align-items: center; }
+.topbar-controles{ display: flex; align-items: center; }
+@media (max-width: 768px){
+  .topbar{ flex-wrap: nowrap !important; gap: 12px; margin-bottom: 14px; }
+  .topbar > div:first-child{ min-width: 0; flex: 1; }
+  .topbar-controles{ width: auto !important; margin: 0 !important; flex-shrink: 0; }
+}
+
+/* Recordatorio de avisos del galponero, con ✕ */
+.cerrar-recordatorio{
+  background: transparent !important; color: var(--texto-secundario) !important; box-shadow: none !important;
+  border: none !important; padding: 4px 6px !important; min-height: 0 !important; font-size: 16px !important; margin: 0 !important;
+}
+
+/* Galponero: Cancelar | Guardar siempre visibles abajo */
+body.modo-galponero .acciones-tactil{
+  position: sticky; bottom: 0; z-index: 30;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  margin: 12px -16px -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--borde);
+  border-radius: 0 0 20px 20px;
+}
+
+/* Lote: datos clave en una línea (solo celular) y pestañas fijas al hacer scroll */
+.info-lote-compacta{ display: none; }
+@media (max-width: 768px){
+  body.en-lote:not(.modo-galponero) .info-lote-compacta{
+    display: block; font-size: 13px; font-weight: 600; color: var(--azul-principal); margin: 2px 0 6px;
+  }
+  body.en-lote .aviso-scroll-movil{ display: none !important; }
+  body.en-lote #selectorLote{
+    position: sticky; top: 0; z-index: 40;
+    background: var(--azul-muy-claro) !important; padding: 8px 0 !important; margin: -8px 0 8px !important;
+  }
+}

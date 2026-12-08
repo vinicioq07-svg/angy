@@ -141,6 +141,15 @@
         </label>
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
     <div class="topbar-controles">
+        <div class="menu-perfil" id="menuPerfilCont">
+          <button type="button" id="btnPerfil" class="btn-perfil" onclick="alternarMenuPerfil(event)" aria-label="Mi cuenta" aria-haspopup="true">👤</button>
+          <div id="menuPerfil" class="menu-perfil-lista" style="display:none;" role="menu">
+            <div class="menu-perfil-usuario" id="menuPerfilUsuario"></div>
+            <button type="button" id="menuPerfilAvisos" onclick="cerrarMenuPerfil(); activarAvisos()">🔔 Activar avisos</button>
+            <button type="button" onclick="cerrarMenuPerfil(); abrirCambiarClave(false)">🔑 Cambiar contraseña</button>
+            <button type="button" class="menu-perfil-salir" onclick="cerrarMenuPerfil(); cerrarSesion()">↩ Cerrar sesión</button>
+          </div>
+        </div>
         <button id="btnAvisos" onclick="activarAvisos()" style="display:none; background: var(--azul-claro); color: var(--azul-profundo); padding: 6px 12px; font-size: 12px; border-radius: 6px; border: none; cursor: pointer;">🔔 Activar avisos</button>
         <button id="btnClave" onclick="abrirCambiarClave(false)" title="Cambiar mi contraseña" style="background: transparent; color: var(--texto-secundario); padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: 1px solid var(--borde); cursor: pointer;">🔑<span class="txt-boton"> Contraseña</span></button>
         <button id="btnCerrarSesion" onclick="cerrarSesion()" style="background: #E53935; color: white; padding: 6px 12px; font-size: 12px; border-radius: 6px; margin-left: 10px; border: none; cursor: pointer;">
@@ -730,6 +739,7 @@
       <div class="pestana-lote" data-pestana="registros">
       <div class="panel">
         <h3 id="loteNombreTituloSimple">Galpón B — Lote 1</h3>
+        <div class="info-lote-compacta" id="infoLoteCompacta"></div>
         <div class="sub">Vista tipo papel · los días con candado ya están guardados · <b>Haz clic en una semana para expandirla</b></div>
         <div class="aviso-scroll-movil">👉 Desliza las tablas hacia los lados para ver todas las columnas</div>
               <!-- NUEVA VISTA TÁCTIL PARA EL GALPONERO -->

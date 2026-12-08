@@ -1132,6 +1132,13 @@ async function seleccionarLote(id){
   const tablaSemanas = document.getElementById('semanasContainer');
 
   document.getElementById('loteNombreTituloSimple').textContent = `${galpon.nombre} — Lote ${g.numero} (${nombreTipoLote(g)})`;
+  // Datos clave del lote en una línea (en el celular reemplaza a la barra superior)
+  const compacta = document.getElementById('infoLoteCompacta');
+  if (compacta){
+    const ents = registrosSimple[g.id] || {};
+    const vivas = Object.values(ents).reduce((v, e) => v - (e.mort || 0) - (e.salida || 0), g.numInicial || 0);
+    compacta.textContent = `${g.raza} · ingresó ${fechaCorta(g.fechaIngreso)} · día ${diaDeVida(g, hoyISO())} · ${fmtNum(vivas, 0)} aves`;
+  }
 
   if (rolActual === 'galponero') {
     if (tablaSemanas) tablaSemanas.style.display = 'none';
@@ -3364,10 +3371,13 @@ function renderParaHoyGalponero(){
   if (!g || rolActual !== 'galponero'){ cont.innerHTML = ''; return; }
   const agenda = agendaLote(g).filter(a => a.cuando === 'Hoy' || a.cuando === 'Mañana' || a.cuando.startsWith('Atrasada'));
   // Recordatorio amable si el administrador definió las tareas del día como obligatorias y aquí no están activas
-  const recordatorio = (typeof estadoAviso === 'function' && estadoAviso('resumen_galponero') === 'obligatorio' && !_avisosActivos && (pushDisponible() || esIphoneSinInstalar()))
-    ? `<div class="rol-nota" style="margin:0 0 12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-        <span>🔔 Activa los avisos para recibir cada mañana las tareas de tu galpón.</span>
-        <button type="button" class="btn-secundario" style="padding:6px 12px; min-height:auto; font-size:13px;" onclick="activarAvisos()">Activar avisos</button>
+  let ocultoHoy = false;
+  try { ocultoHoy = localStorage.getItem('angy_recordatorio_avisos') === hoyISO(); } catch (e) {}
+  const recordatorio = (!ocultoHoy && typeof estadoAviso === 'function' && estadoAviso('resumen_galponero') === 'obligatorio' && !_avisosActivos && (pushDisponible() || esIphoneSinInstalar()))
+    ? `<div class="rol-nota recordatorio-avisos" style="margin:0 0 12px; display:flex; align-items:center; gap:10px;">
+        <span style="flex:1;">🔔 Activa los avisos para recibir cada mañana tus tareas.</span>
+        <button type="button" class="btn-secundario" style="padding:6px 12px; min-height:auto; font-size:13px;" onclick="activarAvisos()">Activar</button>
+        <button type="button" class="cerrar-recordatorio" aria-label="Ocultar por hoy" onclick="ocultarRecordatorioAvisos()">✕</button>
       </div>` : '';
   cont.innerHTML = recordatorio + htmlAyerYSugerido(g, true) + (agenda.length
     ? `<div class="rol-nota" style="margin:0 0 12px; background:var(--amarillo-suave); border-color:var(--amarillo);">
@@ -3375,6 +3385,51 @@ function renderParaHoyGalponero(){
       </div>`
     : '');
 }
+
+function ocultarRecordatorioAvisos(){
+  try { localStorage.setItem('angy_recordatorio_avisos', hoyISO()); } catch (e) {}
+  renderParaHoyGalponero();
+}
+
+// ============================================================
+//  MENÚ "MI CUENTA" (avisos, contraseña y cerrar sesión)
+// ============================================================
+function iniciales(nombre){
+  const partes = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+  return ((partes[0] || '?')[0] + (partes.length > 1 ? partes[partes.length - 1][0] : '')).toUpperCase();
+}
+function actualizarBotonPerfil(){
+  const btn = document.getElementById('btnPerfil');
+  if (!btn) return;
+  const perfil = (typeof leerRolDeCache === 'function' && leerRolDeCache(usuarioActualEmail)) || {};
+  btn.textContent = perfil.nombre ? iniciales(perfil.nombre) : '👤';
+  const avisos = document.getElementById('btnAvisos');
+  const sinAvisos = avisos && avisos.style.display !== 'none' && !_avisosActivos;
+  btn.classList.toggle('con-punto', !!sinAvisos);
+}
+function alternarMenuPerfil(ev){
+  if (ev) ev.stopPropagation();
+  const menu = document.getElementById('menuPerfil');
+  if (!menu) return;
+  const abrir = menu.style.display === 'none';
+  if (abrir){
+    const perfil = (typeof leerRolDeCache === 'function' && leerRolDeCache(usuarioActualEmail)) || {};
+    const ROLES = { admin: 'Administrador', supervisor: 'Supervisor', galponero: 'Galponero' };
+    document.getElementById('menuPerfilUsuario').innerHTML = `<b>${esc(perfil.nombre || usuarioActualEmail || '')}</b><span>${esc(ROLES[rolActual] || '')}</span>`;
+    const avisos = document.getElementById('btnAvisos');
+    const item = document.getElementById('menuPerfilAvisos');
+    if (item && avisos){ item.style.display = avisos.style.display === 'none' ? 'none' : ''; item.textContent = avisos.textContent; }
+  }
+  menu.style.display = abrir ? 'block' : 'none';
+}
+function cerrarMenuPerfil(){
+  const menu = document.getElementById('menuPerfil');
+  if (menu) menu.style.display = 'none';
+}
+document.addEventListener('click', e => {
+  const cont = document.getElementById('menuPerfilCont');
+  if (cont && !cont.contains(e.target)) cerrarMenuPerfil();
+});
 
 // Resumen del último lote cerrado de cada galpón sin lote vigente (sin dinero; también para el galponero)
 async function cargarUltimosLotes(){
@@ -5577,6 +5632,7 @@ async function actualizarBotonAvisos(){
   if (Notification.permission === 'denied') btn.textContent = '🔕 Avisos bloqueados';
   else if (_avisosActivos) btn.textContent = '🔔 Avisos activos';
   else btn.textContent = '🔔 Activar avisos';
+  actualizarBotonPerfil();
   if (rolActual === 'galponero') renderParaHoyGalponero();
 }
 
@@ -5837,6 +5893,7 @@ async function completarLogin(rol, email) {
   sincronizarPendientes();
   enlazarAvisosAlEntrar();
   revisarCambioDeClave();
+  actualizarBotonPerfil();
 }
 
 async function cerrarSesion() {
@@ -6853,7 +6910,7 @@ window.addEventListener('online', () => {
 });
 
 // Exponer las funciones que usa el HTML
-Object.assign(window, { generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
+Object.assign(window, { alternarMenuPerfil, cerrarMenuPerfil, ocultarRecordatorioAvisos, generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,
   volverAGalpones,
   volverAResumenDashboard,
