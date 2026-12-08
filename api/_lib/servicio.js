@@ -66,9 +66,12 @@ async function cargarContexto(db, hoy, soloLoteId) {
     }
   }
   // Configuración de avisos y preferencias de cada usuario (si las tablas existen)
-  const [config, preferencias] = await Promise.all([
-    db.from('config_avisos').select('*'), db.from('preferencias_avisos').select('*')
+  const [config, preferencias, tipos] = await Promise.all([
+    db.from('config_avisos').select('*'), db.from('preferencias_avisos').select('*'), db.from('tipos_crianza').select('*')
   ]);
+  // Formulario que usa cada tipo de crianza (engorde, ponedora o reproductora)
+  const formularios = {};
+  (tipos.error ? [] : (tipos.data || [])).forEach(t => { if (t.formulario) formularios[t.id] = t.formulario; });
   // Inventario (si existe)
   const [existencias, bodegas, productos, movimientos] = await Promise.all([
     db.from('existencias').select('*'), db.from('bodegas').select('*'),
@@ -80,7 +83,8 @@ async function cargarContexto(db, hoy, soloLoteId) {
     usuarios: usuarios.data.map(u => ({ ...u, galpones: asignaciones.data.filter(a => a.usuario_id === u.id).map(a => a.galpon_id), granjas: u.rol === 'supervisor' ? granjasDe(u.id) : [] })),
     existencias: existencias.error ? [] : existencias.data, bodegas: bodegas.error ? [] : bodegas.data,
     productos: productos.error ? [] : productos.data, movimientos: movimientos.error ? [] : movimientos.data,
-    config: config.error ? [] : config.data, preferencias: preferencias.error ? [] : preferencias.data
+    config: config.error ? [] : config.data, preferencias: preferencias.error ? [] : preferencias.data,
+    formularios
   };
 }
 

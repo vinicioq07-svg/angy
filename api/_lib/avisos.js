@@ -74,7 +74,8 @@ function analizarLote(ctx, lote, hoy) {
   const edadHoy = edadDias(lote, hoy);
   const aplicaciones = ctx.medicinas.filter(m => m.lote_id === lote.id);
   const aplicada = item => aplicaciones.some(a => mismoProducto(a.nombre, item.producto) && Math.abs(edadDias(lote, a.fecha) - item.diaVida) <= 3);
-  const tipo = lote.razas ? lote.razas.tipo_crianza : null;
+  const tipoReal = lote.razas ? lote.razas.tipo_crianza : null;
+  const tipo = (ctx.formularios && ctx.formularios[tipoReal]) || tipoReal;   // formulario que usa (codornices → engorde, etc.)
   return {
     faltaAyer: lote.fecha_ingreso <= ayer && !reales.some(r => r.fecha === ayer),
     mortalidadAyer: evaluarMortalidad(lote, ctx.registros, ayer),
