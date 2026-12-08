@@ -268,13 +268,7 @@
       </form>
     </div>
     <div class="panel" id="panelListaGalpones">
-      <div class="panel-header-con-boton">
-        <h3>Galpones</h3>
-        <div class="botones-fila" style="margin-top:0;">
-          <button id="btnNuevoLote" style="display:none;" onclick="toggleFormNuevoLote()">+ Iniciar lote nuevo</button>
-          <button id="btnNuevoGalpon" class="btn-secundario" style="display:none;" onclick="toggleFormNuevoGalpon()">+ Agregar galpón</button>
-        </div>
-      </div>
+      <h3>Galpones</h3>
       <div class="sub" id="subGalpones">Toca un galpón para entrar a su lote, o inicia un lote nuevo</div>
       <div id="gridGalpones" class="grid-cards"></div>
     </div>
@@ -310,7 +304,7 @@
     <div class="panel">
       <div class="panel-header-con-boton">
         <h3>Inventario — <span id="invGranjaNombre"></span></h3>
-        <div class="botones-fila" style="margin-top:0;">
+        <div class="botones-fila acciones-inventario" style="margin-top:0;">
           <button onclick="abrirFormMovimiento('compra')">+ Compra</button>
           <button class="btn-secundario" onclick="abrirFormMovimiento('produccion')">+ Producción propia</button>
           <button class="btn-secundario" onclick="abrirFormMovimiento('traslado')">Traslado</button>

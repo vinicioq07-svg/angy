@@ -739,6 +739,8 @@ function mostrarTab(id, el){
     destino.style.display = 'block';
   }
   if (id === 'inventario') cargarInventario();
+  // Dentro de un lote, en el celular se oculta la barra superior (ahorra espacio)
+  document.body.classList.toggle('en-lote', id === 'registros');
   // Fuera de un lote, el encabezado no muestra datos de lote
   if (id !== 'registros') { const info = document.getElementById('infoLote'); if (info) info.innerHTML = ''; }
   
@@ -889,7 +891,8 @@ function renderGridGalpones(){
   if (visibles.length === 0){
     grid.innerHTML = rolActual === 'galponero'
       ? '<div class="estado-vacio"><p>No tienes galpones asignados todavía. Contacta al administrador.</p></div>'
-      : '<div class="estado-vacio"><p>Esta granja todavía no tiene galpones. Usa "+ Agregar galpón".</p></div>';
+      : '<div class="estado-vacio"><p>Esta granja todavía no tiene galpones.' + (rolActual === 'admin' ? ' Usa "+ Agregar galpón".' : '') + '</p></div>';
+    agregarTarjetaNuevoGalpon(grid);
     return;
   }
 
@@ -922,19 +925,21 @@ function renderGridGalpones(){
             <div>Semana ${semanaDeGalpon(lote)}</div>
           </div>`;
       } else {
-        div.innerHTML = `<h4 style="display:flex; align-items:center; gap:6px;">${esc(galpon.nombre)} ${badgeAlerta}<span style="margin-left:auto; font-size:20px; color:var(--texto-secundario);" aria-hidden="true">›</span></h4>
+        div.innerHTML = `<h4 class="cabecera-galpon">${esc(galpon.nombre)}
+            <button class="btn-secundario btn-historial" onclick="event.stopPropagation(); verHistorialGalpon(${galpon.id})">📊 Historial</button>
+            <span class="flecha-galpon" aria-hidden="true">›</span></h4>
+          ${badgeAlerta ? `<div style="margin:2px 0 6px;">${badgeAlerta}</div>` : ''}
           <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombreTipoLote(lote))}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
-          <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
-          <button class="btn-secundario" onclick="event.stopPropagation(); verHistorialGalpon(${galpon.id})">📊 Historial</button>`;
+          <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>`;
       }
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
       if (esStaff()) {
-        div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
+        div.innerHTML = `<h4 class="cabecera-galpon">${esc(galpon.nombre)}
+            ${lotesDeGalpon(galpon.id).length ? `<button class="btn-secundario btn-historial" onclick="verHistorialGalpon(${galpon.id})">📊 Historial</button>` : ''}</h4>
           <div class="sub">Sin lote activo</div>
           ${htmlUltimoLote(galpon.id)}
-          <button id="btnNuevoLote-${galpon.id}" class="btn-nuevo-lote" onclick="toggleFormNuevoLote(${galpon.id})">+ Iniciar nuevo lote</button>
-          ${lotesDeGalpon(galpon.id).length ? `<button class="btn-secundario" onclick="verHistorialGalpon(${galpon.id})">📊 Historial</button>` : ''}`;
+          <button id="btnNuevoLote-${galpon.id}" class="btn-nuevo-lote" onclick="toggleFormNuevoLote(${galpon.id})">+ Iniciar nuevo lote</button>`;
       } else {
         div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="sub">Este galpón no tiene un lote vigente.</div>
@@ -943,6 +948,16 @@ function renderGridGalpones(){
     }
     grid.appendChild(div);
   });
+  agregarTarjetaNuevoGalpon(grid);
+}
+
+// Al final de la lista: "+ Agregar galpón" (solo el administrador)
+function agregarTarjetaNuevoGalpon(grid){
+  if (rolActual !== 'admin' || !grid) return;
+  const tarjeta = document.createElement('div');
+  tarjeta.className = 'card-galpon tarjeta-agregar';
+  tarjeta.innerHTML = '<button class="btn-secundario" onclick="toggleFormNuevoGalpon()">+ Agregar galpón</button>';
+  grid.appendChild(tarjeta);
 }
 async function verDetalleLoteCerrado(id){
   if (!esStaff()) return;
@@ -1518,6 +1533,11 @@ function renderizarSemanas() {
   const container = document.getElementById('semanasContainer');
   if (!container) return;
   container.innerHTML = '';
+  // Encabezado único de columnas (en el celular las semanas se ven como filas de una tabla)
+  const encabezado = document.createElement('div');
+  encabezado.className = 'semanas-encabezado';
+  encabezado.innerHTML = '<span>Semana</span><span>Cons. alim</span><span>Mortalidad</span><span>Saldo aves</span><span>Peso</span><span></span>';
+  container.appendChild(encabezado);
 
   const ingreso = new Date(g.fechaIngreso + 'T00:00:00');
   const hoy = new Date(); hoy.setHours(0,0,0,0);
@@ -1620,29 +1640,29 @@ function renderizarSemanas() {
     
     semanaItem.innerHTML = `
       <div class="semana-header" onclick="toggleSemana(${semanaNum})">
-        <span class="semana-titulo">Semana ${semanaNum + edadIngresoSem(g)}</span>
+        <span class="semana-titulo ${badgeClase}"><span class="txt-semana">Semana </span>${semanaNum + edadIngresoSem(g)}</span>
         <div class="semana-resumen">
-          <div class="col">
+          <div class="col col-mort">
             <span class="label">Mortalidad</span>
             <span class="valor">${totalMortSemana}</span>
           </div>
-          <div class="col">
+          <div class="col col-salida">
             <span class="label">Salida/Venta</span>
             <span class="valor">${totalSalidaSemana}</span>
           </div>
-          <div class="col">
+          <div class="col col-saldo">
             <span class="label">Saldo aves</span>
             <span class="valor destacado">${saldoAvesSemana}</span>
           </div>
-          <div class="col">
+          <div class="col col-ing">
             <span class="label">Ing. Alim</span>
             <span class="valor">${totalIngSemana}</span>
           </div>
-          <div class="col">
+          <div class="col col-cons">
             <span class="label">Cons. Alim</span>
-            <span class="valor">${totalConsSemana}</span>
+            <span class="valor">${fmtNum(totalConsSemana, 0)}</span>
           </div>
-          <div class="col">
+          <div class="col col-peso">
             <span class="label">Peso</span>
             <span class="valor">${pesoDisplay}</span>
           </div>
@@ -1674,13 +1694,13 @@ function renderizarSemanas() {
   const footerDiv = document.createElement('div');
   footerDiv.className = 'totales-footer';
   footerDiv.innerHTML = `
-    <div class="col"><span class="label">TOTAL</span><span class="valor" style="font-size:13px;">—</span></div>
-    <div class="col"><span class="label">Mortalidad</span><span class="valor">${totalMortGlobal}</span></div>
-    <div class="col"><span class="label">Salida/Venta</span><span class="valor">${totalSalidaGlobal}</span></div>
-    <div class="col"><span class="label">Saldo aves</span><span class="valor">${saldoAvesGlobal}</span></div>
-    <div class="col"><span class="label">Ing. Alim</span><span class="valor">${totalIngGlobal}</span></div>
-    <div class="col"><span class="label">Cons. Alim</span><span class="valor">${totalConsGlobal}</span></div>
-    <div class="col"><span class="label">Peso</span><span class="valor">—</span></div>
+    <div class="col col-total"><span class="label">TOTAL</span><span class="valor" style="font-size:13px;">—</span></div>
+    <div class="col col-mort"><span class="label">Mortalidad</span><span class="valor">${totalMortGlobal}</span></div>
+    <div class="col col-salida"><span class="label">Salida/Venta</span><span class="valor">${totalSalidaGlobal}</span></div>
+    <div class="col col-saldo"><span class="label">Saldo aves</span><span class="valor">${saldoAvesGlobal}</span></div>
+    <div class="col col-ing"><span class="label">Ing. Alim</span><span class="valor">${totalIngGlobal}</span></div>
+    <div class="col col-cons"><span class="label">Cons. Alim</span><span class="valor">${fmtNum(totalConsGlobal, 0)}</span></div>
+    <div class="col col-peso"><span class="label">Peso</span><span class="valor">—</span></div>
   `;
   container.appendChild(footerDiv);
 }

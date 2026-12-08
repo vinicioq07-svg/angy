@@ -341,3 +341,67 @@ body.modo-galponero .aviso-scroll-movil{ display: none; }
   .topbar > div:first-child{ min-width: 0; flex: 1; }
   .topbar > .topbar-controles{ flex-shrink: 0; }
 }
+
+/* ============================================================
+   VISTA DEL ADMINISTRADOR EN EL CELULAR
+   ============================================================ */
+/* Tarjetas de galpón: Historial en la cabecera */
+.cabecera-galpon{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cabecera-galpon .btn-historial{ margin: 0 0 0 auto; padding: 6px 12px; min-height: 0; font-size: 13px; }
+.cabecera-galpon .flecha-galpon{ font-size: 20px; color: var(--texto-secundario); }
+.cabecera-galpon .btn-historial + .flecha-galpon{ margin-left: 2px; }
+.cabecera-galpon:not(:has(.btn-historial)) .flecha-galpon{ margin-left: auto; }
+.tarjeta-agregar{ display: flex; align-items: center; justify-content: center; cursor: default; box-shadow: none; border-style: dashed; }
+.tarjeta-agregar:hover{ transform: none; box-shadow: none; }
+.tarjeta-agregar button{ margin: 0; }
+
+/* Semanas del lote: encabezado único (solo en el celular) */
+.semanas-encabezado{ display: none; }
+@media (max-width: 768px){
+  body.en-lote:not(.modo-galponero) .topbar{ display: none; }
+
+  .semanas-encabezado, .semana-header{
+    display: grid !important;
+    grid-template-columns: 40px repeat(4, minmax(0, 1fr)) 14px;
+    align-items: center;
+    gap: 4px;
+  }
+  .semanas-encabezado{
+    padding: 10px 12px 6px;
+    font-size: 9.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1.2;
+    color: var(--texto-secundario); text-align: center;
+  }
+  .semanas-encabezado span:first-child{ text-align: center; text-transform: none; font-size: 12px; font-weight: 700; color: var(--texto); letter-spacing: 0; }
+  .semana-item{ border: none !important; border-radius: 0 !important; box-shadow: none !important; margin: 0 !important; border-bottom: 1px solid var(--borde) !important; }
+  .semana-header{ padding: 10px 12px !important; flex-wrap: nowrap !important; min-height: 0 !important; }
+  .semanas-container{ overflow: visible; }
+  .totales-footer{
+    display: grid !important; grid-template-columns: 40px repeat(4, minmax(0, 1fr)) 14px; gap: 4px;
+    padding: 12px !important; border-radius: 12px; margin-top: 8px;
+  }
+  .totales-footer .col{ min-width: 0 !important; text-align: center; }
+  .totales-footer .label{ display: none !important; }
+  .totales-footer .col-total .label{ display: block !important; font-size: 10px; font-weight: 700; }
+  .totales-footer .col-total .valor{ display: none; }
+  .totales-footer .col-salida, .totales-footer .col-ing{ display: none !important; }
+  .totales-footer .col-cons{ order: 1; } .totales-footer .col-mort{ order: 2; }
+  .totales-footer .col-saldo{ order: 3; } .totales-footer .col-peso{ order: 4; }
+  .totales-footer .valor{ font-size: 15px !important; font-weight: 700; }
+  .semana-header .txt-semana{ display: none; }
+  .semana-titulo{ font-size: 16px; text-align: center; position: relative; min-width: 0 !important; width: auto !important; }
+  .semana-titulo.pendiente::after{ content: ''; position: absolute; top: 0; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--amarillo); }
+  .semana-titulo.futura{ color: var(--texto-secundario); font-weight: 500; }
+  .semana-resumen{ display: contents !important; }
+  .semana-resumen .label{ display: none !important; }
+  .semana-resumen .col{ min-width: 0 !important; text-align: center; }
+  .semana-resumen .valor{ font-size: 15px; }
+  .semana-resumen .col-salida, .semana-resumen .col-ing{ display: none !important; }
+  .semana-resumen .col-cons{ order: 1; } .semana-resumen .col-mort{ order: 2; }
+  .semana-resumen .col-saldo{ order: 3; } .semana-resumen .col-peso{ order: 4; }
+  .semana-header .flecha{ order: 5; font-size: 12px; margin: 0 !important; }
+  .semana-header .semana-badge{ display: none !important; }
+
+  /* Inventario: acciones en dos columnas */
+  .acciones-inventario{ display: grid !important; grid-template-columns: 1fr 1fr; gap: 10px !important; width: 100%; }
+  .acciones-inventario button{ width: 100%; margin: 0 !important; padding: 10px 6px !important; font-size: 15px !important; white-space: nowrap; }
+}
