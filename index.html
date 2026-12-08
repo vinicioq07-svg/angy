@@ -462,10 +462,17 @@
 
     <div class="panel">
       <h3>Tipos de crianza</h3>
-      <div class="sub">Los tipos disponibles al configurar un lote nuevo</div>
+      <div class="sub">Los tipos disponibles al configurar un lote nuevo. Cada uno usa el formulario de engorde, ponedoras o reproductoras.</div>
       <div id="listaTiposCrianza"></div>
       <div class="fila-campos">
-        <div class="campo"><label>Nuevo tipo de crianza</label><input type="text" id="nuevoTipoCrianza" placeholder="Ej: Pavos de engorde"></div>
+        <div class="campo"><label>Nuevo tipo de crianza</label><input type="text" id="nuevoTipoCrianza" placeholder="Ej: Codornices, Patos, Pavos de engorde"></div>
+        <div class="campo"><label>Se registra como</label>
+          <select id="nuevoTipoFormulario">
+            <option value="engorde">Engorde (peso, conversión, venta por peso)</option>
+            <option value="ponedora">Ponedoras (huevo comercial)</option>
+            <option value="reproductora">Reproductoras (huevo fértil e incubación)</option>
+          </select>
+        </div>
       </div>
       <button onclick="agregarTipoCrianza()">+ Agregar tipo</button>
     </div>
@@ -767,21 +774,15 @@
   
   <!-- ZONA DE INGRESO (SOLO ESTO SE OCULTA) -->
   <div id="zonaIngresoConsumo">
-    <div class="fila-tactil" style="align-items: flex-end; gap: 15px;">
-      <div style="flex: 1; display: flex; flex-direction: column; gap: 5px;">
-        <label class="label-tactil" style="font-size: 11px;">BALANCEADO</label>
-        <select id="tactilConsumoSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px;" onchange="actualizarUnidadesConsumo()">
+    <!-- Balanceado y cantidad arriba; la unidad debajo, alineada con ambas casillas -->
+    <div class="fila-tactil fila-consumo">
+      <label class="label-tactil" style="font-size: 11px;">BALANCEADO</label>
+      <label class="label-tactil" style="font-size: 11px; text-align: center;">CANTIDAD</label>
+      <select id="tactilConsumoSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px; min-width: 0;" onchange="actualizarUnidadesConsumo()">
           <option value="">Seleccione un alimento...</option>
         </select>
-      </div>
-      <div style="display: flex; flex-direction: column; gap: 5px;">
-        <label class="label-tactil" style="font-size: 11px; text-align: center;">CANTIDAD</label>
-        <input type="number" id="tactilConsumoCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()" style="height: 55px;">
-      </div>
-    </div>
-    <div class="fila-tactil" style="align-items: center; gap: 15px; margin-top: 8px;">
-      <label class="label-tactil" style="font-size: 11px; flex: 0 0 auto; min-width: 0;">UNIDAD</label>
-      <select id="tactilConsumoUnidad" class="input-grande-tactil" style="flex: 1; width: auto; text-align: left; padding: 10px; font-size: 16px; height: 55px;"></select>
+      <input type="number" id="tactilConsumoCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()" style="height: 55px; width: 100%;">
+      <select id="tactilConsumoUnidad" class="input-grande-tactil" style="grid-column: 1 / -1; width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px;"></select>
     </div>
     <div id="tactilStockInfo" style="font-size: 12px; color: var(--texto-secundario); padding: 6px 4px 0;"></div>
     <button type="button" class="btn-add-consumo" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarConsumoTactil()">+ Añadir a la lista</button>
@@ -811,25 +812,44 @@
 
 <!-- ================= PESTAÑA: PRODUCCIÓN (Solo Ponedoras/Reproductoras) ================= -->
 <div id="tareaProduccion" class="grid-tactil-nuevo" style="display:none;">
-  <div class="fila-tactil">
-    <div class="label-tactil">HUEVO COMERCIAL</div>
-    <input type="number" id="tactilHuevoComercial" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
-  </div>
-  <div class="fila-tactil">
+  <div class="tabla-huevos">
+  <div class="fila-huevo encabezado-huevos"><span></span><span></span><span class="titulo-peso">Peso promedio (g)</span></div>
+  <div class="fila-huevo" id="filaHuevoFertil">
     <div class="label-tactil">HUEVO FÉRTIL</div>
-    <input type="number" id="tactilHuevoFertil" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+    <input type="number" id="tactilHuevoFertil" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalHuevos()">
+    <input type="number" id="tactilPesoFertil" value="" placeholder="g" inputmode="decimal" class="input-peso-huevo" onclick="this.select()">
   </div>
-  <div class="fila-tactil">
-    <div class="label-tactil">HUEVO EXTRA / JUMBO</div>
-    <input type="number" id="tactilHuevoExtra" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  <div class="fila-huevo" id="filaHuevoG">
+    <div class="label-tactil">HUEVO COMERCIAL <b>G</b></div>
+    <input type="number" id="tactilHuevoG" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalHuevos()">
+    <input type="number" id="tactilPesoG" value="" placeholder="g" inputmode="decimal" class="input-peso-huevo" onclick="this.select()">
   </div>
-  <div class="fila-tactil">
-    <div class="label-tactil">HUEVO ROTO / SUCIO</div>
-    <input type="number" id="tactilHuevoRoto" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
+  <div class="fila-huevo" id="filaHuevoM">
+    <div class="label-tactil">HUEVO COMERCIAL <b>M</b></div>
+    <input type="number" id="tactilHuevoM" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalHuevos()">
+    <input type="number" id="tactilPesoM" value="" placeholder="g" inputmode="decimal" class="input-peso-huevo" onclick="this.select()">
   </div>
-  <div class="fila-tactil">
-    <div class="label-tactil">PESO PROMEDIO DEL HUEVO (G) · opcional</div>
-    <input type="number" id="tactilPesoHuevo" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
+  <div class="fila-huevo" id="filaHuevoP">
+    <div class="label-tactil">HUEVO COMERCIAL <b>P</b></div>
+    <input type="number" id="tactilHuevoP" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalHuevos()">
+    <input type="number" id="tactilPesoP" value="" placeholder="g" inputmode="decimal" class="input-peso-huevo" onclick="this.select()">
+  </div>
+  <div class="fila-huevo" id="filaHuevoExtra">
+    <div class="label-tactil">HUEVO EXTRA</div>
+    <input type="number" id="tactilHuevoExtra" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalHuevos()">
+    <span></span>
+  </div>
+  <div class="fila-huevo" id="filaHuevoRoto">
+    <div class="label-tactil">HUEVO ROTO</div>
+    <input type="number" id="tactilHuevoRoto" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalHuevos()">
+    <span></span>
+  </div>
+  <div class="fila-huevo fila-total-huevos">
+    <div class="label-tactil"><b>Total</b></div>
+    <input type="number" id="tactilTotalHuevos" value="0" class="input-grande-tactil" readonly tabindex="-1">
+    <span></span>
+  </div>
+  <div class="nota-huevos">El peso es opcional: pesa unos cuantos huevos de cada tamaño y anota el promedio.</div>
   </div>
 </div>
 

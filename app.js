@@ -109,8 +109,15 @@ function textoAves(l){
 }
 
 // "Engorde · Machos" (en ponedora y reproductora el sexo es obvio y no se repite)
+// Cada tipo de crianza usa uno de los tres formularios (engorde, ponedora, reproductora).
+// Un tipo nuevo (codornices, patos...) se comporta como el formulario que se le asignó.
+const FORMULARIOS = ['engorde', 'ponedora', 'reproductora'];
+let formularioPorTipo = { engorde: 'engorde', ponedora: 'ponedora', reproductora: 'reproductora' };
+function formularioDe(tipo){ return formularioPorTipo[tipo] || (FORMULARIOS.includes(tipo) ? tipo : 'engorde'); }
+function nombreTipoLote(l){ const t = l.tipoCrianza || l.tipo; return nombresTipo[t] || t; }
+
 function etiquetaTipo(l){
-  const base = nombresTipo[l.tipo] || l.tipo;
+  const base = nombreTipoLote(l);
   return l.tipo === 'engorde' || !['ponedora', 'reproductora'].includes(l.tipo)
     ? `${base} · ${NOMBRES_SEXO[sexoDeLote(l)]}` : base;
 }
@@ -208,6 +215,7 @@ function mapearRegistro(reg){
     humedad: reg.humedad_pct,
     postura: (reg.huevo_comercial || 0) + (reg.huevo_fertil || 0) + (reg.huevo_extra || 0) + (reg.huevo_roto || 0),
     huevoComercial: reg.huevo_comercial || 0,
+    huevosDetalle: reg.huevos_detalle || null,
     huevoFertil: reg.huevo_fertil || 0,
     huevoExtra: reg.huevo_extra || 0,
     huevoRoto: reg.huevo_roto || 0,
@@ -908,14 +916,14 @@ function renderGridGalpones(){
         div.classList.add('card-boton');
         div.innerHTML = `<h4>${esc(galpon.nombre)}</h4>
           <div class="datos-galpon">
-            <div><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Raza: ${esc(lote.raza)}</div>
+            <div><span class="pill ${esc(lote.tipo)}">${esc(nombreTipoLote(lote))}</span> · Raza: ${esc(lote.raza)}</div>
             <div>Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
             <div>Aves inicial: ${aves}</div>
             <div>Semana ${semanaDeGalpon(lote)}</div>
           </div>`;
       } else {
         div.innerHTML = `<h4 style="display:flex; align-items:center; gap:6px;">${esc(galpon.nombre)} ${badgeAlerta}<span style="margin-left:auto; font-size:20px; color:var(--texto-secundario);" aria-hidden="true">›</span></h4>
-          <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombresTipo[lote.tipo] || lote.tipo)}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
+          <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombreTipoLote(lote))}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
           <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
           <button class="btn-secundario" onclick="event.stopPropagation(); verHistorialGalpon(${galpon.id})">📊 Historial</button>`;
       }
@@ -944,7 +952,7 @@ async function verDetalleLoteCerrado(id){
   await cargarRegistrosDelLote(id);
   
   // Título dinámico
-  document.getElementById('tituloDetalleCerrado').textContent = `${galpon ? galpon.nombre : ''} · Lote ${g.numero} · ${nombresTipo[g.tipo] || g.tipo} · Raza: ${g.raza}`;
+  document.getElementById('tituloDetalleCerrado').textContent = `${galpon ? galpon.nombre : ''} · Lote ${g.numero} · ${nombreTipoLote(g)} · Raza: ${g.raza}`;
   
   let filas = '';
   const entradas = registrosSimple[g.id] || {};
@@ -1108,7 +1116,7 @@ async function seleccionarLote(id){
   const contenedorBotones = document.getElementById('botonesAccionTactil');
   const tablaSemanas = document.getElementById('semanasContainer');
 
-  document.getElementById('loteNombreTituloSimple').textContent = `${galpon.nombre} — Lote ${g.numero} (${nombresTipo[g.tipo] || g.tipo})`;
+  document.getElementById('loteNombreTituloSimple').textContent = `${galpon.nombre} — Lote ${g.numero} (${nombreTipoLote(g)})`;
 
   if (rolActual === 'galponero') {
     if (tablaSemanas) tablaSemanas.style.display = 'none';
@@ -1235,7 +1243,7 @@ function toggleFormNuevoLote(galponId){
 // Muestra los campos según el tipo de crianza y el sexo del lote.
 // soloSexo = true cuando solo cambió el sexo (no se recarga la lista de razas)
 function actualizarCamposNuevoLote(soloSexo){
-  const tipo = document.getElementById('nlTipo').value;
+  const tipo = formularioDe(document.getElementById('nlTipo').value);
   const sexo = sexoNuevoLote();
   // Ponedora (hembras) y reproductora (mixto) tienen el sexo definido; el resto lo elige
   document.getElementById('campoSexoLote').style.display = ['ponedora', 'reproductora'].includes(tipo) ? 'none' : 'block';
@@ -1251,7 +1259,7 @@ function actualizarCamposNuevoLote(soloSexo){
 }
 
 function sexoNuevoLote(){
-  const tipo = document.getElementById('nlTipo').value;
+  const tipo = formularioDe(document.getElementById('nlTipo').value);
   if (tipo === 'ponedora') return 'hembras';
   if (tipo === 'reproductora') return 'mixto';
   return document.getElementById('nlSexo').value || 'mixto';
@@ -1294,7 +1302,7 @@ async function crearLote(){
   if (sexo === 'mixto' && (numH <= 0 || numM <= 0)) { mostrarToast('En un lote mixto indica cuántas hembras y cuántos machos ingresan.', 'advertencia'); return; }
   if (numH + numM <= 0) { mostrarToast('Ingresa el número de aves.', 'advertencia'); return; }
   if (fechaIngreso > hoyISO()) { mostrarToast('La fecha de ingreso no puede ser futura.', 'advertencia'); return; }
-  const edadIngreso = ['ponedora', 'reproductora'].includes(tipo) ? (parseInt(document.getElementById('nlEdadIngreso').value) || 0) : 0;
+  const edadIngreso = ['ponedora', 'reproductora'].includes(formularioDe(tipo)) ? (parseInt(document.getElementById('nlEdadIngreso').value) || 0) : 0;
   if (edadIngreso < 0 || edadIngreso > 120) { mostrarToast('La edad al ingreso debe estar entre 0 y 120 semanas.', 'advertencia'); return; }
 
   const precioAve = parseFloat(document.getElementById(esRepro ? 'nlPrecioAveRepro' : 'nlPrecioAve').value);
@@ -2290,9 +2298,12 @@ async function guardarEdicionModal() {
 function renderListaTiposCrianza(){
   const cont = document.getElementById('listaTiposCrianza');
   if (!cont) return;
-  cont.innerHTML = tiposCrianza.map(t =>
-    `<span class="pill ${nombresTipo[t] && ['engorde','ponedora','reproductora'].includes(t) ? t : 'engorde'}" style="margin:3px 6px 3px 0; display:inline-block;">${esc(nombresTipo[t] || t)}</span>`
-  ).join('');
+  const NOMBRE_FORM = { engorde: 'formulario de engorde', ponedora: 'formulario de ponedoras', reproductora: 'formulario de reproductoras' };
+  cont.innerHTML = tiposCrianza.map(t => {
+    const f = formularioDe(t);
+    const extra = FORMULARIOS.includes(t) ? '' : ` <span style="opacity:.75; font-weight:500;">· ${NOMBRE_FORM[f]}</span>`;
+    return `<span class="pill ${f}" style="margin:3px 6px 3px 0; display:inline-block;">${esc(nombresTipo[t] || t)}${extra}</span>`;
+  }).join('');
   actualizarSelectTipos();
 }
 
@@ -2320,7 +2331,12 @@ async function agregarTipoCrianza(){
   if (!nombre) return;
   const id = nombre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g, '');
   if (!id || tiposCrianza.includes(id)){ mostrarToast('Ese tipo ya existe.', 'advertencia'); return; }
-  const { error } = await supabaseClient.from('tipos_crianza').insert([{ id, nombre }]);
+  const formulario = (document.getElementById('nuevoTipoFormulario') || {}).value || 'engorde';
+  let { error } = await supabaseClient.from('tipos_crianza').insert([{ id, nombre, formulario }]);
+  if (error && /formulario/i.test(error.message || '')){
+    mostrarToast('Primero ejecuta en Supabase el archivo sql/17_huevos_por_tamano_y_tipos_de_crianza.sql.', 'error', 8000);
+    return;
+  }
   if (error){
     console.error(error);
     mostrarToast('No se pudo guardar el tipo: ' + mensajeError(error), 'error');
@@ -2328,6 +2344,7 @@ async function agregarTipoCrianza(){
   }
   tiposCrianza.push(id);
   nombresTipo[id] = nombre;
+  formularioPorTipo[id] = formulario;
   input.value = '';
   renderListaTiposCrianza();
   mostrarToast(`Tipo "${nombre}" agregado.`, 'exito');
@@ -4451,7 +4468,7 @@ function renderDashboardResumen(){
     div.className = 'card-galpon';
     div.style.cursor = 'pointer';
     div.innerHTML = `<h4>${esc(galpon ? galpon.nombre : '')} ${badgeAlerta}</h4>
-      <div class="sub"><span class="pill ${esc(g.tipo)}">${esc(nombresTipo[g.tipo] || g.tipo)}</span> · Lote ${g.numero}</div>
+      <div class="sub"><span class="pill ${esc(g.tipo)}">${esc(nombreTipoLote(g))}</span> · Lote ${g.numero}</div>
       <div class="sub" style="margin-bottom:8px;">${kpiTexto} · Semana ${semanaDeGalpon(g)}</div>
       ${sparklineSVG(mortalidadSerie, '#E53935')}
       <div class="sub" style="margin-top:4px;">Tendencia de mortalidad diaria</div>
@@ -4590,7 +4607,7 @@ async function mostrarDetalleGalpon(id){
     kpis.innerHTML = `
       <div class="kpi"><div class="label">Saldo de aves</div><div class="valor">${saldo.toLocaleString('es')}</div></div>
       <div class="kpi"><div class="label">Raza</div><div class="valor" style="font-size:16px;">${esc(g.raza)}</div></div>
-      <div class="kpi"><div class="label">Tipo</div><div class="valor" style="font-size:16px;">${nombresTipo[g.tipo]}</div></div>
+      <div class="kpi"><div class="label">Tipo</div><div class="valor" style="font-size:16px;">${esc(nombreTipoLote(g))}</div></div>
       <div class="kpi"><div class="label">Semana</div><div class="valor">${semanaDeGalpon(g)}</div></div>
       <div class="kpi"><div class="label">Agua : alimento (último día)</div><div class="valor">${ultimaRelacion != null ? ultimaRelacion : '—'}</div><div class="delta" style="color:var(--texto-secundario);">Normal: 1,6 a 2,2</div></div>`;
     let html = `<div class="volver" id="volverVistaSemanal" style="display:none;" onclick="renderVistaSemanalGeneral()">← Volver a vista semanal</div>` +
@@ -4821,7 +4838,7 @@ function inicializarVistaTactil() {
   // Llenar el select de Medicinas (solo categoría 'medicina'); el valor es el id del producto
   const selectMed = document.getElementById('tactilMedSelect');
   if (selectMed) {
-    const medicinas = productosDisponibles.filter(p => p.categoria === 'medicina' && productoAplicaA(p, g.tipo));
+    const medicinas = productosDisponibles.filter(p => p.categoria === 'medicina' && productoAplicaA(p, g.tipoCrianza || g.tipo));
     selectMed.innerHTML = '<option value="">Seleccione...</option>' + 
       medicinas.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
   }
@@ -4846,15 +4863,14 @@ function inicializarVistaTactil() {
   if (filaHembras) filaHembras.style.display = sexo === 'machos' ? 'none' : 'flex';
   if (filaMachos) filaMachos.style.display = sexo === 'hembras' ? 'none' : 'flex';
 
-  // 2. Producción: la ponedora solo registra huevo comercial; la reproductora, los cuatro tipos
+  // 2. Producción: ponedora = comercial G, M, P y roto; reproductora = fértil, comercial G y P, extra y roto
   const visiblesPorTipo = {
-    ponedora: ['tactilHuevoComercial', 'tactilHuevoRoto'],
-    reproductora: ['tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto']
+    ponedora: ['filaHuevoG', 'filaHuevoM', 'filaHuevoP', 'filaHuevoRoto'],
+    reproductora: ['filaHuevoFertil', 'filaHuevoG', 'filaHuevoP', 'filaHuevoExtra', 'filaHuevoRoto']
   };
-  ['tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto'].forEach(id => {
-    const input = document.getElementById(id);
-    const fila = input ? input.closest('.fila-tactil') : null;
-    if (fila) fila.style.display = (visiblesPorTipo[g.tipo] || []).includes(id) ? 'flex' : 'none';
+  FILAS_HUEVO.forEach(id => {
+    const fila = document.getElementById(id);
+    if (fila) fila.style.display = (visiblesPorTipo[g.tipo] || []).includes(id) ? 'grid' : 'none';
   });
 
   // 3. Activar la primera pestaña por defecto
@@ -4930,11 +4946,19 @@ function actualizarFechaTactil() {
   document.getElementById('tactilAgua').value = datos.agua || 0;
   pesosMuestraTemp = datos.pesosMuestra ? [...datos.pesosMuestra] : [];
   document.getElementById('tactilPesoMuestra').value = '';
-  const huevos = { tactilHuevoComercial: datos.huevoComercial, tactilHuevoFertil: datos.huevoFertil, tactilHuevoExtra: datos.huevoExtra, tactilHuevoRoto: datos.huevoRoto, tactilPesoHuevo: datos.pesoHuevo };
-  Object.keys(huevos).forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.value = huevos[id] || 0;
-  });
+  // Huevos: con el detalle por tamaño; un día antiguo sin detalle muestra todo el comercial en G
+  const det = datos.huevosDetalle || null;
+  const esRepro = loteActual && loteActual.tipo === 'reproductora';
+  const huevos = {
+    tactilHuevoFertil: datos.huevoFertil, tactilHuevoExtra: datos.huevoExtra, tactilHuevoRoto: datos.huevoRoto,
+    tactilHuevoG: det ? det.g : datos.huevoComercial, tactilHuevoM: det ? det.m : 0, tactilHuevoP: det ? det.p : 0
+  };
+  Object.keys(huevos).forEach(id => { const el = document.getElementById(id); if (el) el.value = huevos[id] || 0; });
+  const pesos = {
+    tactilPesoFertil: det ? det.peso_fertil : (esRepro ? datos.pesoHuevo : null),
+    tactilPesoG: det ? det.peso_g : (esRepro ? null : datos.pesoHuevo), tactilPesoM: det ? det.peso_m : null, tactilPesoP: det ? det.peso_p : null
+  };
+  Object.keys(pesos).forEach(id => { const el = document.getElementById(id); if (el) el.value = pesos[id] || ''; });
   
   consumosTactilesTemp = datos.consumos ? datos.consumos.map(c => ({ ...c })) : [];
   renderizarConsumoTactil();
@@ -4952,7 +4976,8 @@ function actualizarFechaTactil() {
   if (zonaMedicacion) zonaMedicacion.style.display = yaGuardado ? 'none' : 'block';
 
   const inputs = ['tactilMortH', 'tactilMortM', 'tactilPeso', 'tactilTemp', 'tactilHumedad', 'tactilAgua', 'tactilPesoMuestra',
-                  'tactilHuevoComercial', 'tactilHuevoFertil', 'tactilHuevoExtra', 'tactilHuevoRoto', 'tactilPesoHuevo'];
+                  'tactilHuevoFertil', 'tactilHuevoG', 'tactilHuevoM', 'tactilHuevoP', 'tactilHuevoExtra', 'tactilHuevoRoto',
+                  'tactilPesoFertil', 'tactilPesoG', 'tactilPesoM', 'tactilPesoP'];
   inputs.forEach(id => {
     const el = document.getElementById(id);
     if (el) {
@@ -4988,14 +5013,52 @@ function actualizarFechaTactil() {
   renderParaHoyGalponero();
 }
 
+const FILAS_HUEVO = ['filaHuevoFertil', 'filaHuevoG', 'filaHuevoM', 'filaHuevoP', 'filaHuevoExtra', 'filaHuevoRoto'];
+
+// Suma solo las filas que se ven para el tipo de lote
 function actualizarTotalHuevos() {
   let total = 0;
-  ['tactilHuevoFertil', 'tactilHuevoComercial', 'tactilHuevoExtra', 'tactilHuevoRoto'].forEach(id => {
-    const input = document.getElementById(id);
+  FILAS_HUEVO.forEach(id => {
+    const fila = document.getElementById(id);
+    if (!fila || fila.style.display === 'none') return;
+    const input = fila.querySelector('.input-grande-tactil');
     if (input) total += parseInt(input.value) || 0;
   });
-  const spanTotal = document.getElementById('tactilTotalHuevos');
-  if (spanTotal) spanTotal.textContent = total;
+  const casilla = document.getElementById('tactilTotalHuevos');
+  if (casilla) { if ('value' in casilla) casilla.value = total; else casilla.textContent = total; }
+}
+
+// Lee los huevos del formulario: totales para los indicadores y el detalle por tamaño
+function leerHuevosTactil(tipo){
+  const n = id => { const fila = document.getElementById(id.fila); return fila && fila.style.display !== 'none' ? (parseInt(document.getElementById(id.cant).value) || 0) : 0; };
+  const pz = id => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : NaN; return isNaN(v) || v <= 0 ? null : v; };
+  const r = { comercial: 0, fertil: 0, extra: 0, roto: 0, pesoPromedio: null, detalle: null, error: null };
+  if (tipo !== 'ponedora' && tipo !== 'reproductora') return r;
+  const c = {
+    fertil: n({ fila: 'filaHuevoFertil', cant: 'tactilHuevoFertil' }), g: n({ fila: 'filaHuevoG', cant: 'tactilHuevoG' }),
+    m: n({ fila: 'filaHuevoM', cant: 'tactilHuevoM' }), p: n({ fila: 'filaHuevoP', cant: 'tactilHuevoP' }),
+    extra: n({ fila: 'filaHuevoExtra', cant: 'tactilHuevoExtra' }), roto: n({ fila: 'filaHuevoRoto', cant: 'tactilHuevoRoto' })
+  };
+  const pesos = { fertil: pz('tactilPesoFertil'), g: pz('tactilPesoG'), m: pz('tactilPesoM'), p: pz('tactilPesoP') };
+  // Un peso solo cuenta si hay huevos de ese tamaño
+  Object.keys(pesos).forEach(k => { if (!c[k]) pesos[k] = null; });
+  if (Object.values(pesos).some(v => v != null && (v < 20 || v > 120))) {
+    r.error = 'El peso del huevo va en gramos (normalmente entre 40 y 75 g).';
+    return r;
+  }
+  r.fertil = c.fertil; r.extra = c.extra; r.roto = c.roto;
+  r.comercial = c.g + c.m + c.p;
+  r.negativo = Object.values(c).some(v => v < 0);
+  // Peso promedio general (ponderado por la cantidad de cada tamaño)
+  let suma = 0, cuenta = 0;
+  Object.keys(pesos).forEach(k => { if (pesos[k] != null){ suma += pesos[k] * c[k]; cuenta += c[k]; } });
+  r.pesoPromedio = cuenta ? Math.round(suma / cuenta * 10) / 10 : null;
+  const d = {};
+  if (c.g) d.g = c.g; if (c.m) d.m = c.m; if (c.p) d.p = c.p;
+  if (pesos.g != null) d.peso_g = pesos.g; if (pesos.m != null) d.peso_m = pesos.m; if (pesos.p != null) d.peso_p = pesos.p;
+  if (pesos.fertil != null) d.peso_fertil = pesos.fertil;
+  r.detalle = Object.keys(d).length ? d : null;
+  return r;
 }
 
 // ============================================================
@@ -5099,7 +5162,7 @@ function inicializarConsumosTactiles() {
   const select = document.getElementById('tactilConsumoSelect');
   if (!select) return;
   // Solo los alimentos del tipo de crianza del lote
-  const tipo = loteActual ? loteActual.tipo : null;
+  const tipo = loteActual ? (loteActual.tipoCrianza || loteActual.tipo) : null;
   const alimentos = productosDisponibles.filter(p => p.categoria === 'alimento' && (!tipo || productoAplicaA(p, tipo)));
   select.innerHTML = '<option value="">Seleccione un alimento...</option>' + 
     alimentos.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
@@ -5211,6 +5274,7 @@ function registroLocalDesdeFormulario(datos){
     huevoComercial: r.huevo_comercial || 0, huevoFertil: r.huevo_fertil || 0,
     huevoExtra: r.huevo_extra || 0, huevoRoto: r.huevo_roto || 0,
     pesoHuevo: r.peso_huevo_g || null,
+    huevosDetalle: r.huevos_detalle || null,
     agua: r.agua_litros,
     pesosMuestra: r.pesos_muestra || [],
     uniformidad: muestra ? muestra.uniformidad : null,
@@ -5234,22 +5298,11 @@ async function guardarTactil() {
   const agua = parseFloat(document.getElementById('tactilAgua')?.value) || null;
   const muestra = calcularMuestra(pesosMuestraTemp);
 
-  let huevoComercial = 0, huevoFertil = 0, huevoExtra = 0, huevoRoto = 0, pesoHuevo = null;
-  if (g.tipo === 'ponedora' || g.tipo === 'reproductora') {
-    huevoComercial = parseInt(document.getElementById('tactilHuevoComercial')?.value) || 0;
-    huevoRoto = parseInt(document.getElementById('tactilHuevoRoto')?.value) || 0;
-    pesoHuevo = parseFloat(document.getElementById('tactilPesoHuevo')?.value) || null;
-    if (pesoHuevo != null && (pesoHuevo < 20 || pesoHuevo > 120)) {
-      mostrarToast('El peso del huevo va en gramos (normalmente entre 45 y 75 g).', 'advertencia');
-      return;
-    }
-  }
-  if (g.tipo === 'reproductora') {
-    huevoFertil = parseInt(document.getElementById('tactilHuevoFertil')?.value) || 0;
-    huevoExtra = parseInt(document.getElementById('tactilHuevoExtra')?.value) || 0;
-  }
+  const hv = leerHuevosTactil(g.tipo);
+  if (hv.error) { mostrarToast(hv.error, 'advertencia'); return; }
+  const huevoComercial = hv.comercial, huevoFertil = hv.fertil, huevoExtra = hv.extra, huevoRoto = hv.roto, pesoHuevo = hv.pesoPromedio;
 
-  if ([mortH, mortM, huevoComercial, huevoFertil, huevoExtra, huevoRoto].some(n => n < 0) || (peso != null && peso < 0) || (agua != null && agua < 0)) {
+  if (hv.negativo || [mortH, mortM, huevoComercial, huevoFertil, huevoExtra, huevoRoto].some(n => n < 0) || (peso != null && peso < 0) || (agua != null && agua < 0)) {
     mostrarToast('Los valores no pueden ser negativos.', 'advertencia');
     return;
   }
@@ -5296,7 +5349,8 @@ async function guardarTactil() {
       huevo_fertil: huevoFertil,
       huevo_extra: huevoExtra,
       huevo_roto: huevoRoto,
-      ...(pesoHuevo ? { peso_huevo_g: pesoHuevo } : {})
+      ...(pesoHuevo ? { peso_huevo_g: pesoHuevo } : {}),
+      ...(hv.detalle ? { huevos_detalle: hv.detalle } : {})
     },
     consumos: consumosTactilesTemp.map(c => ({ producto_id: c.producto_id, nombre: c.nombre, cantidad: c.cantidad, sacos: c.sacos ?? null, kg_por_saco: c.kg_por_saco ?? null })),
     medicinas: medicinasTactilesTemp.map(m => ({ producto_id: m.producto_id, nombre: m.nombre, cantidad: m.cantidad }))
@@ -5827,13 +5881,15 @@ async function cargarDatosDesdeNube() {
     (dbTipos || []).forEach(t => {
       if (!tiposCrianza.includes(t.id)) tiposCrianza.push(t.id);
       if (!nombresTipo[t.id]) nombresTipo[t.id] = t.nombre;
+      if (t.formulario) formularioPorTipo[t.id] = t.formulario;
     });
 
     lotes = (dbLotes || []).map(l => ({
       id: l.id,
       galponId: l.galpon_id,
       numero: l.numero_lote,
-      tipo: l.razas ? l.razas.tipo_crianza : 'engorde',
+      tipoCrianza: l.razas ? l.razas.tipo_crianza : 'engorde',   // el tipo real (puede ser "codornices")
+      tipo: formularioDe(l.razas ? l.razas.tipo_crianza : 'engorde'),   // el formulario que usa
       raza: l.razas ? l.razas.nombre : '—',
       numInicialH: l.aves_iniciales_h || 0,
       numInicialM: l.aves_iniciales_m || 0,
@@ -6272,7 +6328,7 @@ function construirPDFLiquidacion(d){
   const precioAve = lote.precio_ave != null ? dinero(lote.precio_ave) : '—';
   const datos = [
     ['Granja', granja ? granja.nombre : '—'], ['Galpón', galpon ? galpon.nombre : '—'],
-    ['Lote N.º', String(g.numero)], ['Tipo de crianza', nombresTipo[g.tipo] || g.tipo],
+    ['Lote N.º', String(g.numero)], ['Tipo de crianza', nombreTipoLote(g)],
     ['Raza', g.raza], ['Sexo', NOMBRES_SEXO[sexoDeLote(g)] || '—'],
     ['Fecha de ingreso', fechaLarga(g.fechaIngreso)], [preliminar ? 'Estado' : 'Fecha de cierre', preliminar ? 'En curso' : fechaLarga(r.fecha_cierre)],
     ['Aves iniciales', avesTexto], ['Precio por ave', precioAve],
@@ -6459,7 +6515,7 @@ async function abrirEditarLote(id){
   if (error){ mostrarToast('No se pudo leer el lote: ' + mensajeError(error), 'error'); return; }
   const l = fila || {};
   _loteEditando = g;
-  const razasMismoTipo = razasDB.filter(r => r.tipo_crianza === g.tipo);
+  const razasMismoTipo = razasDB.filter(r => r.tipo_crianza === (g.tipoCrianza || g.tipo));
   const mixto = sexoDeLote(g) === 'mixto';
   const conEdad = g.tipo === 'ponedora' || g.tipo === 'reproductora';
   const campo = (etiqueta, html) => `<div class="campo"><label>${etiqueta}</label>${html}</div>`;

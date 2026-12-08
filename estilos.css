@@ -2112,3 +2112,47 @@ details.plegable > summary .solo-cerrado{ color: var(--texto-secundario); overfl
 @media (prefers-reduced-motion: reduce){
   .logo-animado.picoteando .cabeza{ animation: none; }
 }
+
+/* ============================================================
+   VISTA DEL GALPONERO: consumo y producción en cuadrícula
+   ============================================================ */
+#zonaIngresoConsumo .fila-tactil.fila-consumo{
+  display: grid !important;
+  flex-direction: unset !important;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 6px 12px;
+  align-items: end;
+}
+#zonaIngresoConsumo .fila-consumo > *{ flex: none !important; width: 100% !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; box-sizing: border-box; }
+#zonaIngresoConsumo .fila-consumo .label-tactil{ padding-left: 2px; }
+
+.tabla-huevos{ display: flex; flex-direction: column; gap: 8px; }
+.fila-huevo{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px 72px;
+  gap: 10px;
+  align-items: center;
+  background: var(--fondo-panel-tactil, #F6F8FB);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+.fila-huevo .label-tactil{ font-size: 13px; padding: 0; margin: 0; }
+.fila-huevo .label-tactil b{ font-size: 15px; color: var(--texto); }
+.fila-huevo .input-grande-tactil{ width: 100%; height: 48px; font-size: 20px; }
+.input-peso-huevo{
+  width: 100%; height: 40px; text-align: center; font-size: 16px;
+  border: 1.5px solid #CBD6E3; border-radius: 10px; background: #fff; color: var(--texto);
+}
+.encabezado-huevos{ background: transparent; padding: 0 12px; }
+.encabezado-huevos .titulo-peso{ font-size: 11px; font-weight: 700; text-align: center; line-height: 1.2; color: var(--texto); }
+.fila-total-huevos{ background: transparent; border-top: 1.5px solid var(--texto); border-radius: 0; margin-top: 4px; padding-top: 12px; }
+.fila-total-huevos .input-grande-tactil{ background: #EEF2F7; color: var(--texto); font-weight: 700; }
+.nota-huevos{ font-size: 12px; color: var(--texto-secundario); padding: 2px 4px; }
+@media (max-width: 380px){
+  .fila-huevo{ grid-template-columns: minmax(0, 1fr) 88px 64px; gap: 8px; padding: 8px 10px; }
+}
+
+/* Encabezado del bloque "Ayer y alimento de hoy" en una sola línea */
+details.plegable > summary b{ white-space: nowrap; }
+details.plegable > summary{ min-width: 0; }
+details.plegable > summary .solo-cerrado{ min-width: 0; flex: 1; }
