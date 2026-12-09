@@ -7037,6 +7037,21 @@ function fraccionConteo(p, cond){
   });
   return n ? m / n : 0;
 }
+// Peso por debajo del cual queda la fracción indicada de la muestra (interpolando dentro de la clase)
+function pesoPercentil(p, frac){
+  const ancho = Number(p.ancho_clase) || ANCHO_CLASE;
+  const clases = Object.keys(p.conteo || {}).map(Number).filter(k => Number(p.conteo[k]) > 0).sort((a, b) => a - b);
+  const n = clases.reduce((a, k) => a + Number(p.conteo[k]), 0);
+  if (!n) return Number(p.promedio_g) || 0;
+  const meta = Math.max(0, Math.min(1, frac)) * n;
+  let acum = 0;
+  for (const k of clases){
+    const c = Number(p.conteo[k]);
+    if (acum + c >= meta) return k + ancho * ((meta - acum) / c);
+    acum += c;
+  }
+  return clases[clases.length - 1] + ancho;
+}
 function redondearAves(x){ return x >= 20 ? Math.round(x / 5) * 5 : Math.round(x); }
 function redondear10(x){ return Math.round(x / 10) * 10; }
 
@@ -7063,6 +7078,16 @@ function uniformidadGlobalSecciones(g){
 }
 
 // Traspasos sugeridos a partir del último pesaje de cada sección
+// Último movimiento entre dos secciones desde una fecha (en cualquier sentido, o solo de a → b)
+function movimientoDesde(g, a, b, fecha, soloIda){
+  const d = datosSecciones(g);
+  if (!d) return null;
+  const l = d.traspasos.filter(t => t.fecha >= fecha && (
+    (String(t.desde_id) === String(a) && String(t.hacia_id) === String(b)) ||
+    (!soloIda && String(t.desde_id) === String(b) && String(t.hacia_id) === String(a))));
+  return l.length ? l[l.length - 1] : null;
+}
+
 function sugerenciasTraspaso(g){
   const secs = seccionesActivas(g);
   const G = secs.find(s => s.tipo === 'grandes'), P = secs.find(s => s.tipo === 'pequenas'), R = secs.find(s => s.tipo === 'recuperacion');
@@ -7080,19 +7105,27 @@ function sugerenciasTraspaso(g){
     const corte = (mg + mp) / 2;
     const fG = fraccionConteo(pg, x => x < mg * 0.9 && x <= corte);
     const fP = fraccionConteo(pp, x => x > mp * 1.1 && x >= corte);
-    const aG = redondearAves(fG * G.aves), aP = redondearAves(fP * P.aves);
-    if (aG > 0) out.traspasos.push({ desde: G, hacia: P, aves: aG, pct: fG * 100,
-      regla: `las que pesen menos de ${fmtNum(redondear10(Math.min(mg * 0.9, corte)), 0)} g` });
-    if (aP > 0) out.traspasos.push({ desde: P, hacia: G, aves: aP, pct: fP * 100,
-      regla: `las que pesen más de ${fmtNum(redondear10(Math.max(mp * 1.1, corte)), 0)} g` });
-    if (!out.traspasos.length) out.lineas.push('Cada sección tiene sus aves dentro de su rango: no hay traspasos que hacer en esta ronda.');
+    // Intercambio de la misma cantidad en los dos sentidos: cada sección conserva sus aves (densidad).
+    // Se toma la cantidad mayor de aves fuera de rango, y se pasan las más livianas de Grandes
+    // y las más pesadas de Pequeñas.
+    const n = Math.min(redondearAves(Math.max(fG * G.aves, fP * P.aves)), G.aves, P.aves);
+    const rondaGP = pg.fecha > pp.fecha ? pg.fecha : pp.fecha;
+    const hecho = movimientoDesde(g, G.id, P.id, rondaGP);
+    if (n > 0 && hecho){
+      out.lineas.push(`Ya registraste el intercambio de esta ronda (${fmtNum(hecho.aves, 0)} aves el ${fechaCorta(hecho.fecha)}). La próxima sugerencia sale del siguiente pesaje.`);
+    } else if (n > 0){
+      const corteG = pesoPercentil(pg, n / G.aves), corteP = pesoPercentil(pp, 1 - n / P.aves);
+      out.traspasos.push({ intercambio: true, desde: G, hacia: P, aves: n, pct: Math.max(fG, fP) * 100,
+        regla: `de ${G.nombre}, las ${fmtNum(n, 0)} más livianas (menos de ${fmtNum(redondear10(corteG), 0)} g); de ${P.nombre}, las ${fmtNum(n, 0)} más pesadas (más de ${fmtNum(redondear10(corteP), 0)} g)` });
+    }
+    if (!out.traspasos.length && !hecho) out.lineas.push('Cada sección tiene sus aves dentro de su rango: no hay traspasos que hacer en esta ronda.');
   }
   // Recuperación: las que ya alcanzaron a las pequeñas vuelven
   const pr = R ? ultimoPesajeDe(g, R.id) : null;
   if (R && pr && R.aves > 0){
     const fR = fraccionConteo(pr, x => x >= mp * 0.9);
     const aR = redondearAves(fR * R.aves);
-    if (aR > 0) out.traspasos.push({ desde: R, hacia: P, aves: aR, pct: fR * 100,
+    if (aR > 0 && !movimientoDesde(g, R.id, P.id, pr.fecha, true)) out.traspasos.push({ desde: R, hacia: P, aves: aR, pct: fR * 100,
       regla: `las que pesen ${fmtNum(redondear10(mp * 0.9), 0)} g o más (ya alcanzaron a ${P.nombre})` });
   }
   // Pequeñas muy livianas: revisar a ojo si van a Recuperación
@@ -7122,7 +7155,7 @@ function mensajesSeccionesCopiloto(g){
   });
   const sug = sugerenciasTraspaso(g);
   if (sug.traspasos.length)
-    msgs.push({ nivel: 'atencion', texto: `Hay aves por pasar entre secciones (${sug.traspasos.map(t => `${fmtNum(t.aves, 0)} de ${t.desde.nombre} a ${t.hacia.nombre}`).join('; ')}). Detalle en la pestaña Secciones.` });
+    msgs.push({ nivel: 'atencion', texto: `Hay aves por pasar entre secciones (${sug.traspasos.map(t => t.intercambio ? `intercambiar ${fmtNum(t.aves, 0)} entre ${t.desde.nombre} y ${t.hacia.nombre}` : `${fmtNum(t.aves, 0)} de ${t.desde.nombre} a ${t.hacia.nombre}`).join('; ')}). Detalle en la pestaña Secciones.` });
 
   // CV del lote cerca de la semana 20 (regla del manual Ross de reproductoras)
   const semana = semanaDeGalpon(g);
@@ -7231,10 +7264,25 @@ function htmlSugerencias(g){
   const sug = sugerenciasTraspaso(g);
   if (!sug.traspasos.length && !sug.lineas.length) return '';
   const filas = sug.traspasos.map((t, i) => `<div class="fila-sugerencia">
-      <div>↔ Pasar <b>${fmtNum(t.aves, 0)} aves</b> de <b>${esc(t.desde.nombre)}</b> a <b>${esc(t.hacia.nombre)}</b>: ${esc(t.regla)} <span class="sub">(${fmtNum(t.pct, 0)} % de la muestra)</span></div>
+      ${t.intercambio
+        ? `<div>⇄ Intercambiar <b>${fmtNum(t.aves, 0)} aves</b> entre <b>${esc(t.desde.nombre)}</b> y <b>${esc(t.hacia.nombre)}</b>: ${esc(t.regla)}. <span class="sub">Cada sección queda con las mismas aves.</span></div>`
+        : `<div>↔ Pasar <b>${fmtNum(t.aves, 0)} aves</b> de <b>${esc(t.desde.nombre)}</b> a <b>${esc(t.hacia.nombre)}</b>: ${esc(t.regla)} <span class="sub">(${fmtNum(t.pct, 0)} % de la muestra)</span></div>`}
       <button type="button" class="btn-secundario btn-chico" onclick="abrirTraspaso(${i})">Registrar</button>
     </div>`).join('');
   return `<div class="rol-nota sugerencias-secciones"><b>Sugerencia del último pesaje</b>${filas}${sug.lineas.map(l => `<div style="margin-top:6px;">${esc(l)}</div>`).join('')}</div>`;
+}
+
+// Un intercambio son dos traspasos iguales y opuestos del mismo día: en el historial se muestran como uno
+function agruparIntercambios(lista){
+  const usados = new Set(), out = [];
+  lista.forEach((t, i) => {
+    if (usados.has(i)) return;
+    const j = lista.findIndex((u, k) => k !== i && !usados.has(k) && u.fecha === t.fecha && u.aves === t.aves &&
+      String(u.desde_id) === String(t.hacia_id) && String(u.hacia_id) === String(t.desde_id));
+    if (j >= 0){ usados.add(i); usados.add(j); out.push({ ...t, intercambio: true }); }
+    else { usados.add(i); out.push(t); }
+  });
+  return out;
 }
 
 function htmlPanelSecciones(g){
@@ -7256,12 +7304,14 @@ function htmlPanelSecciones(g){
   const rec = recordatorioPesajeSecciones(g);
   const historial = [
     ...d.pesajes.map(p => ({ fecha: p.fecha, id: p.id, orden: 1, html: `⚖️ <b>${esc(nombreSeccion(g, p.seccion_id))}</b>: ${fmtNum(p.n, 0)} aves · ${fmtNum(Number(p.promedio_g), 0)} g · CV ${p.cv != null ? fmtNum(Number(p.cv), 1) + ' %' : '—'} · U ${fmtNum(Number(p.uniformidad), 0)} %`, borrar: p.id })),
-    ...d.traspasos.map(t => ({ fecha: t.fecha, id: t.id, orden: 0, html: `↔ ${fmtNum(t.aves, 0)} aves de <b>${esc(nombreSeccion(g, t.desde_id))}</b> a <b>${esc(nombreSeccion(g, t.hacia_id))}</b>${t.motivo ? ` <span class="sub">· ${esc(t.motivo)}</span>` : ''}` }))
+    ...agruparIntercambios(d.traspasos).map(t => ({ fecha: t.fecha, id: t.id, orden: 0, html: t.intercambio
+      ? `⇄ Intercambio de ${fmtNum(t.aves, 0)} aves entre <b>${esc(nombreSeccion(g, t.desde_id))}</b> y <b>${esc(nombreSeccion(g, t.hacia_id))}</b>${t.motivo ? ` <span class="sub">· ${esc(t.motivo)}</span>` : ''}`
+      : `↔ ${fmtNum(t.aves, 0)} aves de <b>${esc(nombreSeccion(g, t.desde_id))}</b> a <b>${esc(nombreSeccion(g, t.hacia_id))}</b>${t.motivo ? ` <span class="sub">· ${esc(t.motivo)}</span>` : ''}` }))
   ].sort((a, b) => (b.fecha.localeCompare(a.fecha)) || (b.orden - a.orden) || (b.id - a.id)).slice(0, 20);
   return `
     <div class="botones-fila acciones-secciones">
       <button onclick="abrirPesajeSeccion()">⚖️ Pesar sección</button>
-      <button class="btn-secundario" onclick="abrirTraspaso()">↔ Traspaso</button>
+      <button class="btn-secundario" onclick="abrirTraspaso()">⇄ Intercambio</button>
       <button class="btn-secundario" onclick="abrirEditarSecciones()">✏️ Editar</button>
     </div>
     ${rec && rec.cuando === 'Hoy' ? `<div class="rol-nota" style="background:var(--amarillo-suave); border-color:var(--amarillo); margin-top:12px;">📋 Toca el pesaje de secciones (cada ${DIAS_ENTRE_PESAJES} días).</div>` : ''}
@@ -7286,7 +7336,7 @@ function htmlSeccionesTactil(g){
     ${htmlSugerencias(g)}
     <div class="botones-fila" style="margin-top:10px;">
       <button type="button" onclick="abrirPesajeSeccion()">⚖️ Pesar sección</button>
-      <button type="button" class="btn-secundario" onclick="abrirTraspaso()">↔ Traspaso</button>
+      <button type="button" class="btn-secundario" onclick="abrirTraspaso()">⇄ Intercambio</button>
     </div>
   </details>`;
 }
@@ -7395,35 +7445,64 @@ function abrirTraspaso(idxSugerencia){
   const secs = seccionesActivas(g);
   if (secs.length < 2){ mostrarToast('Se necesitan al menos dos secciones.', 'advertencia'); return; }
   const sug = idxSugerencia != null ? sugerenciasTraspaso(g).traspasos[idxSugerencia] : null;
-  const desde = sug ? sug.desde.id : secs[0].id, hacia = sug ? sug.hacia.id : secs[1].id;
+  const G = secs.find(s => s.tipo === 'grandes'), P = secs.find(s => s.tipo === 'pequenas');
+  const desde = sug ? sug.desde.id : (G || secs[0]).id, hacia = sug ? sug.hacia.id : (P && P !== G ? P : secs[1]).id;
+  const modo = sug ? (sug.intercambio ? 'intercambio' : 'traspaso') : 'intercambio';
   const opciones = sel => secs.map(s => `<option value="${s.id}" ${String(s.id) === String(sel) ? 'selected' : ''}>${esc(s.nombre)} (${fmtNum(s.aves, 0)})</option>`).join('');
-  abrirVentanaSecciones('↔ Pasar aves entre secciones', `
+  abrirVentanaSecciones('⇄ Mover aves entre secciones', `
+    <div class="chips-seccion" style="margin-bottom:10px;">
+      <button type="button" id="trModoInt" class="${modo === 'intercambio' ? '' : 'btn-secundario'}" onclick="cambiarModoTraspaso('intercambio')">⇄ Intercambio</button>
+      <button type="button" id="trModoUno" class="${modo === 'traspaso' ? '' : 'btn-secundario'}" onclick="cambiarModoTraspaso('traspaso')">→ En un solo sentido</button>
+    </div>
+    <input type="hidden" id="trModo" value="${modo}">
     <div class="form-traspaso">
-      <label>Desde<select id="trDesde">${opciones(desde)}</select></label>
-      <label>Hacia<select id="trHacia">${opciones(hacia)}</select></label>
-      <label>Aves que pasaron<input type="number" id="trAves" inputmode="numeric" min="1" value="${sug ? sug.aves : ''}" placeholder="0"></label>
+      <label><span id="trLblDesde">${modo === 'intercambio' ? 'Sección' : 'Desde'}</span><select id="trDesde">${opciones(desde)}</select></label>
+      <label><span id="trLblHacia">${modo === 'intercambio' ? 'Con la sección' : 'Hacia'}</span><select id="trHacia">${opciones(hacia)}</select></label>
+      <label><span id="trLblAves">${modo === 'intercambio' ? 'Aves en cada sentido' : 'Aves que pasaron'}</span><input type="number" id="trAves" inputmode="numeric" min="1" value="${sug ? sug.aves : ''}" placeholder="0"></label>
       <label>Fecha<input type="date" id="trFecha" value="${hoyISO()}" max="${hoyISO()}"></label>
       <label class="ancho-completo">Motivo<select id="trMotivo">
         <option>Clasificación por pesaje</option><option>Ave muy pequeña</option><option>Ave lastimada o débil</option><option>Ya se recuperó</option><option>Otro</option>
       </select></label>
     </div>
+    <div class="sub" id="trNota">${modo === 'intercambio' ? 'Se pasa la misma cantidad en los dos sentidos: cada sección queda con sus mismas aves (misma densidad).' : 'Las aves salen de una sección y entran a la otra (por ejemplo, a Recuperación).'}</div>
     ${sug ? `<div class="sub">Sugerido: ${esc(sug.regla)}. Escribe las aves que realmente pasaste.</div>` : ''}
-    <div class="botones-fila"><button type="button" onclick="guardarTraspaso()">Guardar traspaso</button></div>`);
+    <div class="botones-fila"><button type="button" onclick="guardarTraspaso()">Guardar</button></div>`);
+}
+function cambiarModoTraspaso(modo){
+  document.getElementById('trModo').value = modo;
+  const inter = modo === 'intercambio';
+  document.getElementById('trModoInt').className = inter ? '' : 'btn-secundario';
+  document.getElementById('trModoUno').className = inter ? 'btn-secundario' : '';
+  document.getElementById('trLblDesde').textContent = inter ? 'Sección' : 'Desde';
+  document.getElementById('trLblHacia').textContent = inter ? 'Con la sección' : 'Hacia';
+  document.getElementById('trLblAves').textContent = inter ? 'Aves en cada sentido' : 'Aves que pasaron';
+  document.getElementById('trNota').textContent = inter
+    ? 'Se pasa la misma cantidad en los dos sentidos: cada sección queda con sus mismas aves (misma densidad).'
+    : 'Las aves salen de una sección y entran a la otra (por ejemplo, a Recuperación).';
 }
 async function guardarTraspaso(){
   const g = loteActual;
   const desde = Number(document.getElementById('trDesde').value), hacia = Number(document.getElementById('trHacia').value);
   const aves = parseInt(document.getElementById('trAves').value) || 0;
+  const inter = document.getElementById('trModo').value === 'intercambio';
   if (desde === hacia){ mostrarToast('Elige dos secciones distintas.', 'advertencia'); return; }
   if (aves <= 0){ mostrarToast('Escribe cuántas aves pasaron.', 'advertencia'); return; }
-  const { error } = await supabaseClient.rpc('registrar_traspaso_seccion', {
-    p_desde: desde, p_hacia: hacia, p_aves: aves,
-    p_fecha: document.getElementById('trFecha').value || hoyISO(),
-    p_motivo: document.getElementById('trMotivo').value
-  });
-  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  const fecha = document.getElementById('trFecha').value || hoyISO();
+  const motivo = document.getElementById('trMotivo').value;
+  let error;
+  if (inter){
+    ({ error } = await supabaseClient.rpc('registrar_intercambio_seccion', { p_a: desde, p_b: hacia, p_aves: aves, p_fecha: fecha, p_motivo: motivo }));
+    if (error && funcionNoExiste(error)){
+      // Sin el SQL 20: dos traspasos seguidos
+      ({ error } = await supabaseClient.rpc('registrar_traspaso_seccion', { p_desde: desde, p_hacia: hacia, p_aves: aves, p_fecha: fecha, p_motivo: motivo }));
+      if (!error) ({ error } = await supabaseClient.rpc('registrar_traspaso_seccion', { p_desde: hacia, p_hacia: desde, p_aves: aves, p_fecha: fecha, p_motivo: motivo }));
+    }
+  } else {
+    ({ error } = await supabaseClient.rpc('registrar_traspaso_seccion', { p_desde: desde, p_hacia: hacia, p_aves: aves, p_fecha: fecha, p_motivo: motivo }));
+  }
+  if (error){ mostrarToast(mensajeError(error), 'error'); await cargarSecciones(g); return; }
   cerrarVentanaSecciones();
-  mostrarToast(`Traspaso guardado: ${fmtNum(aves, 0)} aves.`, 'exito');
+  mostrarToast(inter ? `Intercambio guardado: ${fmtNum(aves, 0)} aves en cada sentido.` : `Traspaso guardado: ${fmtNum(aves, 0)} aves.`, 'exito');
   await cargarSecciones(g);
 }
 
@@ -7597,7 +7676,7 @@ async function guardarPesajeSeccion(){
 }
 
 Object.assign(window, { abrirEditarSecciones, agregarFilaSeccion, quitarFilaSeccion, guardarSecciones, actualizarSumaSecciones,
-  abrirTraspaso, guardarTraspaso, borrarPesajeSeccion, abrirPesajeSeccion, armarCuadroPesaje, cambiarSeccionPesaje,
+  abrirTraspaso, cambiarModoTraspaso, guardarTraspaso, borrarPesajeSeccion, abrirPesajeSeccion, armarCuadroPesaje, cambiarSeccionPesaje,
   ampliarCuadroPesaje, sumarConteo, restarConteo, deshacerConteo, guardarPesajeSeccion, cerrarVentanaSecciones });
 
 Object.assign(window, { alternarMenuPerfil, cerrarMenuPerfil, ocultarRecordatorioAvisos, generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
