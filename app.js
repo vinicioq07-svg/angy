@@ -2635,7 +2635,10 @@ async function guardarNuevaRaza(){
     const inputs = tr.querySelectorAll('input');
     const semana = parseInt(inputs[0].value);
     if (!semana) return;
-    const fila = {};
+    // Se conservan los datos extra de la guía oficial (machos, alimento, huevo, nacimiento)
+    const previa = razasDB.find(r => r.nombre.toLowerCase() === (_razaEnEdicion || nombre).toLowerCase()) || razasDB.find(r => r.nombre.toLowerCase() === nombre.toLowerCase());
+    const fila = { ...((previa && previa.guia_semanas && previa.guia_semanas[semana]) || {}) };
+    ['pesoEsperadoG', 'tempIdealC', 'mortAcumPct', 'consumoAcumG', 'produccionPct'].forEach(k => delete fila[k]);
     if (inputs[1].value) fila.pesoEsperadoG = parseFloat(inputs[1].value);
     if (inputs[2].value) fila.tempIdealC = parseFloat(inputs[2].value);
     if (inputs[3].value) fila.mortAcumPct = parseFloat(inputs[3].value);
@@ -3301,6 +3304,12 @@ function copilotoLote(g, hist){
       if (post.pctRoto != null && post.pctRoto > 5){
         add('atencion', `Huevo roto o sucio: ${fmtNum(post.pctRoto)} % en los últimos 7 días (conviene mantenerlo bajo el 3-5 %). Revisar nidos, recolección y calidad de cáscara.`);
       }
+      const filaH = guia && guia.semanas ? guia.semanas[semanaDeGalpon(g)] : null;
+      if (post.pesoHuevo && filaH && Number(filaH.pesoHuevoG) > 0){
+        const dh = (post.pesoHuevo / Number(filaH.pesoHuevoG) - 1) * 100;
+        if (dh < -4) add('atencion', `Peso del huevo ${fmtNum(post.pesoHuevo, 1)} g (7 días), ${fmtNum(-dh, 0)} % bajo la guía (${fmtNum(Number(filaH.pesoHuevoG), 1)} g en la semana ${semanaDeGalpon(g)}). Revisar alimento (proteína, energía), agua y temperatura.`);
+        else add('ok', `Peso del huevo ${fmtNum(post.pesoHuevo, 1)} g: acorde a la guía (${fmtNum(Number(filaH.pesoHuevoG), 1)} g).`);
+      }
       if (g.tipo === 'reproductora' && post.relacionMH != null && (post.relacionMH < 7 || post.relacionMH > 12)){
         add('atencion', `Relación macho:hembra de ${fmtNum(post.relacionMH)} machos por cada 100 hembras (lo habitual es 8 a 10). ${post.relacionMH < 7 ? 'Puede bajar la fertilidad.' : 'Exceso de machos: puede haber estrés y peleas.'}`);
       }
@@ -3786,6 +3795,18 @@ async function cargarIncubaciones(){
   renderIncubaciones();
 }
 
+// Nacimiento esperado según la guía: promedio (ponderado por huevos) de la semana de edad de cada carga
+function guiaNacimiento(g, cargas){
+  const sem = guiasRaza[g.raza] && guiasRaza[g.raza].semanas;
+  if (!sem || !esFechaCalculable(g.fechaIngreso)) return null;
+  let h = 0, s = 0;
+  cargas.forEach(c => {
+    const f = sem[Math.ceil(diaDeVida(g, c.fecha_carga) / 7)];
+    if (f && Number(f.nacimientoPct) > 0){ h += c.huevos_cargados; s += c.huevos_cargados * Number(f.nacimientoPct); }
+  });
+  return h ? s / h : null;
+}
+
 function renderIncubaciones(){
   const g = loteActual;
   const lista = incubacionesLote;
@@ -3799,7 +3820,7 @@ function renderIncubaciones(){
   document.getElementById('incubacionKpis').innerHTML = lista.length ? `
     <div class="kpi"><div class="label">Fertilidad</div><div class="valor">${pct(fertiles, cargadosConFertil)}</div><div class="delta" style="color:var(--texto-secundario);">fértiles ÷ cargados</div></div>
     <div class="kpi"><div class="label">Incubabilidad</div><div class="valor">${pct(nacidosConFertil, fertiles)}</div><div class="delta" style="color:var(--texto-secundario);">nacidos ÷ fértiles</div></div>
-    <div class="kpi"><div class="label">Nacimiento</div><div class="valor">${pct(nacidos, cargados)}</div><div class="delta" style="color:var(--texto-secundario);">nacidos ÷ cargados</div></div>
+    <div class="kpi"><div class="label">Nacimiento</div><div class="valor">${pct(nacidos, cargados)}</div><div class="delta" style="color:var(--texto-secundario);">nacidos ÷ cargados${guiaNacimiento(g, conResultado) != null ? ` · guía ${fmtNum(guiaNacimiento(g, conResultado), 1)} %` : ''}</div></div>
     <div class="kpi"><div class="label">Pollitos por gallina alojada</div><div class="valor">${g.numInicialH ? fmtNum(nacidos / g.numInicialH, 2) : '—'}</div><div class="delta" style="color:var(--texto-secundario);">${fmtNum(nacidos, 0)} pollitos en total</div></div>` : '';
   document.getElementById('incubacionLista').innerHTML = lista.length ? `<div class="tabla-scroll"><table>
     <tr><th>Carga</th><th>Huevos cargados</th><th>Fértiles</th><th>Nacidos</th><th>Fertilidad</th><th>Incubabilidad</th><th>Nacimiento</th><th>Notas</th><th></th></tr>
@@ -6749,6 +6770,15 @@ async function cargarEconomiaGranja(){
 //  GALPONERO: LO QUE SE HIZO AYER Y EL ALIMENTO SUGERIDO PARA HOY
 //  (para que quien reemplace al galponero sepa cuánto suministrar)
 // ============================================================
+function kgSacoDe(entradas, conDatos){
+  let kgSaco = null;
+  for (let i = conDatos.length - 1; i >= 0 && !kgSaco; i--){
+    const c = (entradas[conDatos[i]].consumos || []).find(x => x.kg_por_saco);
+    if (c) kgSaco = num(c.kg_por_saco);
+  }
+  return kgSaco;
+}
+
 function infoAlimentoHoy(g){
   const entradas = registrosSimple[g.id] || {};
   const hoy = hoyISO();
@@ -6787,14 +6817,26 @@ function infoAlimentoHoy(g){
   const ult3 = porAve.slice(-3);
   const gAveReal = ult3.length ? ult3.reduce((a, b) => a + b, 0) / ult3.length : null;
   let kg = null, fuente = '';
+  // Programa de alimentación de la guía (reproductoras): g/ave/día de hembras y machos de la semana
+  const filaSem = semanas && semanas[sem];
+  if (filaSem && Number(filaSem.alimentoHembraG) > 0 && vivas > 0){
+    let vivasM = g.numInicialM || 0;
+    claves.filter(k => k < hoy).forEach(k => { vivasM -= entradas[k].mortM || 0; });
+    vivasM = Math.max(0, Math.min(vivasM, vivas));
+    const vivasH = vivas - vivasM;
+    const aH = Number(filaSem.alimentoHembraG), aM = Number(filaSem.alimentoMachoG) || aH;
+    kg = (vivasH * aH + vivasM * aM) / 1000;
+    const ajustes = (typeof seccionesActivas === 'function' ? seccionesActivas(g) : []).filter(x => Number(x.ajuste_alimento_g) && x.aves > 0);
+    const kgAjuste = ajustes.reduce((a, x) => a + x.aves * Number(x.ajuste_alimento_g) / 1000, 0);
+    kg += kgAjuste;
+    fuente = `programa de ${g.raza}, semana ${sem}: hembras ${fmtNum(aH, 0)} g/ave/día${vivasM ? `, machos ${fmtNum(aM, 0)} g/ave/día` : ''}${kgAjuste ? ` (incluye ${kgAjuste > 0 ? '+' : ''}${fmtNum(kgAjuste, 1)} kg del ajuste por secciones)` : ''}`;
+    return { ultimaClave, esAyer: ultimaClave === ayer, ultimo: ultimaClave ? entradas[ultimaClave] : null,
+      hoyRegistrado: !!(entradas[hoy] && !entradas[hoy].soloVentas), kg, kgSaco: kgSacoDe(entradas, conDatos), fuente, vivas };
+  }
   if (gAveGuia > 0 && vivas > 0){ kg = gAveGuia * vivas / 1000; fuente = `según la guía de ${g.raza} para ${fmtNum(vivas, 0)} aves`; }
   else if (gAveReal > 0 && vivas > 0){ kg = gAveReal * vivas / 1000; fuente = `según lo que comieron en los últimos ${ult3.length} día(s), para ${fmtNum(vivas, 0)} aves`; }
   // Tamaño del saco: el del último alimento suministrado
-  let kgSaco = null;
-  for (let i = conDatos.length - 1; i >= 0 && !kgSaco; i--){
-    const c = (entradas[conDatos[i]].consumos || []).find(x => x.kg_por_saco);
-    if (c) kgSaco = num(c.kg_por_saco);
-  }
+  const kgSaco = kgSacoDe(entradas, conDatos);
   return {
     ultimaClave, esAyer: ultimaClave === ayer, ultimo: ultimaClave ? entradas[ultimaClave] : null,
     hoyRegistrado: !!(entradas[hoy] && !entradas[hoy].soloVentas),
@@ -7167,6 +7209,8 @@ function renderSecciones(){
 function htmlTarjetaSeccion(g, s){
   const p = ultimoPesajeDe(g, s.id);
   const aj = Number(s.ajuste_alimento_g) || 0;
+  const filaG = guiasRaza[g.raza] && guiasRaza[g.raza].semanas && esFechaCalculable(g.fechaIngreso) ? guiasRaza[g.raza].semanas[Math.ceil(diaDeVida(g, hoyISO()) / 7)] : null;
+  const aGuia = filaG && Number(filaG.alimentoHembraG) > 0 ? Number(filaG.alimentoHembraG) : null;
   let pesaje = '<div class="sub" style="margin:4px 0 0;">Sin pesajes todavía</div>';
   if (p){
     const obj = Number(p.peso_objetivo_g) || pesoObjetivoLote(g, p.fecha);
@@ -7177,7 +7221,9 @@ function htmlTarjetaSeccion(g, s){
   return `<div class="tarjeta-seccion ${claseTipoSeccion(s.tipo)}">
     <div class="seccion-cab"><b>${esc(s.nombre)}</b><span>${fmtNum(s.aves, 0)} aves</span></div>
     ${pesaje}
-    ${aj ? `<div class="seccion-alimento">🌾 ${aj > 0 ? '+' : ''}${fmtNum(aj, 1)} g/ave/día <span>(${aj > 0 ? '+' : ''}${fmtNum(aj * s.aves / 1000, 1)} kg/día)</span></div>` : ''}
+    ${aGuia
+      ? `<div class="seccion-alimento">🌾 <b>${fmtNum(aGuia + aj, 1)} g/ave/día</b> <span>(guía ${fmtNum(aGuia, 0)}${aj ? ` ${aj > 0 ? '+' : '−'} ${fmtNum(Math.abs(aj), 1)}` : ''}) ≈ ${fmtNum((aGuia + aj) * s.aves / 1000, 1)} kg/día</span></div>`
+      : (aj ? `<div class="seccion-alimento">🌾 ${aj > 0 ? '+' : ''}${fmtNum(aj, 1)} g/ave/día <span>(${aj > 0 ? '+' : ''}${fmtNum(aj * s.aves / 1000, 1)} kg/día)</span></div>` : '')}
   </div>`;
 }
 
