@@ -551,3 +551,92 @@ body.modo-galponero .acciones-tactil{
   .fila-editar-seccion input, .fila-editar-seccion select{ padding: 8px 5px; font-size: 14px; }
   .fila-sugerencia{ flex-direction: column; align-items: stretch; }
 }
+
+/* ============================================================
+   SEMANAS DEL LOTE (PC y celular): un solo encabezado, filas tipo tabla
+   ============================================================ */
+.semanas-v2{ border: 1px solid var(--borde); border-radius: 14px; overflow: visible; background: #fff; }
+.semanas-v2 .sem-fila{ display: grid; grid-template-columns: var(--cols-pc); align-items: center; gap: 8px; padding: 11px 18px; }
+.semanas-v2 .sem-celda{ text-align: center; min-width: 0; font-variant-numeric: tabular-nums; }
+.semanas-v2 .sem-celda.col-semana{ text-align: left; }
+.semanas-v2 .sem-enc{ font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-secundario);
+  background: #F7F9FC; border-bottom: 1px solid var(--borde); border-radius: 14px 14px 0 0; padding-top: 10px; padding-bottom: 10px; }
+.semanas-v2 .sem-enc .col-semana{ text-transform: none; font-size: 12px; color: var(--texto); letter-spacing: 0; }
+.semanas-v2 .semana-item{ border: none !important; border-radius: 0 !important; box-shadow: none !important; margin: 0 !important; border-bottom: 1px solid var(--borde) !important; overflow: visible; }
+.semanas-v2 .sem-cab{ cursor: pointer; user-select: none; transition: background .15s; }
+.semanas-v2 .sem-cab:hover{ background: var(--azul-muy-claro, #EEF4FB); }
+.semanas-v2 .semana-item.expandida > .sem-cab{ background: var(--azul-muy-claro, #EEF4FB); }
+.semanas-v2 .sem-cab .sem-celda{ font-size: 15px; font-weight: 600; color: var(--texto); }
+.semanas-v2 .sem-cab .sem-celda.destacado{ color: var(--azul-profundo); }
+.semanas-v2 .sem-cab .semana-titulo{ font-size: 16px; min-width: 0; width: auto; }
+.semanas-v2 .sem-cab .semana-badge{ font-size: 10.5px; }
+.semanas-v2 .sem-celda.flecha{ font-size: 11px !important; color: var(--texto-secundario) !important; transition: transform .2s; margin: 0 !important; }
+.semanas-v2 .semana-contenido{ display: none; max-height: none !important; padding: 4px 18px 16px; background: #FBFCFE; }
+.semanas-v2 .semana-item.expandida .semana-contenido{ display: block; }
+.semanas-v2 .totales-v2{ background: var(--azul-claro); border-radius: 0 0 14px 14px; }
+.semanas-v2 .totales-v2 .sem-celda{ font-weight: 800; color: var(--azul-profundo); font-size: 15px; }
+.semanas-v2 .totales-v2 .col-semana{ font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.ver-semanas-anteriores{ display: block; width: 100%; margin: 0 !important; border-radius: 0 !important; background: #F2F5F9 !important; color: var(--azul-principal) !important;
+  border: none !important; border-bottom: 1px solid var(--borde) !important; box-shadow: none !important; padding: 10px !important; font-size: 13px !important; font-weight: 600; }
+.tabla-semana .fila-editable{ cursor: pointer; }
+.tabla-semana .fila-editable:hover td{ background: var(--azul-muy-claro, #EEF4FB); }
+.tabla-semana small, .sub-dato{ font-size: 11.5px; color: var(--texto-secundario); font-weight: 500; }
+.tabla-semana .celda-alimento{ text-align: left; font-size: 12px; line-height: 1.35; }
+@media (min-width: 769px){
+  .semanas-v2 .sem-enc{ position: sticky; top: 0; z-index: 5; }
+}
+@media (max-width: 768px){
+  .semanas-v2{ border: none; border-radius: 0; background: transparent; }
+  .semanas-v2 .sem-fila{ grid-template-columns: var(--cols-movil); gap: 4px; padding: 10px 8px; }
+  .semanas-v2 .solo-pc{ display: none !important; }
+  .semanas-v2 .sem-enc{ font-size: 9.5px; background: transparent; border-radius: 0; padding: 8px 8px 6px; letter-spacing: .02em; line-height: 1.2; }
+  .semanas-v2 .sem-enc .col-semana{ font-size: 11px; text-align: center; }
+  .semanas-v2 .sem-celda.col-semana{ text-align: center; }
+  .semanas-v2 .txt-semana{ display: none; }
+  .semanas-v2 .sem-enc .col-semana{ font-size: 10px !important; }
+  .semanas-v2 .sem-cab .sem-celda{ font-size: 15px; }
+  .semanas-v2 .semana-contenido{ padding: 4px 4px 12px; }
+  .semanas-v2 .totales-v2{ border-radius: 12px; margin-top: 8px; padding: 12px 8px; }
+  .semanas-v2 .totales-v2 .col-semana{ font-size: 10px; }
+}
+
+/* ============================================================
+   REGISTRO DEL DÍA (administrador y supervisor)
+   ============================================================ */
+.modal-content.modal-registro{ max-width: 940px; }
+.sub-titulo-modal{ display: block; font-size: 13px; font-weight: 500; color: var(--texto-secundario); margin-top: 2px; font-family: 'Inter', sans-serif; }
+.sub-titulo-modal::first-letter{ text-transform: uppercase; }
+.form-registro{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 6px; }
+.bloque-registro{ border: 1px solid var(--borde); border-radius: 14px; padding: 14px 16px; background: #fff; min-width: 0; }
+.bloque-registro h4{ margin: 0 0 12px; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.campos-registro{ display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.campos-registro label, .tabla-huevos-admin .enc{ display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--texto-secundario); }
+.campos-registro small{ font-size: 11px; font-weight: 500; }
+.form-registro input, .form-registro select, .form-registro textarea{ width: 100%; min-width: 0; padding: 9px 10px; font-size: 15px; }
+.form-registro input:disabled{ background: #F2F4F7; color: var(--texto-secundario); }
+.fila-producto-admin{ display: grid; grid-template-columns: minmax(0, 1.5fr) 76px minmax(0, 1.25fr) 32px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.fila-producto-admin.medicina{ grid-template-columns: minmax(0, 1.7fr) 86px 64px 32px; }
+.fila-producto-admin .unidad{ font-size: 13px; color: var(--texto-secundario); }
+.fila-producto-admin .nombre-sin-producto{ font-size: 14px; font-weight: 600; padding: 9px 0; }
+.fila-producto-admin .sugerida{ grid-column: 1 / -1; font-size: 12px; background: var(--amarillo-suave); border-radius: 8px; padding: 5px 9px; margin-top: -2px; }
+.tabla-huevos-admin .enc, .tabla-huevos-admin .fila{ display: grid; grid-template-columns: minmax(0, 1fr) 96px 96px; gap: 6px; align-items: center; }
+.tabla-huevos-admin .enc{ flex-direction: initial; margin-bottom: 4px; text-align: center; }
+.tabla-huevos-admin .fila{ margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+.muestra-admin{ margin-top: 12px; }
+.muestra-admin summary{ cursor: pointer; font-size: 13px; font-weight: 600; color: var(--azul-principal); margin-bottom: 6px; }
+.acciones-registro{ position: sticky; bottom: -1px; z-index: 3; background: #fff; display: flex; align-items: center; gap: 10px; padding: 14px 0 4px; margin-top: 14px; border-top: 1px solid var(--borde); }
+.acciones-registro > span{ flex: 1; }
+.acciones-registro button{ min-height: 46px; padding: 0 22px; }
+@media (max-width: 768px){
+  .form-registro{ grid-template-columns: 1fr; gap: 10px; }
+  .bloque-registro{ padding: 12px; }
+  .campos-registro{ grid-template-columns: 1fr 1fr; }
+  .fila-producto-admin{ grid-template-columns: minmax(0, 1fr) 62px 104px 26px; gap: 4px; }
+  .fila-producto-admin.medicina{ grid-template-columns: minmax(0, 1fr) 68px 48px 28px; }
+  .form-registro input, .form-registro select{ padding: 9px 6px; font-size: 14px; }
+  .fila-producto-admin select{ font-size: 13px; padding: 9px 2px 9px 6px; }
+  .tabla-huevos-admin .enc, .tabla-huevos-admin .fila{ grid-template-columns: minmax(0, 1fr) 80px 80px; }
+  .acciones-registro{ padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+  .acciones-registro > span{ display: none; }
+  .acciones-registro button{ flex: 1; white-space: nowrap; font-size: 15px; padding: 0 10px; }
+}

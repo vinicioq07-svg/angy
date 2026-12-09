@@ -1533,387 +1533,253 @@ function calcular(){
 // ============================================================
 //  MODO SIMPLE - VISTA DE SEMANAS COLAPSABLES
 // ============================================================
+// Columnas del resumen semanal según el tipo de crianza (movil: las que se ven en el celular)
+function columnasSemana(g){
+  const postura = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  return postura ? [
+    { k: 'mort', t: 'Mortalidad', movil: true },
+    { k: 'saldo', t: 'Saldo aves', movil: true, destacado: true },
+    { k: 'cons', t: 'Alimento (kg)', movil: true },
+    { k: 'gave', t: 'g/ave/día' },
+    { k: 'huevos', t: 'Huevos' },
+    { k: 'postura', t: 'Postura %', movil: true },
+    { k: 'peso', t: 'Peso (g)' }
+  ] : [
+    { k: 'mort', t: 'Mortalidad', movil: true },
+    { k: 'salida', t: 'Salida/venta' },
+    { k: 'saldo', t: 'Saldo aves', movil: true, destacado: true },
+    { k: 'cons', t: 'Alimento (kg)', movil: true },
+    { k: 'gave', t: 'g/ave/día' },
+    { k: 'peso', t: 'Peso (g)', movil: true }
+  ];
+}
+let _verTodasLasSemanas = {};          // loteId → true para ver también las semanas antiguas
+const SEMANAS_VISIBLES = 8;
+
+// Arma los días de una semana con el saldo de aves (total y hembras) de cada día
+function calcularSemanasLote(g){
+  const entradas = registrosSimple[g.id] || {};
+  const ingreso = new Date(g.fechaIngreso + 'T00:00:00');
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const diasTotales = Math.max(0, Math.floor((hoy - ingreso) / 86400000) + 1);
+  const semanasMostrar = Math.max(Math.ceil(diasTotales / 7), 2);
+  let saldo = g.numInicial, saldoH = g.tipo === 'reproductora' ? (g.numInicialH || 0) : g.numInicial;
+  const semanas = [];
+  for (let s = 0; s < semanasMostrar; s++){
+    const sem = { num: s + 1, dias: [], mort: 0, salida: 0, cons: 0, huevos: 0, avesDia: 0, avesDiaH: 0, peso: null, pendiente: false, gaveSuma: 0, gaveN: 0 };
+    for (let d = 0; d < 7; d++){
+      const numDia = s * 7 + d + 1;
+      const fecha = new Date(ingreso); fecha.setDate(ingreso.getDate() + numDia - 1);
+      const key = fechaISO(fecha);
+      const e = entradas[key];
+      const inicio = saldo;
+      let estado = 'futuro', data = null;
+      if (e && e.soloVentas){
+        sem.salida += e.salida || 0; saldo -= e.salida || 0; saldoH -= g.tipo === 'reproductora' ? 0 : (e.salida || 0);
+      }
+      if (e && !e.soloVentas){
+        estado = 'guardado'; data = e;
+        sem.mort += e.mort || 0; sem.salida += e.salida || 0; sem.cons += num(e.cons);
+        if (inicio > 0 && num(e.cons) > 0){ sem.gaveSuma += num(e.cons) * 1000 / inicio; sem.gaveN++; }
+        const huevos = (e.huevoComercial || 0) + (e.huevoFertil || 0) + (e.huevoExtra || 0) + (e.huevoRoto || 0);
+        sem.huevos += huevos;
+        if (huevos > 0 || g.tipo !== 'engorde'){ sem.avesDia += inicio; sem.avesDiaH += saldoH; }
+        saldo -= (e.mort || 0) + (e.salida || 0);
+        saldoH -= g.tipo === 'reproductora' ? (e.mortH || 0) : (e.mort || 0) + (e.salida || 0);
+        if (e.peso != null) sem.peso = e.peso;
+      } else if (fecha <= hoy){
+        estado = fecha.getTime() === hoy.getTime() ? 'hoy' : 'atrasado';
+        sem.pendiente = true;
+      }
+      sem.dias.push({ numDia, fecha, fechaTxt: formatearFechaCorta(fecha), key, estado, data, saldoAcumulado: saldo, saldoInicio: inicio, saldoH });
+    }
+    sem.saldo = saldo;
+    sem.futura = sem.dias.every(d => d.estado === 'futuro');
+    sem.gave = sem.gaveN ? sem.gaveSuma / sem.gaveN : null;
+    sem.posturaPct = sem.avesDiaH > 0 && sem.huevos > 0 ? 100 * sem.huevos / sem.avesDiaH : null;
+    semanas.push(sem);
+  }
+  return semanas;
+}
+
+function valorColumnaSemana(c, s){
+  switch (c.k){
+    case 'mort': return fmtNum(s.mort, 0);
+    case 'salida': return fmtNum(s.salida, 0);
+    case 'saldo': return fmtNum(s.saldo, 0);
+    case 'cons': return s.cons ? fmtNum(s.cons, 0) : '—';
+    case 'gave': return s.gave != null ? fmtNum(s.gave, 0) : '—';
+    case 'huevos': return s.huevos ? fmtNum(s.huevos, 0) : '—';
+    case 'postura': return s.posturaPct != null ? fmtNum(s.posturaPct, 1) : '—';
+    case 'peso': return s.peso != null ? fmtNum(s.peso, 0) : '—';
+  }
+  return '';
+}
+
 function renderizarSemanas() {
   const g = loteActual;
   if (!esFechaCalculable(g.fechaIngreso)) return;
   renderCalendarioManejo(g);
-
   const container = document.getElementById('semanasContainer');
   if (!container) return;
-  container.innerHTML = '';
-  // Encabezado único de columnas (en el celular las semanas se ven como filas de una tabla)
-  const encabezado = document.createElement('div');
-  encabezado.className = 'semanas-encabezado';
-  encabezado.innerHTML = '<span>Semana</span><span>Cons. alim</span><span>Mortalidad</span><span>Saldo aves</span><span>Peso</span><span></span>';
-  container.appendChild(encabezado);
+  container.classList.add('semanas-v2');
 
-  const ingreso = new Date(g.fechaIngreso + 'T00:00:00');
-  const hoy = new Date(); hoy.setHours(0,0,0,0);
-  const diasTotales = Math.max(0, Math.floor((hoy - ingreso) / 86400000) + 1);
-  const semanasTotales = Math.max(1, Math.ceil(diasTotales / 7));
-  const semanasMostrar = Math.max(semanasTotales, 2);
+  const cols = columnasSemana(g);
+  const nMovil = cols.filter(c => c.movil).length;
+  container.style.setProperty('--cols-pc', `118px repeat(${cols.length}, minmax(0, 1fr)) 96px 22px`);
+  container.style.setProperty('--cols-movil', `46px repeat(${nMovil}, minmax(0, 1fr)) 14px`);
+  const celda = (c, html) => `<span class="sem-celda col-${c.k}${c.movil ? '' : ' solo-pc'}${c.destacado ? ' destacado' : ''}">${html}</span>`;
 
-  let totalMortGlobal = 0;
-  let totalSalidaGlobal = 0;
-  let totalIngGlobal = 0;
-  let totalConsGlobal = 0;
-  let saldoAvesGlobal = g.numInicial;
-  let saldoAlimGlobal = 0;
+  const semanas = calcularSemanasLote(g);
+  // En lotes largos se muestran las últimas semanas; las anteriores, a pedido
+  const ocultas = !_verTodasLasSemanas[g.id] && semanas.length > SEMANAS_VISIBLES + 2 ? semanas.length - SEMANAS_VISIBLES : 0;
+  const off = edadIngresoSem(g);
 
-  for (let s = 0; s < semanasMostrar; s++) {
-    const semanaNum = s + 1;
-    const entradas = registrosSimple[g.id] || {};
-    
-    let saldoAvesSemana = saldoAvesGlobal;
-    let saldoAlimSemana = saldoAlimGlobal;
-    let totalMortSemana = 0;
-    let totalSalidaSemana = 0;
-    let totalIngSemana = 0;
-    let totalConsSemana = 0;
-    let ultimoPeso = null;
-    let hayPendiente = false;
-    
-    const diasSemanaArr = [];
-    
-    for (let d = 0; d < 7; d++) {
-      const numDia = s * 7 + d + 1;
-      const fecha = new Date(ingreso);
-      fecha.setDate(ingreso.getDate() + numDia - 1);
-      const key = fecha.getFullYear() + '-' + String(fecha.getMonth()+1).padStart(2,'0') + '-' + String(fecha.getDate()).padStart(2,'0');
-      const fechaTxt = formatearFechaCorta(fecha);
-      
-      let estado = 'futuro';
-      let data = null;
-      
-      const soloVentas = entradas[key] && entradas[key].soloVentas;
-      if (soloVentas) {
-        // ventas de aves de ese día: se descuentan del saldo, pero el día sigue pendiente
-        totalSalidaSemana += entradas[key].salida || 0;
-        saldoAvesSemana -= entradas[key].salida || 0;
-      }
-      if (entradas[key] && !soloVentas) {
-        estado = 'guardado';
-        data = entradas[key];
-        totalMortSemana += data.mort || 0;
-        totalSalidaSemana += data.salida || 0;
-        totalIngSemana += data.ing || 0;
-        totalConsSemana += data.cons || 0;
-        saldoAvesSemana -= data.mort + (data.salida||0);
-        saldoAlimSemana += data.ing - data.cons;
-        if (data.peso != null) ultimoPeso = data.peso;
-      } else if (fecha > hoy) {
-        estado = 'futuro';
-      } else {
-        estado = 'atrasado';
-        if (fecha.getTime() === hoy.getTime()) estado = 'hoy';
-        hayPendiente = true;
-      }
-      
-      diasSemanaArr.push({
-        numDia,
-        fecha,
-        fechaTxt,
-        key,
-        estado,
-        data,
-        saldoAcumulado: saldoAvesSemana,
-        saldoAlimAcumulado: saldoAlimSemana
-      });
-    }
-    
-    totalMortGlobal += totalMortSemana;
-    totalSalidaGlobal += totalSalidaSemana;
-    totalIngGlobal += totalIngSemana;
-    totalConsGlobal += totalConsSemana;
-    saldoAvesGlobal = saldoAvesSemana;
-    saldoAlimGlobal = saldoAlimSemana;
-    
-    let badgeClase = 'completa';
-    let badgeTexto = 'Completa';
-    if (hayPendiente) {
-      badgeClase = 'pendiente';
-      badgeTexto = 'Pendiente';
-    }
-    if (diasSemanaArr.every(d => d.estado === 'futuro')) {
-      badgeClase = 'futura';
-      badgeTexto = 'Próxima';
-    }
-    
-    const semanaItem = document.createElement('div');
-    semanaItem.className = 'semana-item';
-    if (_semanaExpandida === semanaNum) semanaItem.classList.add('expandida');
-    
-    const pesoDisplay = ultimoPeso !== null ? ultimoPeso : '—';
-    const vistaActual = _vistaSemanaActual[semanaNum] || 'tabla';
-    
-    semanaItem.innerHTML = `
-      <div class="semana-header" onclick="toggleSemana(${semanaNum})">
-        <span class="semana-titulo ${badgeClase}"><span class="txt-semana">Semana </span>${semanaNum + edadIngresoSem(g)}</span>
-        <div class="semana-resumen">
-          <div class="col col-mort">
-            <span class="label">Mortalidad</span>
-            <span class="valor">${totalMortSemana}</span>
-          </div>
-          <div class="col col-salida">
-            <span class="label">Salida/Venta</span>
-            <span class="valor">${totalSalidaSemana}</span>
-          </div>
-          <div class="col col-saldo">
-            <span class="label">Saldo aves</span>
-            <span class="valor destacado">${saldoAvesSemana}</span>
-          </div>
-          <div class="col col-ing">
-            <span class="label">Ing. Alim</span>
-            <span class="valor">${totalIngSemana}</span>
-          </div>
-          <div class="col col-cons">
-            <span class="label">Cons. Alim</span>
-            <span class="valor">${fmtNum(totalConsSemana, 0)}</span>
-          </div>
-          <div class="col col-peso">
-            <span class="label">Peso</span>
-            <span class="valor">${pesoDisplay}</span>
-          </div>
-        </div>
-        <span class="semana-badge ${badgeClase}">${badgeTexto}</span>
-        <span class="flecha">▼</span>
+  let html = `<div class="sem-fila sem-enc"><span class="sem-celda col-semana">Semana</span>${cols.map(c => celda(c, c.t)).join('')}<span class="sem-celda solo-pc"></span><span class="sem-celda"></span></div>`;
+  if (ocultas){
+    html += `<button type="button" class="ver-semanas-anteriores" onclick="verTodasLasSemanas(true)">▲ Ver las semanas ${1 + off} a ${ocultas + off} (${ocultas} semanas anteriores)</button>`;
+  } else if (_verTodasLasSemanas[g.id] && semanas.length > SEMANAS_VISIBLES + 2){
+    html += `<button type="button" class="ver-semanas-anteriores" onclick="verTodasLasSemanas(false)">▼ Mostrar solo las últimas ${SEMANAS_VISIBLES} semanas</button>`;
+  }
+  semanas.slice(ocultas).forEach(s => {
+    const badge = s.futura ? ['futura', 'Próxima'] : s.pendiente ? ['pendiente', 'Pendiente'] : ['completa', 'Completa'];
+    const vista = _vistaSemanaActual[s.num] || 'tabla';
+    html += `<div class="semana-item${_semanaExpandida === s.num ? ' expandida' : ''}" id="semana-item-${s.num}">
+      <div class="sem-fila sem-cab" onclick="toggleSemana(${s.num})">
+        <span class="sem-celda col-semana semana-titulo ${badge[0]}"><span class="txt-semana">Semana </span>${s.num + off}</span>
+        ${cols.map(c => celda(c, valorColumnaSemana(c, s))).join('')}
+        <span class="sem-celda solo-pc"><span class="semana-badge ${badge[0]}">${badge[1]}</span></span>
+        <span class="sem-celda flecha">▼</span>
       </div>
       <div class="semana-contenido">
         <div class="sub">
-          <span>${diasSemanaArr.length} días · ${diasSemanaArr.filter(d=>d.estado==='guardado').length} registrados</span>
-          <button class="toggle-vista-semana" onclick="cambiarVistaSemana(${semanaNum}, event)">${vistaActual === 'tabla' ? '📇 Ver tarjetas' : '📊 Ver tabla'}</button>
+          <span>${s.dias.filter(d => d.estado === 'guardado').length} de 7 días registrados</span>
+          <button class="toggle-vista-semana" onclick="cambiarVistaSemana(${s.num}, event)">${vista === 'tabla' ? '📇 Ver tarjetas' : '📊 Ver tabla'}</button>
         </div>
-        <div class="tabla-scroll">
-          <div id="semana-${semanaNum}-contenido"></div>
-        </div>
+        <div class="tabla-scroll"><div id="semana-${s.num}-contenido"></div></div>
       </div>
-    `;
-    
-    container.appendChild(semanaItem);
-    
-    const contenidoDiv = semanaItem.querySelector(`#semana-${semanaNum}-contenido`);
-    if (vistaActual === 'tabla') {
-      renderSemanaTabla(contenidoDiv, diasSemanaArr, g);
-    } else {
-      renderSemanaTarjetas(contenidoDiv, diasSemanaArr, g);
-    }
-  }
-  
-  const footerDiv = document.createElement('div');
-  footerDiv.className = 'totales-footer';
-  footerDiv.innerHTML = `
-    <div class="col col-total"><span class="label">TOTAL</span><span class="valor" style="font-size:13px;">—</span></div>
-    <div class="col col-mort"><span class="label">Mortalidad</span><span class="valor">${totalMortGlobal}</span></div>
-    <div class="col col-salida"><span class="label">Salida/Venta</span><span class="valor">${totalSalidaGlobal}</span></div>
-    <div class="col col-saldo"><span class="label">Saldo aves</span><span class="valor">${saldoAvesGlobal}</span></div>
-    <div class="col col-ing"><span class="label">Ing. Alim</span><span class="valor">${totalIngGlobal}</span></div>
-    <div class="col col-cons"><span class="label">Cons. Alim</span><span class="valor">${fmtNum(totalConsGlobal, 0)}</span></div>
-    <div class="col col-peso"><span class="label">Peso</span><span class="valor">—</span></div>
-  `;
-  container.appendChild(footerDiv);
+    </div>`;
+  });
+
+  // Totales del lote
+  const tot = { mort: 0, salida: 0, cons: 0, huevos: 0, avesDiaH: 0, gaveSuma: 0, gaveN: 0, peso: null };
+  semanas.forEach(s => {
+    tot.mort += s.mort; tot.salida += s.salida; tot.cons += s.cons; tot.huevos += s.huevos; tot.avesDiaH += s.avesDiaH;
+    tot.gaveSuma += s.gaveSuma; tot.gaveN += s.gaveN; if (s.peso != null) tot.peso = s.peso;
+  });
+  tot.saldo = semanas.length ? semanas[semanas.length - 1].saldo : g.numInicial;
+  tot.gave = tot.gaveN ? tot.gaveSuma / tot.gaveN : null;
+  tot.posturaPct = tot.avesDiaH > 0 && tot.huevos > 0 ? 100 * tot.huevos / tot.avesDiaH : null;
+  html += `<div class="sem-fila totales-v2"><span class="sem-celda col-semana">Total</span>${cols.map(c => celda(c, valorColumnaSemana(c, tot))).join('')}<span class="sem-celda solo-pc"></span><span class="sem-celda"></span></div>`;
+  container.innerHTML = html;
+
+  semanas.slice(ocultas).forEach(s => {
+    const div = document.getElementById(`semana-${s.num}-contenido`);
+    if (!div || _semanaExpandida !== s.num) return;   // solo se dibuja el detalle de la semana abierta
+    if ((_vistaSemanaActual[s.num] || 'tabla') === 'tabla') renderSemanaTabla(div, s.dias, g);
+    else renderSemanaTarjetas(div, s.dias, g);
+  });
+}
+
+function verTodasLasSemanas(si){
+  if (!loteActual) return;
+  _verTodasLasSemanas[loteActual.id] = !!si;
+  renderizarSemanas();
+}
+
+// Detalle de un día para la tabla y las tarjetas
+function datosDiaTexto(d, g){
+  const e = d.data;
+  const postura = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const mixto = sexoDeLote(g) === 'mixto';
+  const huevos = (e.huevoComercial || 0) + (e.huevoFertil || 0) + (e.huevoExtra || 0) + (e.huevoRoto || 0);
+  const base = g.tipo === 'reproductora' ? d.saldoH : d.saldoInicio;
+  return {
+    mort: mixto && (e.mortM || 0) > 0 ? `${e.mort} <small>(${e.mortH || 0} H · ${e.mortM} M)</small>` : String(e.mort || 0),
+    alimento: (e.consumos && e.consumos.length)
+      ? e.consumos.map(c => `<div>${esc(textoCantidadConsumo(c))} <span class="sub-dato">${esc(c.nombre)}</span></div>`).join('')
+      : (num(e.cons) > 0 ? `${fmtNum(e.cons)} kg` : '—'),
+    gave: d.saldoInicio > 0 && num(e.cons) > 0 ? fmtNum(num(e.cons) * 1000 / d.saldoInicio, 0) : '—',
+    agua: e.agua != null && num(e.agua) > 0 ? fmtNum(e.agua) : '—',
+    peso: e.peso ? `${fmtNum(e.peso, 0)}${e.uniformidad != null ? ` <small>U ${e.uniformidad}%</small>` : ''}` : '—',
+    huevos: postura ? (huevos ? fmtNum(huevos, 0) + (g.tipo === 'reproductora' && e.huevoFertil ? ` <small>${fmtNum(e.huevoFertil, 0)} fért.</small>` : '') : '0') : '',
+    pct: postura && base > 0 ? fmtNum(100 * huevos / base, 1) + ' %' : '—',
+    pesoHuevo: e.pesoHuevo ? fmtNum(e.pesoHuevo, 1) : '—',
+    med: e.medicinas && e.medicinas.length ? e.medicinas.map(m => `<span class="med-tag">${esc(m.nombre)} <span class="med-cant">${fmtNum(m.cantidad, 2)}</span></span>`).join(' ') : '—'
+  };
 }
 
 function renderSemanaTabla(container, dias, g) {
-  const esPonedora = g.tipo === 'ponedora' || g.tipo === 'reproductora';
-  let html = `
-    <table class="tabla-semana">
-      <tr>
-        <th>Día</th>
-        <th>Fecha</th>
-        <th>Mortalidad</th>
-        <th>Salida</th>
-        <th>Saldo aves</th>
-        <th>Ing. alim</th>
-        <th>Cons. alim</th>
-        <th>Agua (L)</th>
-        <th>Saldo alim</th>
-        <th>Peso (g)</th>
-        ${esPonedora ? '<th>Postura</th><th>%</th>' : ''}
-        <th>Medicina</th>
-      </tr>
-  `;
-  
-  let totMort=0, totSalida=0, totIng=0, totCons=0, totAgua=0;
-  
+  const postura = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const nCols = 10 + (postura ? 3 : 0);
+  let html = `<table class="tabla-semana"><tr>
+    <th>Día</th><th>Fecha</th><th>Mortalidad</th><th>Salida</th><th>Saldo aves</th><th>Alimento</th><th>g/ave</th><th>Agua (L)</th><th>Peso (g)</th>
+    ${postura ? '<th>Huevos</th><th>Postura</th><th>Peso huevo</th>' : ''}<th>Medicina</th></tr>`;
+  let tMort = 0, tSal = 0, tCons = 0, tAgua = 0, tHuevos = 0;
+  const off = edadIngresoDias(g);
   dias.forEach(d => {
-    if (d.estado === 'guardado' && d.data) {
-      let medHtml = '—';
-      if (d.data.medicinas && d.data.medicinas.length) {
-        medHtml = d.data.medicinas.map(m => 
-          `<span class="med-tag">${esc(m.nombre)} <span class="med-cant">${m.cantidad||0}</span></span>`
-        ).join(' ');
-      }
-      const pct = esPonedora && d.saldoAcumulado > 0 ? ((d.data.postura/d.saldoAcumulado)*100).toFixed(1)+'%' : '—';
-      
-      // 🔥 Formateamos el detalle de los consumos
-      let consHtml = '—';
-      let totalConsumoDia = 0; // Variable para acumular el total del día
-      
-      if (d.data.consumos && d.data.consumos.length > 0) {
-        // Si hay consumos en el array, mostramos el detalle
-        consHtml = d.data.consumos.map(c => 
-          `<div style="font-size:11px;">${textoCantidadConsumo(c)} ${esc(c.nombre)}</div>`
-        ).join('');
-        
-        // Sumamos las cantidades para el total de la fila
-        totalConsumoDia = d.data.consumos.reduce((sum, c) => sum + (parseFloat(c.cantidad) || 0), 0);
-      } else if (d.data.cons) {
-        // Si es un dato viejo (solo total), mostramos el número
-        consHtml = d.data.cons + ' kg';
-        totalConsumoDia = d.data.cons;
-      }
-
-      // Administrador y supervisor pueden abrir un día guardado para corregirlo (queda en la bitácora)
-      const editable = esStaff() ? ` style="cursor:pointer;" title="Clic para editar" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : '';
-      html += `<tr class="fila-bloqueada"${editable}>
-        <td><span class="dia-label">☑ Día ${d.numDia}</span></td>
-        <td>${d.fechaTxt}</td>
-        <td>${d.data.mort}</td>
-        <td>${d.data.salida||0}</td>
-        <td>${d.saldoAcumulado.toLocaleString('es')}</td>
-        <td>${d.data.ing||0}</td>
-        <td>${consHtml}</td>
-        <td>${d.data.agua != null ? d.data.agua : '—'}</td>
-        <td>${d.saldoAlimAcumulado !== undefined ? d.saldoAlimAcumulado + ' kg' : '0 kg'}</td>
-        <td>${d.data.peso ? d.data.peso+' g' : '—'}${d.data.uniformidad != null ? `<div style="font-size:10px;">U ${d.data.uniformidad}%</div>` : ''}</td>
-        ${esPonedora ? `<td>${d.data.postura||0}</td><td>${pct}</td>` : ''}
-        <td>${medHtml}</td>
-      </tr>`;
-      
-      totMort += d.data.mort || 0;
-      totSalida += d.data.salida || 0;
-      totIng += d.data.ing || 0;
-      totCons += totalConsumoDia;
-      totAgua += d.data.agua || 0;
-      
-    } else if (d.estado === 'hoy' || d.estado === 'atrasado') {
-      html += `<tr class="fila-hoy" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')">
-        <td>${d.estado === 'hoy' ? '🔽' : '⚠️'} Día ${d.numDia}</td>
-        <td>${d.fechaTxt}</td>
-        <td colspan="${9 + (esPonedora ? 2 : 0)}">📝 Haz clic para registrar</td>
-      </tr>`;
+    const diaVida = d.numDia + off;
+    if (d.estado === 'guardado' && d.data){
+      const t = datosDiaTexto(d, g), e = d.data;
+      const editable = esStaff() ? ` title="Clic para editar" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : '';
+      html += `<tr class="fila-bloqueada${esStaff() ? ' fila-editable' : ''}"${editable}>
+        <td><span class="dia-label">Día ${diaVida}</span></td><td>${d.fechaTxt}</td>
+        <td>${t.mort}</td><td>${e.salida || 0}</td><td>${fmtNum(d.saldoAcumulado, 0)}</td>
+        <td class="celda-alimento">${t.alimento}</td><td>${t.gave}</td><td>${t.agua}</td><td>${t.peso}</td>
+        ${postura ? `<td>${t.huevos}</td><td>${t.pct}</td><td>${t.pesoHuevo}</td>` : ''}
+        <td>${t.med}</td></tr>`;
+      tMort += e.mort || 0; tSal += e.salida || 0; tCons += num(e.cons); tAgua += num(e.agua);
+      tHuevos += (e.huevoComercial || 0) + (e.huevoFertil || 0) + (e.huevoExtra || 0) + (e.huevoRoto || 0);
+    } else if (d.estado === 'hoy' || d.estado === 'atrasado'){
+      html += `<tr class="fila-hoy"${esStaff() ? ` onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : ''}>
+        <td>${d.estado === 'hoy' ? '🔽' : '⚠️'} Día ${diaVida}</td><td>${d.fechaTxt}</td>
+        <td colspan="${nCols - 2}">📝 ${d.estado === 'hoy' ? 'Hoy: clic para registrar' : 'Sin registrar: clic para registrar'}</td></tr>`;
     } else {
-      html += `<tr class="fila-futuro">
-        <td>📅 Día ${d.numDia}</td>
-        <td>${d.fechaTxt}</td>
-        <td colspan="${9 + (esPonedora ? 2 : 0)}">—</td>
-      </tr>`;
+      html += `<tr class="fila-futuro"><td>Día ${diaVida}</td><td>${d.fechaTxt}</td><td colspan="${nCols - 2}">—</td></tr>`;
     }
   });
-  
-  html += `
-      <tr class="fila-total">
-        <td>TOTAL</td>
-        <td></td>
-        <td>${totMort}</td>
-        <td>${totSalida}</td>
-        <td></td>
-        <td>${totIng}</td>
-        <td>${totCons}</td>
-        <td>${totAgua ? Math.round(totAgua * 10) / 10 : ''}</td>
-        <td></td>
-        <td></td>
-        ${esPonedora ? '<td></td><td></td>' : ''}
-        <td></td>
-      </tr>
-    </table>
-  `;
-  
+  html += `<tr class="fila-total"><td>Total</td><td></td><td>${fmtNum(tMort, 0)}</td><td>${fmtNum(tSal, 0)}</td><td></td>
+    <td>${tCons ? fmtNum(tCons) + ' kg' : ''}</td><td></td><td>${tAgua ? fmtNum(tAgua) : ''}</td><td></td>
+    ${postura ? `<td>${tHuevos ? fmtNum(tHuevos, 0) : ''}</td><td></td><td></td>` : ''}<td></td></tr></table>`;
   container.innerHTML = html;
 }
 
 function renderSemanaTarjetas(container, dias, g) {
-  const esPonedora = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const postura = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const off = edadIngresoDias(g);
   let html = '<div class="registros-grid">';
-  
   dias.forEach(d => {
-    if (d.estado === 'guardado' && d.data) {
-      let medHtml = '—';
-      if (d.data.medicinas && d.data.medicinas.length) {
-        medHtml = d.data.medicinas.map(m => 
-          `<span class="med-tag">${esc(m.nombre)} <span class="cant">${m.cantidad||0}</span></span>`
-        ).join(' ');
-      }
-      const pct = esPonedora && d.saldoAcumulado > 0 ? ((d.data.postura/d.saldoAcumulado)*100).toFixed(1)+'%' : '—';
-      
+    const diaVida = d.numDia + off;
+    if (d.estado === 'guardado' && d.data){
+      const t = datosDiaTexto(d, g), e = d.data;
       const editable = esStaff() ? ` style="cursor:pointer;" title="Clic para editar" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : '';
-      html += `
-        <div class="registro-card"${editable}>
-          <div class="card-header">
-            <span class="dia">📌 Día ${d.numDia}</span>
-            <span class="fecha">${d.fechaTxt}</span>
-          </div>
-          <div class="card-body">
-            <div class="item"><span class="label">Mortalidad</span><span class="value">${d.data.mort}</span></div>
-            <div class="item"><span class="label">Salida</span><span class="value">${d.data.salida||0}</span></div>
-            <div class="item"><span class="label">Saldo aves</span><span class="value destacado">${d.saldoAcumulado.toLocaleString('es')}</span></div>
-            <div class="item"><span class="label">Saldo alim</span><span class="value">${d.saldoAlimAcumulado !== undefined ? d.saldoAlimAcumulado + ' kg' : '0 kg'}</span></div>
-            <div class="item"><span class="label">Ing. alim</span><span class="value">${d.data.ing||0} kg</span></div>
-            <div class="item"><span class="label">Cons. alim</span><span class="value">${d.data.cons||0} kg</span></div>
-            <div class="item"><span class="label">Agua</span><span class="value">${d.data.agua != null ? d.data.agua + ' L' : '—'}</span></div>
-            <div class="item"><span class="label">Peso</span><span class="value">${d.data.peso ? d.data.peso+' g' : '—'}${d.data.uniformidad != null ? ' · U ' + d.data.uniformidad + '%' : ''}</span></div>
-            ${esPonedora ? `
-              <div class="item"><span class="label">Postura</span><span class="value">${d.data.postura||0}</span></div>
-              <div class="item"><span class="label">% Producción</span><span class="value">${pct}</span></div>
-            ` : ''}
-          </div>
-          ${d.data.medicinas && d.data.medicinas.length ? `<div class="medicinas">${medHtml}</div>` : ''}
-          <div class="card-footer"><span>🔒 Guardado</span></div>
+      html += `<div class="registro-card"${editable}>
+        <div class="card-header"><span class="dia">Día ${diaVida}</span><span class="fecha">${d.fechaTxt}</span></div>
+        <div class="card-body">
+          <div class="item"><span class="label">Mortalidad</span><span class="value">${t.mort}</span></div>
+          <div class="item"><span class="label">Saldo aves</span><span class="value destacado">${fmtNum(d.saldoAcumulado, 0)}</span></div>
+          <div class="item"><span class="label">Alimento</span><span class="value">${num(e.cons) ? fmtNum(e.cons) + ' kg' : '—'}</span></div>
+          <div class="item"><span class="label">g/ave</span><span class="value">${t.gave}</span></div>
+          <div class="item"><span class="label">Agua</span><span class="value">${t.agua !== '—' ? t.agua + ' L' : '—'}</span></div>
+          <div class="item"><span class="label">Peso</span><span class="value">${t.peso}</span></div>
+          ${postura ? `<div class="item"><span class="label">Huevos</span><span class="value">${t.huevos}</span></div>
+          <div class="item"><span class="label">Postura</span><span class="value">${t.pct}</span></div>` : ''}
         </div>
-      `;
-    } else if (d.estado === 'hoy') {
-      html += `
-        <div class="registro-card hoy" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')">
-          <div class="card-header">
-            <span class="dia">🔽 Día ${d.numDia}</span>
-            <span class="badge-hoy">HOY</span>
-          </div>
-          <div class="card-body">
-            <div class="item-full" style="color:var(--azul-principal); font-weight:500; border-bottom:none; padding:4px 0;">
-              <span>📝 Haz clic para registrar</span>
-            </div>
-          </div>
-          <div class="card-footer">
-            <span>Saldo: ${d.saldoAcumulado.toLocaleString('es')} aves</span>
-          </div>
-        </div>
-      `;
-    } else if (d.estado === 'atrasado') {
-      html += `
-        <div class="registro-card atrasado" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')">
-          <div class="card-header">
-            <span class="dia">⚠️ Día ${d.numDia}</span>
-            <span class="badge-atrasado">ATRASADO</span>
-          </div>
-          <div class="card-body">
-            <div class="item-full" style="color:var(--amarillo); font-weight:500; border-bottom:none; padding:4px 0;">
-              <span>📝 Haz clic para registrar</span>
-            </div>
-          </div>
-          <div class="card-footer">
-            <span>Saldo: ${d.saldoAcumulado.toLocaleString('es')} aves</span>
-          </div>
-        </div>
-      `;
+        ${e.medicinas && e.medicinas.length ? `<div class="medicinas">${t.med}</div>` : ''}
+        <div class="card-footer"><span>🔒 Guardado${esStaff() ? ' · clic para editar' : ''}</span></div>
+      </div>`;
+    } else if (d.estado === 'hoy' || d.estado === 'atrasado'){
+      html += `<div class="registro-card ${d.estado}"${esStaff() ? ` onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : ''}>
+        <div class="card-header"><span class="dia">${d.estado === 'hoy' ? '🔽' : '⚠️'} Día ${diaVida}</span><span class="${d.estado === 'hoy' ? 'badge-hoy' : 'badge-atrasado'}">${d.estado === 'hoy' ? 'HOY' : 'ATRASADO'}</span></div>
+        <div class="card-body"><div class="item-full" style="border-bottom:none; padding:4px 0;">📝 Clic para registrar</div></div>
+        <div class="card-footer"><span>Saldo: ${fmtNum(d.saldoAcumulado, 0)} aves</span></div>
+      </div>`;
     } else {
-      html += `
-        <div class="registro-card futuro">
-          <div class="card-header">
-            <span class="dia">📅 Día ${d.numDia}</span>
-            <span class="fecha">${d.fechaTxt}</span>
-          </div>
-          <div class="card-body">
-            <div class="item-full" style="color:var(--texto-secundario); font-style:italic; border-bottom:none; padding:4px 0;">
-              <span>⏳ Próximamente</span>
-            </div>
-          </div>
-        </div>
-      `;
+      html += `<div class="registro-card futuro"><div class="card-header"><span class="dia">Día ${diaVida}</span><span class="fecha">${d.fechaTxt}</span></div>
+        <div class="card-body"><div class="item-full" style="color:var(--texto-secundario); border-bottom:none; padding:4px 0;">⏳ Próximamente</div></div></div>`;
     }
   });
-  
-  html += '</div>';
-  container.innerHTML = html;
+  container.innerHTML = html + '</div>';
 }
 
 function cambiarVistaSemana(semanaNum, event) {
@@ -1963,50 +1829,6 @@ let _medicinasEditando = [];
 let _valoresEditando = {};
 let _diaEditando = null;
 let _keyEditando = null;
-
-function abrirModalEdicion(numDia, key) {
-  const g = loteActual;
-  if (!g || !esStaff()) return;   // el galponero usa su propia vista táctil
-  _diaEditando = numDia;
-  _keyEditando = key;
-  _medicinasEditando = [];
-  _valoresEditando = {};
-  
-  const medicinasPendientes = obtenerMedicinasPendientesParaDia(g, numDia);
-  _medicinasEditando = medicinasPendientes.map(item => ({
-    nombre: item.producto,
-    cantidad: 0,
-    sugerida: true
-  }));
-
-  // Si el día ya tiene medicinas guardadas, se cargan para no perderlas al editar
-  const existentes = (registrosSimple[g.id] || {})[key];
-  if (existentes && existentes.medicinas && existentes.medicinas.length){
-    _medicinasEditando = _medicinasEditando.filter(s => !existentes.medicinas.some(m => m.nombre === s.nombre));
-    existentes.medicinas.forEach(m => {
-      if (!catalogoMedicinas.includes(m.nombre)) catalogoMedicinas.push(m.nombre);
-      _medicinasEditando.push({ nombre: m.nombre, cantidad: m.cantidad, sugerida: false });
-    });
-  }
-  
-  const modal = document.getElementById('modalEdicion');
-  const titulo = document.getElementById('modalTitulo');
-  
-  titulo.textContent = existentes ? `✏️ Editando Día ${numDia} (ya guardado)` : `✏️ Registrando Día ${numDia}`;
-  
-  const esPonedora = g.tipo === 'ponedora';
-  const guia = guiasRaza[g.raza];
-  const semanaNum = semanaDeGalpon(g);
-  const pesoEsperado = guia && guia.semanas[semanaNum] ? guia.semanas[semanaNum].pesoEsperadoG : null;
-  const badgePeso = pesoEsperado ? `<span class="badge-peso-referencia">Guía: ${pesoEsperado}g</span>` : '';
-  
-  const entradas = registrosSimple[g.id] || {};
-  const datosExistentes = entradas[key] || null;
-  
-  renderModalBody(g, esPonedora, badgePeso, datosExistentes);
-  
-  modal.classList.add('active');
-}
 
 function renderModalBody(g, esPonedora, badgePeso, datosExistentes) {
   const body = document.getElementById('modalBody');
@@ -2146,7 +1968,11 @@ function renderModalBody(g, esPonedora, badgePeso, datosExistentes) {
 
 function cerrarModal() {
   if (_claveObligatoria) return;   // primero debe crear su contraseña
-  document.getElementById('modalEdicion').classList.remove('active');
+  const modal = document.getElementById('modalEdicion');
+  modal.classList.remove('active');
+  const contenido = modal.querySelector('.modal-content');
+  if (contenido) contenido.classList.remove('modal-registro');
+  _regAdmin = null;
   _medicinasEditando = [];
   _valoresEditando = {};
   _diaEditando = null;
@@ -2210,113 +2036,336 @@ function eliminarMedicinaModal(idx) {
   }
 }
 
-async function guardarEdicionModal() {
-  const g = loteActual;
-  const key = _keyEditando;
-  if (!g || !key || !esStaff()) return;
-  const entradas = registrosSimple[g.id] || (registrosSimple[g.id] = {});
-  const previo = entradas[key] || null;
-  
-  const mort = parseInt(document.getElementById('editMort')?.value) || 0;
-  const salida = parseInt(document.getElementById('editSalida')?.value) || 0;
-  const ing = parseFloat(document.getElementById('editIng')?.value) || 0;
-  const cons = parseFloat(document.getElementById('editCons')?.value) || 0;
-  const posturaInput = document.getElementById('editPostura');
-  const peso = parseFloat(document.getElementById('editPeso')?.value) || null;
-  
-  if (mort < 0 || salida < 0 || ing < 0 || cons < 0){
-    mostrarToast('Los valores no pueden ser negativos.', 'advertencia');
-    return;
-  }
+// ============================================================
+//  REGISTRO DEL DÍA (administrador y supervisor): formulario completo
+//  Aves, alimento por producto, producción de huevos, peso y ambiente, medicinas
+// ============================================================
+var _regAdmin = null;   // { numDia, key, consumos: [], medicinas: [], muestra: [] | null }
 
-  const medicinas = [];
-  const container = document.getElementById('modalBody');
-  
-  const sugerenciaInputs = container.querySelectorAll('.sugerencia-medicina .med-cantidad');
-  sugerenciaInputs.forEach((inp) => {
-    const parent = inp.closest('.sugerencia-medicina');
-    const nombre = parent ? parent.querySelector('span:nth-child(2)')?.textContent : null;
-    const cantidad = parseFloat(inp.value) || 0;
-    if (nombre && cantidad > 0) {
-      medicinas.push({ nombre, cantidad });
-    }
+const FILAS_HUEVO_ADMIN = {
+  ponedora: [['g', 'Comercial G'], ['m', 'Comercial M'], ['p', 'Comercial P'], ['roto', 'Roto / sucio']],
+  reproductora: [['fertil', 'Fértil (incubable)'], ['g', 'Comercial G'], ['p', 'Comercial P'], ['extra', 'Extra (doble yema)'], ['roto', 'Roto / sucio']]
+};
+
+function opcionesProductos(categoria, g, seleccionado){
+  const tipo = g.tipoCrianza || g.tipo;
+  const lista = productosDisponibles.filter(p => (categoria === 'alimento' ? p.categoria === 'alimento' : p.categoria !== 'alimento') && productoAplicaA(p, tipo));
+  if (seleccionado && !lista.some(p => String(p.id) === String(seleccionado))){
+    const p = productoPorId(seleccionado);
+    if (p) lista.push(p);
+  }
+  return `<option value="">${categoria === 'alimento' ? 'Sin producto (total)' : 'Elige…'}</option>` +
+    lista.map(p => `<option value="${esc(p.id)}" ${String(p.id) === String(seleccionado) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('');
+}
+function opcionesUnidadAlimento(prodId, unidad){
+  const p = productoPorId(prodId);
+  const habitual = p && p.kg_por_saco ? num(p.kg_por_saco) : 40;
+  const tamanos = [...new Set([habitual, 40, 45].concat(unidad && unidad.startsWith('s:') ? [parseFloat(unidad.slice(2))] : []))].sort((a, b) => a - b);
+  const sel = unidad || `s:${habitual}`;
+  return tamanos.map(t => `<option value="s:${t}" ${sel === 's:' + t ? 'selected' : ''}>saco ${fmtNum(t)} kg</option>`).join('')
+    + `<option value="kg" ${sel === 'kg' ? 'selected' : ''}>kg</option>`;
+}
+
+// Aves vivas al inicio de un día (total, hembras y machos)
+function avesAlInicioDe(g, key){
+  const ents = registrosSimple[g.id] || {};
+  let t = g.numInicial || 0, h = g.numInicialH || 0, m = g.numInicialM || 0;
+  Object.keys(ents).filter(k => k < key).forEach(k => {
+    const e = ents[k];
+    t -= (e.mort || 0) + (e.salida || 0); h -= (e.mortH || 0); m -= (e.mortM || 0);
   });
-  
-  const selects = container.querySelectorAll('.med-select');
-  const cantidades = container.querySelectorAll('.fila-medicina .med-cantidad');
-  
-  for (let i = 0; i < selects.length; i++) {
-    let nombre = selects[i].value;
-    if (nombre === '__otra__') {
-      nombre = prompt('Ingresa el nombre del nuevo producto:');
-      if (nombre) nombre = agregarProductoAlCatalogo(nombre);
-      else continue;
-    }
-    const cantidad = parseFloat(cantidades[i]?.value) || 0;
-    if (nombre && cantidad > 0) {
-      if (!medicinas.some(m => m.nombre === nombre)) {
-        medicinas.push({ nombre, cantidad });
-      }
-    }
-  }
-  
-  const tempMin = parseFloat(document.getElementById('climaMinModal')?.value) || null;
-  const tempMax = parseFloat(document.getElementById('climaMaxModal')?.value) || null;
-  const humedad = parseFloat(document.getElementById('climaHumedadModal')?.value) || null;
+  if (sexoDeLote(g) !== 'mixto'){ h = t; m = 0; }
+  return { t, h, m };
+}
 
-  // Mortalidad: en reproductoras el modal maneja el total, así que se conservan los machos ya registrados
-  let mortH = mort, mortM = 0;
-  const sexoLote = sexoDeLote(g);
-  if (sexoLote === 'machos'){
-    mortH = 0; mortM = mort;
-  } else if (sexoLote === 'mixto' && previo){
-    // El modal maneja el total: se conservan los machos ya registrados
-    mortM = Math.min(previo.mortM || 0, mort);
-    mortH = mort - mortM;
+function abrirModalEdicion(numDia, key) {
+  const g = loteActual;
+  if (!g || !esStaff()) return;   // el galponero usa su propia vista táctil
+  const previo = (registrosSimple[g.id] || {})[key];
+  const existe = previo && !previo.soloVentas;
+  const consumos = existe && previo.consumos && previo.consumos.length
+    ? previo.consumos.map(c => ({ producto_id: c.producto_id, cantidad: c.sacos ? c.sacos : c.cantidad, unidad: c.sacos ? `s:${c.kg_por_saco || num(c.cantidad) / num(c.sacos)}` : 'kg' }))
+    : (existe && num(previo.cons) > 0 ? [{ producto_id: '', cantidad: num(previo.cons), unidad: 'kg' }] : []);
+  if (!consumos.length){
+    // Día nuevo: se propone el último alimento usado, sin cantidad
+    const ents = registrosSimple[g.id] || {};
+    const ult = Object.keys(ents).filter(k => k < key && (ents[k].consumos || []).length).sort().pop();
+    const c = ult ? ents[ult].consumos[ents[ult].consumos.length - 1] : null;
+    consumos.push({ producto_id: c ? c.producto_id : '', cantidad: '', unidad: c && c.kg_por_saco ? `s:${c.kg_por_saco}` : null });
   }
+  const medicinas = existe && previo.medicinas ? previo.medicinas.map(m => ({ producto_id: m.producto_id, nombre: m.nombre, cantidad: m.cantidad })) : [];
+  // Medicinas y vacunas programadas para ese día (del plan de la raza)
+  obtenerMedicinasPendientesParaDia(g, numDia).forEach(item => {
+    if (medicinas.some(m => (m.nombre || '').toLowerCase() === String(item.producto).toLowerCase())) return;
+    const p = productosDisponibles.find(x => x.nombre.toLowerCase() === String(item.producto).toLowerCase());
+    medicinas.push({ producto_id: p ? p.id : '', nombre: item.producto, cantidad: '', sugerida: true, dosis: item.dosis || '' });
+  });
+  _regAdmin = { numDia, key, consumos, medicinas, muestra: existe && previo.pesosMuestra && previo.pesosMuestra.length ? [...previo.pesosMuestra] : null, muestraCambiada: false };
+
+  const fecha = new Date(key + 'T00:00:00');
+  const diaVida = numDia + edadIngresoDias(g);
+  document.getElementById('modalTitulo').innerHTML = `${existe ? '✏️ Editar registro' : '📝 Registrar día'} <span class="sub-titulo-modal">${esc(formatearFechaLarga(fecha))} · día ${diaVida} · semana ${Math.ceil(diaVida / 7)}</span>`;
+  const modal = document.getElementById('modalEdicion');
+  modal.querySelector('.modal-content').classList.add('modal-registro');
+  renderRegistroAdmin(g, existe ? previo : null);
+  modal.classList.add('active');
+}
+
+function formatearFechaLarga(f){
+  try { return f.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); }
+  catch (e) { return fechaISO(f); }
+}
+
+function renderRegistroAdmin(g, previo){
+  const r = _regAdmin;
+  const v = (x, def = '') => (x === null || x === undefined ? def : x);
+  const aves = avesAlInicioDe(g, r.key);
+  const mixto = sexoDeLote(g) === 'mixto';
+  const postura = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const det = (previo && previo.huevosDetalle) || {};
+  const filaGuia = guiasRaza[g.raza] && guiasRaza[g.raza].semanas ? guiasRaza[g.raza].semanas[Math.ceil((r.numDia + edadIngresoDias(g)) / 7)] : null;
+
+  // Valores de huevos: con detalle por tamaño, o el comercial en G si es un registro antiguo
+  const huevo = { fertil: v(previo && previo.huevoFertil, ''), extra: v(previo && previo.huevoExtra, ''), roto: v(previo && previo.huevoRoto, ''),
+    g: v(det.g, ''), m: v(det.m, ''), p: v(det.p, '') };
+  if (previo && previo.huevoComercial && !det.g && !det.m && !det.p) huevo.g = previo.huevoComercial;
+  const pesoH = { fertil: v(det.peso_fertil, ''), g: v(det.peso_g, ''), m: v(det.peso_m, ''), p: v(det.peso_p, '') };
+
+  const mues = r.muestra && r.muestra.length ? calcularMuestra(r.muestra) : null;
+  const guiaPeso = filaGuia && filaGuia.pesoEsperadoG ? `<span class="badge-peso-referencia">Guía ${fmtNum(filaGuia.pesoEsperadoG, 0)} g</span>` : '';
+
+  document.getElementById('modalBody').innerHTML = `
+  <div class="form-registro">
+    <section class="bloque-registro">
+      <h4>🐔 Aves <span class="sub-dato">al inicio del día: ${fmtNum(aves.t, 0)}${mixto ? ` (${fmtNum(aves.h, 0)} H · ${fmtNum(aves.m, 0)} M)` : ''}</span></h4>
+      <div class="campos-registro">
+        ${mixto ? `
+          <label>Mortalidad hembras<input type="number" id="rgMortH" min="0" inputmode="numeric" value="${v(previo && previo.mortH, 0)}"></label>
+          <label>Mortalidad machos<input type="number" id="rgMortM" min="0" inputmode="numeric" value="${v(previo && previo.mortM, 0)}"></label>`
+        : `<label>Mortalidad<input type="number" id="rgMort" min="0" inputmode="numeric" value="${v(previo && previo.mort, 0)}"></label>`}
+      </div>
+      <div class="sub-dato" style="margin-top:8px;">Salidas por venta este día: <b>${fmtNum(v(previo && previo.salida, 0), 0)}</b> · se registran en Economía → Registrar venta.</div>
+    </section>
+
+    <section class="bloque-registro">
+      <h4>🌾 Alimento <span class="sub-dato" id="rgAlimTotal"></span></h4>
+      <div id="rgConsumos"></div>
+      <button type="button" class="btn-secundario btn-chico" onclick="agregarFilaConsumoAdmin()">+ Agregar alimento</button>
+      ${filaGuia && (filaGuia.alimentoHembraG || filaGuia.consumoAcumG) ? `<div class="sub-dato" style="margin-top:8px;">${htmlGuiaAlimentoDia(g, r, filaGuia, aves)}</div>` : ''}
+    </section>
+
+    ${postura ? `
+    <section class="bloque-registro">
+      <h4>🥚 Producción <span class="sub-dato" id="rgHuevosTotal"></span></h4>
+      <div class="tabla-huevos-admin">
+        <div class="enc"><span></span><span>Huevos</span><span>Peso (g)</span></div>
+        ${FILAS_HUEVO_ADMIN[g.tipo].map(([k, t]) => `<div class="fila">
+          <span>${t}</span>
+          <input type="number" id="rgHuevo_${k}" min="0" inputmode="numeric" value="${huevo[k]}" placeholder="0" oninput="actualizarTotalesRegistroAdmin()">
+          ${k in pesoH ? `<input type="number" id="rgPesoHuevo_${k}" min="0" step="0.1" inputmode="decimal" value="${pesoH[k]}" placeholder="opcional">` : '<span></span>'}
+        </div>`).join('')}
+      </div>
+      ${filaGuia && (filaGuia.produccionPct || filaGuia.pesoHuevoG) ? `<div class="sub-dato" style="margin-top:6px;">Guía de la semana: ${filaGuia.produccionPct ? `postura ${fmtNum(filaGuia.produccionPct, 1)} %` : ''}${filaGuia.produccionPct && filaGuia.pesoHuevoG ? ' · ' : ''}${filaGuia.pesoHuevoG ? `huevo de ${fmtNum(filaGuia.pesoHuevoG, 1)} g` : ''}</div>` : ''}
+    </section>` : ''}
+
+    <section class="bloque-registro">
+      <h4>⚖️ Peso y ambiente</h4>
+      <div class="campos-registro">
+        <label>Peso promedio (g) ${guiaPeso}<input type="number" id="rgPeso" min="0" inputmode="numeric" value="${mues ? mues.promedio : v(previo && previo.peso, '')}" ${mues ? 'disabled' : ''} placeholder="—"></label>
+        <label>Agua (L)<input type="number" id="rgAgua" min="0" step="0.1" inputmode="decimal" value="${v(previo && previo.agua, '')}" placeholder="—"></label>
+        <label>T° mínima (°C)<input type="number" id="rgTMin" step="0.1" inputmode="decimal" value="${v(previo && previo.tempMin, '')}" placeholder="—"></label>
+        <label>T° máxima (°C)<input type="number" id="rgTMax" step="0.1" inputmode="decimal" value="${v(previo && previo.tempMax, '')}" placeholder="—"></label>
+        <label>Humedad (%)<input type="number" id="rgHumedad" step="0.1" inputmode="decimal" value="${v(previo && previo.humedad, '')}" placeholder="—"></label>
+      </div>
+      <details class="muestra-admin" ${mues ? 'open' : ''}>
+        <summary>Pesaje por muestra ${mues ? `· ${mues.n} aves · U ${fmtNum(mues.uniformidad, 1)} %${mues.cv != null ? ` · CV ${fmtNum(mues.cv, 1)} %` : ''}` : (previo && previo.uniformidad != null ? `· U ${previo.uniformidad} % (guardada)` : '(opcional)')}</summary>
+        <textarea id="rgMuestra" rows="2" placeholder="Pesos en gramos separados por espacio o coma: 1820 1905 1760 …" oninput="actualizarMuestraAdmin()">${mues ? r.muestra.join(' ') : ''}</textarea>
+        <div class="sub-dato" id="rgMuestraInfo">${mues ? 'Con muestra, el peso promedio se calcula solo.' : 'Si escribes los pesos, Angy calcula el promedio, la uniformidad y el CV.'}</div>
+      </details>
+    </section>
+
+    <section class="bloque-registro">
+      <h4>💉 Medicinas y vacunas</h4>
+      <div id="rgMedicinas"></div>
+      <button type="button" class="btn-secundario btn-chico" onclick="agregarFilaMedicinaAdmin()">+ Agregar medicina</button>
+    </section>
+  </div>
+  <div class="acciones-registro">
+    <span class="sub-dato">${previo ? 'Los cambios quedan en la bitácora.' : ''}</span>
+    <button type="button" class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+    <button type="button" id="rgGuardar" onclick="guardarEdicionModal()">${previo ? 'Guardar cambios' : 'Guardar registro'}</button>
+  </div>`;
+  renderConsumosAdmin();
+  renderMedicinasAdmin();
+  actualizarTotalesRegistroAdmin();
+}
+
+function htmlGuiaAlimentoDia(g, r, fila, aves){
+  if (fila.alimentoHembraG){
+    const kg = (aves.h * num(fila.alimentoHembraG) + aves.m * num(fila.alimentoMachoG || fila.alimentoHembraG)) / 1000;
+    return `Programa de la guía: hembras ${fmtNum(fila.alimentoHembraG, 0)} g/ave/día${aves.m ? `, machos ${fmtNum(fila.alimentoMachoG || fila.alimentoHembraG, 0)} g` : ''} ≈ <b>${fmtNum(kg, 0)} kg</b>`;
+  }
+  const sem = Math.ceil((r.numDia + edadIngresoDias(g)) / 7);
+  const semanas = guiasRaza[g.raza].semanas;
+  const prev = sem > 1 && semanas[sem - 1] ? num(semanas[sem - 1].consumoAcumG) : 0;
+  const gDia = (num(fila.consumoAcumG) - prev) / 7;
+  return gDia > 0 ? `Guía de la semana: ${fmtNum(gDia, 0)} g/ave/día ≈ <b>${fmtNum(gDia * aves.t / 1000, 0)} kg</b>` : '';
+}
+
+// ----- Alimento -----
+function renderConsumosAdmin(){
+  const g = loteActual, cont = document.getElementById('rgConsumos');
+  if (!cont || !_regAdmin) return;
+  cont.innerHTML = _regAdmin.consumos.map((c, i) => `<div class="fila-producto-admin">
+    <select onchange="_regAdmin.consumos[${i}].producto_id=this.value; _regAdmin.consumos[${i}].unidad=null; renderConsumosAdmin()">${opcionesProductos('alimento', g, c.producto_id)}</select>
+    <input type="number" min="0" step="0.5" inputmode="decimal" value="${c.cantidad}" placeholder="0" oninput="_regAdmin.consumos[${i}].cantidad=this.value; actualizarTotalesRegistroAdmin()">
+    <select onchange="_regAdmin.consumos[${i}].unidad=this.value; actualizarTotalesRegistroAdmin()">${opcionesUnidadAlimento(c.producto_id, c.unidad)}</select>
+    <button type="button" class="btn-icono-borrar" title="Quitar" onclick="_regAdmin.consumos.splice(${i},1); renderConsumosAdmin()">✕</button>
+  </div>`).join('') || '<div class="sub-dato">Sin alimento registrado.</div>';
+  // Si la unidad quedó vacía, se toma la del selector (sacos del tamaño habitual)
+  cont.querySelectorAll('.fila-producto-admin').forEach((fila, i) => { const s = fila.querySelectorAll('select')[1]; if (!_regAdmin.consumos[i].unidad) _regAdmin.consumos[i].unidad = s.value; });
+  actualizarTotalesRegistroAdmin();
+}
+function agregarFilaConsumoAdmin(){ _regAdmin.consumos.push({ producto_id: '', cantidad: '', unidad: null }); renderConsumosAdmin(); }
+function kgConsumoAdmin(c){
+  const q = parseFloat(c.cantidad) || 0;
+  return c.unidad && c.unidad.startsWith('s:') ? q * parseFloat(c.unidad.slice(2)) : q;
+}
+
+// ----- Medicinas -----
+function renderMedicinasAdmin(){
+  const g = loteActual, cont = document.getElementById('rgMedicinas');
+  if (!cont || !_regAdmin) return;
+  cont.innerHTML = _regAdmin.medicinas.map((m, i) => {
+    const p = productoPorId(m.producto_id);
+    return `<div class="fila-producto-admin medicina">
+      ${m.producto_id || !m.nombre ? `<select onchange="_regAdmin.medicinas[${i}].producto_id=this.value; _regAdmin.medicinas[${i}].nombre=''; renderMedicinasAdmin()">${opcionesProductos('medicina', g, m.producto_id)}</select>`
+        : `<span class="nombre-sin-producto">${esc(m.nombre)}</span>`}
+      <input type="number" min="0" step="0.01" inputmode="decimal" value="${m.cantidad}" placeholder="0" oninput="_regAdmin.medicinas[${i}].cantidad=this.value">
+      <span class="unidad">${esc((p && p.unidad_medida) || 'unid.')}</span>
+      <button type="button" class="btn-icono-borrar" title="Quitar" onclick="_regAdmin.medicinas.splice(${i},1); renderMedicinasAdmin()">✕</button>
+      ${m.sugerida ? `<div class="sugerida">📋 Programada para este día${m.dosis ? ` · ${esc(m.dosis)}` : ''}: escribe la cantidad para registrarla</div>` : ''}
+    </div>`;
+  }).join('') || '<div class="sub-dato">Sin medicinas este día.</div>';
+}
+function agregarFilaMedicinaAdmin(){ _regAdmin.medicinas.push({ producto_id: '', nombre: '', cantidad: '' }); renderMedicinasAdmin(); }
+
+// ----- Muestra y totales -----
+function leerMuestraTexto(){
+  const t = (document.getElementById('rgMuestra') || {}).value || '';
+  return t.split(/[\s,;]+/).map(x => parseFloat(x.replace(',', '.'))).filter(x => x > 0);
+}
+function actualizarMuestraAdmin(){
+  const pesos = leerMuestraTexto();
+  _regAdmin.muestra = pesos.length ? pesos : null;
+  _regAdmin.muestraCambiada = true;
+  const est = pesos.length ? calcularMuestra(pesos) : null;
+  const peso = document.getElementById('rgPeso');
+  if (peso){ peso.disabled = !!est; if (est) peso.value = est.promedio; }
+  const info = document.getElementById('rgMuestraInfo');
+  if (info) info.innerHTML = est ? `${est.n} aves · promedio <b>${fmtNum(est.promedio, 0)} g</b> · uniformidad <b>${fmtNum(est.uniformidad, 1)} %</b>${est.cv != null ? ` · CV <b>${fmtNum(est.cv, 1)} %</b>` : ''}` : 'Si escribes los pesos, Angy calcula el promedio, la uniformidad y el CV.';
+}
+function actualizarTotalesRegistroAdmin(){
+  const g = loteActual;
+  if (!_regAdmin || !g) return;
+  const aves = avesAlInicioDe(g, _regAdmin.key);
+  const kg = _regAdmin.consumos.reduce((a, c) => a + kgConsumoAdmin(c), 0);
+  const el = document.getElementById('rgAlimTotal');
+  if (el) el.textContent = kg > 0 ? `${fmtNum(kg)} kg · ${aves.t > 0 ? fmtNum(kg * 1000 / aves.t, 0) + ' g/ave' : ''}` : '';
+  const eh = document.getElementById('rgHuevosTotal');
+  if (eh && FILAS_HUEVO_ADMIN[g.tipo]){
+    const tot = FILAS_HUEVO_ADMIN[g.tipo].reduce((a, [k]) => a + (parseInt((document.getElementById('rgHuevo_' + k) || {}).value) || 0), 0);
+    const base = g.tipo === 'reproductora' ? aves.h : aves.t;
+    eh.textContent = tot ? `${fmtNum(tot, 0)} huevos${base > 0 ? ' · postura ' + fmtNum(100 * tot / base, 1) + ' %' : ''}` : '';
+  }
+}
+
+async function guardarEdicionModal() {
+  const g = loteActual, r = _regAdmin;
+  if (!g || !r || !esStaff()) return;
+  const previo = (registrosSimple[g.id] || {})[r.key];
+  const existe = previo && !previo.soloVentas;
+  const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  const numOrNull = id => { const x = parseFloat(String(val(id)).replace(',', '.')); return isNaN(x) ? null : x; };
+  const ent = id => parseInt(val(id)) || 0;
+
+  const mixto = sexoDeLote(g) === 'mixto';
+  let mortH = 0, mortM = 0;
+  if (mixto){ mortH = ent('rgMortH'); mortM = ent('rgMortM'); }
+  else if (sexoDeLote(g) === 'machos') mortM = ent('rgMort');
+  else mortH = ent('rgMort');
+  const aves = avesAlInicioDe(g, r.key);
+  if (mortH < 0 || mortM < 0){ mostrarToast('La mortalidad no puede ser negativa.', 'advertencia'); return; }
+  if (mortH + mortM > aves.t){ mostrarToast(`La mortalidad supera las ${aves.t} aves de ese día.`, 'advertencia'); return; }
+
+  // Alimento: con producto → detalle (descuenta del inventario); sin producto → total del día
+  const filas = r.consumos.filter(c => kgConsumoAdmin(c) > 0);
+  const consumos = filas.filter(c => c.producto_id).map(c => {
+    const kg = Math.round(kgConsumoAdmin(c) * 100) / 100;
+    const saco = c.unidad && c.unidad.startsWith('s:') ? parseFloat(c.unidad.slice(2)) : null;
+    return { producto_id: Number(c.producto_id) || c.producto_id, cantidad: kg, sacos: saco ? parseFloat(c.cantidad) : null, kg_por_saco: saco };
+  });
+  const sinProducto = filas.filter(c => !c.producto_id).reduce((a, c) => a + kgConsumoAdmin(c), 0);
 
   const registro = {
-    lote_id: g.id,
-    fecha: key,
-    mortalidad_h: mortH,
-    mortalidad_m: mortM,
-    salida_venta: salida,
-    ingreso_alimento_kg: ing,
-    peso_promedio_g: peso,
-    temp_min_c: tempMin,
-    temp_max_c: tempMax,
-    humedad_pct: humedad,
-    agua_litros: parseFloat(document.getElementById('editAgua')?.value) || null
+    lote_id: g.id, fecha: r.key,
+    mortalidad_h: mortH, mortalidad_m: mortM,
+    consumo_alimento_a: Math.round(sinProducto * 100) / 100, consumo_alimento_b: 0,
+    agua_litros: numOrNull('rgAgua'), temp_min_c: numOrNull('rgTMin'), temp_max_c: numOrNull('rgTMax'), humedad_pct: numOrNull('rgHumedad')
   };
-  // Postura: en ponedora es huevo comercial (las reproductoras conservan su desglose)
-  if (g.tipo === 'ponedora' && posturaInput) registro.huevo_comercial = parseInt(posturaInput.value) || 0;
+  if ([registro.agua_litros, ...consumos.map(c => c.cantidad)].some(x => x != null && x < 0)){ mostrarToast('Los valores no pueden ser negativos.', 'advertencia'); return; }
 
-  // Consumo de alimento: el detalle por producto se respeta
-  let consumos = null;   // null = no tocar el detalle existente
-  const detalle = previo && previo.consumos ? previo.consumos : [];
-  const totalDetalle = detalle.reduce((s, c) => s + c.cantidad, 0);
-  if (detalle.length === 0){
-    registro.consumo_alimento_a = cons;   // sin detalle: se guarda como total
-    registro.consumo_alimento_b = 0;
-  } else if (Math.abs(totalDetalle - cons) > 0.0001){
-    if (detalle.length === 1 && detalle[0].producto_id != null){
-      consumos = [{ producto_id: detalle[0].producto_id, cantidad: cons }];
-    } else {
-      mostrarToast('Este día tiene varios alimentos registrados; el consumo total no se cambió. El resto sí se guardará.', 'advertencia', 6000);
+  // Peso: con muestra la base calcula promedio, uniformidad y CV
+  if (r.muestra && r.muestra.length){
+    if (r.muestra.some(p => p > 10000)){ mostrarToast('Los pesos de la muestra van en gramos.', 'advertencia'); return; }
+    if (r.muestraCambiada || !existe) registro.pesos_muestra = r.muestra;
+    registro.peso_promedio_g = calcularMuestra(r.muestra).promedio;
+  } else {
+    registro.peso_promedio_g = numOrNull('rgPeso');
+    if (existe && previo.pesosMuestra && previo.pesosMuestra.length){
+      Object.assign(registro, { pesos_muestra: null, n_muestra: null, uniformidad_pct: null, cv_pct: null });
     }
   }
 
+  // Producción
+  if (FILAS_HUEVO_ADMIN[g.tipo]){
+    const h = k => parseInt(val('rgHuevo_' + k)) || 0;
+    const ph = k => { const x = numOrNull('rgPesoHuevo_' + k); return x && x > 0 ? x : null; };
+    const c = { fertil: h('fertil'), g: h('g'), m: h('m'), p: h('p'), extra: h('extra'), roto: h('roto') };
+    if (Object.values(c).some(x => x < 0)){ mostrarToast('Los huevos no pueden ser negativos.', 'advertencia'); return; }
+    const pesos = { fertil: ph('fertil'), g: ph('g'), m: ph('m'), p: ph('p') };
+    Object.keys(pesos).forEach(k => { if (!c[k]) pesos[k] = null; });
+    if (Object.values(pesos).some(x => x != null && (x < 20 || x > 120))){ mostrarToast('El peso del huevo va en gramos (normalmente entre 40 y 75 g).', 'advertencia'); return; }
+    let suma = 0, cuenta = 0;
+    Object.keys(pesos).forEach(k => { if (pesos[k] != null){ suma += pesos[k] * c[k]; cuenta += c[k]; } });
+    const d = {};
+    ['g', 'm', 'p'].forEach(k => { if (c[k]) d[k] = c[k]; if (pesos[k] != null) d['peso_' + k] = pesos[k]; });
+    if (pesos.fertil != null) d.peso_fertil = pesos.fertil;
+    Object.assign(registro, {
+      huevo_comercial: c.g + c.m + c.p, huevo_fertil: c.fertil, huevo_extra: c.extra, huevo_roto: c.roto,
+      peso_huevo_g: cuenta ? Math.round(suma / cuenta * 10) / 10 : null,
+      huevos_detalle: Object.keys(d).length ? d : null
+    });
+  }
+
+  const medicinas = r.medicinas.filter(m => (parseFloat(m.cantidad) || 0) > 0 && (m.producto_id || m.nombre))
+    .map(m => ({ producto_id: m.producto_id ? (Number(m.producto_id) || m.producto_id) : null, nombre: m.producto_id ? (productoPorId(m.producto_id) || {}).nombre : m.nombre, cantidad: parseFloat(m.cantidad) }));
+
+  const btn = document.getElementById('rgGuardar');
+  if (btn){ btn.disabled = true; btn.textContent = 'Guardando…'; }
   try {
     await guardarDiaEnNube(registro, consumos, medicinas);
     await cargarRegistrosDelLote(g.id);
-    avisarRegistro(g.id, key);
+    try { await cargarExistencias(); } catch (e) { console.warn(e); }
+    avisarRegistro(g.id, r.key);
     cerrarModal();
     renderizarSemanas();
     renderCopilotoLote();
-    mostrarToast(previo ? 'Cambios guardados (quedaron en la bitácora).' : `Registro guardado (${medicinas.length} medicinas aplicadas).`, 'exito');
+    mostrarToast(existe ? 'Cambios guardados (quedaron en la bitácora).' : 'Registro guardado.', 'exito');
   } catch (err) {
     console.error(err);
     mostrarToast('No se pudo guardar: ' + mensajeError(err), 'error', 6000);
+    if (btn){ btn.disabled = false; btn.textContent = existe ? 'Guardar cambios' : 'Guardar registro'; }
   }
 }
 
@@ -7701,7 +7750,7 @@ Object.assign(window, { alternarMenuPerfil, cerrarMenuPerfil, ocultarRecordatori
   calcular,
   toggleSemana,
   cambiarVistaSemana,
-  abrirModalEdicion,
+  abrirModalEdicion, verTodasLasSemanas, agregarFilaConsumoAdmin, agregarFilaMedicinaAdmin, renderConsumosAdmin, renderMedicinasAdmin, actualizarTotalesRegistroAdmin, actualizarMuestraAdmin,
   cerrarModal,
   agregarMedicinaModal,
   eliminarMedicinaModal,
