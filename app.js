@@ -1539,7 +1539,7 @@ function columnasSemana(g){
   return postura ? [
     { k: 'mort', t: 'Mortalidad', movil: true },
     { k: 'saldo', t: 'Saldo aves', movil: true, destacado: true },
-    { k: 'cons', t: 'Alimento (kg)', movil: true },
+    { k: 'cons', t: 'Alimento (sacos)', movil: true },
     { k: 'gave', t: 'g/ave/día' },
     { k: 'huevos', t: 'Huevos' },
     { k: 'postura', t: 'Postura %', movil: true },
@@ -1548,7 +1548,7 @@ function columnasSemana(g){
     { k: 'mort', t: 'Mortalidad', movil: true },
     { k: 'salida', t: 'Salida/venta' },
     { k: 'saldo', t: 'Saldo aves', movil: true, destacado: true },
-    { k: 'cons', t: 'Alimento (kg)', movil: true },
+    { k: 'cons', t: 'Alimento (sacos)', movil: true },
     { k: 'gave', t: 'g/ave/día' },
     { k: 'peso', t: 'Peso (g)', movil: true }
   ];
@@ -1564,9 +1564,10 @@ function calcularSemanasLote(g){
   const diasTotales = Math.max(0, Math.floor((hoy - ingreso) / 86400000) + 1);
   const semanasMostrar = Math.max(Math.ceil(diasTotales / 7), 2);
   let saldo = g.numInicial, saldoH = g.tipo === 'reproductora' ? (g.numInicialH || 0) : g.numInicial;
+  let saco = 40;   // tamaño de saco de referencia para lo registrado solo en kg
   const semanas = [];
   for (let s = 0; s < semanasMostrar; s++){
-    const sem = { num: s + 1, dias: [], mort: 0, salida: 0, cons: 0, huevos: 0, avesDia: 0, avesDiaH: 0, peso: null, pendiente: false, gaveSuma: 0, gaveN: 0 };
+    const sem = { num: s + 1, dias: [], mort: 0, salida: 0, cons: 0, sacos: 0, huevos: 0, avesDia: 0, avesDiaH: 0, peso: null, pendiente: false, gaveSuma: 0, gaveN: 0 };
     for (let d = 0; d < 7; d++){
       const numDia = s * 7 + d + 1;
       const fecha = new Date(ingreso); fecha.setDate(ingreso.getDate() + numDia - 1);
@@ -1579,7 +1580,8 @@ function calcularSemanasLote(g){
       }
       if (e && !e.soloVentas){
         estado = 'guardado'; data = e;
-        sem.mort += e.mort || 0; sem.salida += e.salida || 0; sem.cons += num(e.cons);
+        sem.mort += e.mort || 0; sem.salida += e.salida || 0; sem.cons += num(e.cons); sem.sacos += sacosDeEntrada(e, saco);
+        (e.consumos || []).forEach(c => { if (c.kg_por_saco) saco = num(c.kg_por_saco); });
         if (inicio > 0 && num(e.cons) > 0){ sem.gaveSuma += num(e.cons) * 1000 / inicio; sem.gaveN++; }
         const huevos = (e.huevoComercial || 0) + (e.huevoFertil || 0) + (e.huevoExtra || 0) + (e.huevoRoto || 0);
         sem.huevos += huevos;
@@ -1602,12 +1604,25 @@ function calcularSemanasLote(g){
   return semanas;
 }
 
+// Sacos de alimento de un día: los registrados en sacos, y lo registrado en kg convertido al tamaño de su saco
+function sacosDeEntrada(e, sacoRef){
+  if (e.consumos && e.consumos.length){
+    return e.consumos.reduce((a, c) => {
+      if (c.sacos != null && num(c.sacos) > 0) return a + num(c.sacos);
+      const p = productoPorId(c.producto_id);
+      const t = num(c.kg_por_saco) || (p && num(p.kg_por_saco)) || sacoRef || 40;
+      return a + num(c.cantidad) / t;
+    }, 0);
+  }
+  return num(e.cons) / (sacoRef || 40);
+}
+
 function valorColumnaSemana(c, s){
   switch (c.k){
     case 'mort': return fmtNum(s.mort, 0);
     case 'salida': return fmtNum(s.salida, 0);
     case 'saldo': return fmtNum(s.saldo, 0);
-    case 'cons': return s.cons ? fmtNum(s.cons, 0) : '—';
+    case 'cons': return s.sacos ? `<span title="${fmtNum(s.cons, 0)} kg">${fmtNum(s.sacos, s.sacos >= 100 ? 0 : 1)}</span>` : '—';
     case 'gave': return s.gave != null ? fmtNum(s.gave, 0) : '—';
     case 'huevos': return s.huevos ? fmtNum(s.huevos, 0) : '—';
     case 'postura': return s.posturaPct != null ? fmtNum(s.posturaPct, 1) : '—';
@@ -1662,9 +1677,9 @@ function renderizarSemanas() {
   });
 
   // Totales del lote
-  const tot = { mort: 0, salida: 0, cons: 0, huevos: 0, avesDiaH: 0, gaveSuma: 0, gaveN: 0, peso: null };
+  const tot = { mort: 0, salida: 0, cons: 0, sacos: 0, huevos: 0, avesDiaH: 0, gaveSuma: 0, gaveN: 0, peso: null };
   semanas.forEach(s => {
-    tot.mort += s.mort; tot.salida += s.salida; tot.cons += s.cons; tot.huevos += s.huevos; tot.avesDiaH += s.avesDiaH;
+    tot.mort += s.mort; tot.salida += s.salida; tot.cons += s.cons; tot.sacos += s.sacos; tot.huevos += s.huevos; tot.avesDiaH += s.avesDiaH;
     tot.gaveSuma += s.gaveSuma; tot.gaveN += s.gaveN; if (s.peso != null) tot.peso = s.peso;
   });
   tot.saldo = semanas.length ? semanas[semanas.length - 1].saldo : g.numInicial;
@@ -1715,7 +1730,7 @@ function renderSemanaTabla(container, dias, g) {
   let html = `<table class="tabla-semana"><tr>
     <th>Día</th><th>Fecha</th><th>Mortalidad</th><th>Salida</th><th>Saldo aves</th><th>Alimento</th><th>g/ave</th><th>Agua (L)</th><th>Peso (g)</th>
     ${postura ? '<th>Huevos</th><th>Postura</th><th>Peso huevo</th>' : ''}<th>Medicina</th></tr>`;
-  let tMort = 0, tSal = 0, tCons = 0, tAgua = 0, tHuevos = 0;
+  let tMort = 0, tSal = 0, tCons = 0, tSacos = 0, tAgua = 0, tHuevos = 0;
   const off = edadIngresoDias(g);
   dias.forEach(d => {
     const diaVida = d.numDia + off;
@@ -1728,7 +1743,7 @@ function renderSemanaTabla(container, dias, g) {
         <td class="celda-alimento">${t.alimento}</td><td>${t.gave}</td><td>${t.agua}</td><td>${t.peso}</td>
         ${postura ? `<td>${t.huevos}</td><td>${t.pct}</td><td>${t.pesoHuevo}</td>` : ''}
         <td>${t.med}</td></tr>`;
-      tMort += e.mort || 0; tSal += e.salida || 0; tCons += num(e.cons); tAgua += num(e.agua);
+      tMort += e.mort || 0; tSal += e.salida || 0; tCons += num(e.cons); tSacos += sacosDeEntrada(e, 40); tAgua += num(e.agua);
       tHuevos += (e.huevoComercial || 0) + (e.huevoFertil || 0) + (e.huevoExtra || 0) + (e.huevoRoto || 0);
     } else if (d.estado === 'hoy' || d.estado === 'atrasado'){
       html += `<tr class="fila-hoy"${esStaff() ? ` onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : ''}>
@@ -1739,7 +1754,7 @@ function renderSemanaTabla(container, dias, g) {
     }
   });
   html += `<tr class="fila-total"><td>Total</td><td></td><td>${fmtNum(tMort, 0)}</td><td>${fmtNum(tSal, 0)}</td><td></td>
-    <td>${tCons ? fmtNum(tCons) + ' kg' : ''}</td><td></td><td>${tAgua ? fmtNum(tAgua) : ''}</td><td></td>
+    <td class="celda-alimento">${tCons ? `${fmtNum(tSacos, 1)} sacos <span class="sub-dato">(${fmtNum(tCons, 0)} kg)</span>` : ''}</td><td></td><td>${tAgua ? fmtNum(tAgua) : ''}</td><td></td>
     ${postura ? `<td>${tHuevos ? fmtNum(tHuevos, 0) : ''}</td><td></td><td></td>` : ''}<td></td></tr></table>`;
   container.innerHTML = html;
 }
