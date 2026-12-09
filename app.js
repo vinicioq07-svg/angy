@@ -1158,6 +1158,7 @@ async function seleccionarLote(id){
   renderCopilotoLote();
   cerrarFormIncubacion();
   cargarIncubaciones();
+  cargarSecciones(g);
 }
 
 function actualizarEncabezados(){
@@ -3206,6 +3207,8 @@ function agendaLote(g){
     agenda.push({ nivel: 'atencion', cuando: 'Hoy', orden: 0,
       texto: diaPeso == null ? 'Pesaje semanal: pesar al menos 30 aves' : `Pesaje semanal (último pesaje: día ${diaPeso})` });
   }
+  const recSecciones = recordatorioPesajeSecciones(g);
+  if (recSecciones) agenda.push(recSecciones);
   return agenda.sort((a, b) => a.orden - b.orden);
 }
 
@@ -3304,7 +3307,10 @@ function copilotoLote(g, hist){
     }
   }
 
-  // 7. Retiro de medicamentos (solo para quien vende)
+  // 7. Secciones del levante: uniformidad, guía, traspasos y CV a las 20 semanas
+  mensajesSeccionesCopiloto(g).forEach(m => add(m.nivel, m.texto));
+
+  // 8. Retiro de medicamentos (solo para quien vende)
   if (esStaff()){
     retirosVigentes(g).forEach(r => add('atencion',
       `No vender ${g.tipo === 'engorde' ? 'aves' : 'aves ni huevos'} antes del ${fechaCorta(r.hasta)}: retiro de ${r.producto} (aplicado el ${fechaCorta(r.aplicado)}).`));
@@ -6852,9 +6858,13 @@ function mostrarPestanaLote(pestana){
   }
   const esRepro = loteActual && loteActual.tipo === 'reproductora';
   if (pestana === 'incubacion' && !esRepro) pestana = 'registros';
+  if (pestana === 'secciones' && !loteUsaSecciones(loteActual)) pestana = 'registros';
   if (selector) selector.style.display = 'block';
   const btnInc = document.getElementById('btnPestanaIncubacion');
   if (btnInc) btnInc.style.display = esRepro ? '' : 'none';
+  const btnSec = document.getElementById('btnPestanaSecciones');
+  if (btnSec) btnSec.style.display = loteUsaSecciones(loteActual) ? '' : 'none';
+  if (pestana === 'secciones') setTimeout(() => loteActual && dibujarGraficaSecciones(loteActual), 0);
   envolturas.forEach(x => { x.style.display = x.dataset.pestana === pestana ? 'block' : 'none'; });
   document.querySelectorAll('#selectorLote button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.pestana !== pestana));
   mostrarBotonActivo('selectorLote');
@@ -6910,6 +6920,640 @@ window.addEventListener('online', () => {
 });
 
 // Exponer las funciones que usa el HTML
+// ============================================================
+//  SECCIONES DEL LOTE (levante de reproductoras y ponedoras)
+//  Grandes, Pequeñas y Recuperación: pesaje por conteo (cuadro de 20 g),
+//  sugerencia de traspasos entre secciones y ajuste de alimento por sección.
+// ============================================================
+const TIPOS_SECCION = { grandes: 'Grandes', pequenas: 'Pequeñas', recuperacion: 'Recuperación', otra: 'Otra' };
+const PCT_MUESTRA_SECCION = 10;      // se pesa el 10 % de cada sección
+const DIAS_ENTRE_PESAJES = 15;       // pesaje de secciones cada 15 días
+const ANCHO_CLASE = 20;              // filas del cuadro de 20 en 20 g
+let seccionesPorLote = {};           // loteId → { secciones, pesajes, traspasos, error }
+let _pesaje = null;                  // cuadro de pesaje abierto
+let _chartSecciones = null;
+
+function loteUsaSecciones(g){
+  return !!(g && !g.finalizado && (g.tipo === 'reproductora' || g.tipo === 'ponedora'));
+}
+function datosSecciones(g){ return (g && seccionesPorLote[g.id]) || null; }
+function seccionesActivas(g){
+  const d = datosSecciones(g);
+  return d ? d.secciones.filter(s => s.activa !== false) : [];
+}
+function pesajesDe(g, secId){
+  const d = datosSecciones(g);
+  return d ? d.pesajes.filter(p => String(p.seccion_id) === String(secId)) : [];
+}
+function ultimoPesajeDe(g, secId){
+  const l = pesajesDe(g, secId);
+  return l.length ? l[l.length - 1] : null;
+}
+function avesVivasLote(g){
+  const ents = registrosSimple[g.id] || {};
+  return Object.values(ents).reduce((v, e) => v - (e.mort || 0) - (e.salida || 0), g.numInicial || 0);
+}
+function pesoObjetivoLote(g, fecha){
+  const guia = guiasRaza[g.raza];
+  if (!guia || !guia.semanas || !esFechaCalculable(g.fechaIngreso)) return null;
+  const fila = guia.semanas[Math.ceil(diaDeVida(g, fecha || hoyISO()) / 7)];
+  return fila && Number(fila.pesoEsperadoG) > 0 ? Number(fila.pesoEsperadoG) : null;
+}
+function diasEntre(a, b){ return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000); }
+function nombreSeccion(g, id){
+  const d = datosSecciones(g);
+  const s = d && d.secciones.find(x => String(x.id) === String(id));
+  return s ? s.nombre : '—';
+}
+function claseTipoSeccion(tipo){ return 'seccion-' + (TIPOS_SECCION[tipo] ? tipo : 'otra'); }
+function muestraMeta(aves){ return Math.max(1, Math.ceil((aves || 0) * PCT_MUESTRA_SECCION / 100)); }
+
+// Promedio, CV y uniformidad (±10 %) de un conteo por clases {"420": 5, ...}
+function estadisticaConteo(conteo, ancho = ANCHO_CLASE){
+  let n = 0, s = 0;
+  const clases = Object.keys(conteo || {}).map(Number).filter(k => Number(conteo[k]) > 0);
+  clases.forEach(k => { const c = Number(conteo[k]); n += c; s += (k + ancho / 2) * c; });
+  if (!n) return null;
+  const prom = s / n;
+  let sq = 0, dentro = 0;
+  clases.forEach(k => {
+    const c = Number(conteo[k]), x = k + ancho / 2;
+    sq += c * (x - prom) ** 2;
+    if (x >= prom * 0.9 && x <= prom * 1.1) dentro += c;
+  });
+  return { n, promedio: prom, cv: n > 1 ? Math.sqrt(sq / (n - 1)) / prom * 100 : null, uniformidad: dentro / n * 100 };
+}
+// Fracción de la muestra que cumple una condición sobre el peso (centro de la clase)
+function fraccionConteo(p, cond){
+  let n = 0, m = 0;
+  const ancho = Number(p.ancho_clase) || ANCHO_CLASE;
+  Object.keys(p.conteo || {}).forEach(k => {
+    const c = Number(p.conteo[k]);
+    if (!(c > 0)) return;
+    n += c;
+    if (cond(Number(k) + ancho / 2)) m += c;
+  });
+  return n ? m / n : 0;
+}
+function redondearAves(x){ return x >= 20 ? Math.round(x / 5) * 5 : Math.round(x); }
+function redondear10(x){ return Math.round(x / 10) * 10; }
+
+// CV y uniformidad de todo el lote: últimos pesajes de cada sección, ponderados por sus aves
+function uniformidadGlobalSecciones(g){
+  const secs = seccionesActivas(g);
+  let total = 0, suma = 0;
+  const puntos = [];
+  secs.forEach(s => {
+    const p = ultimoPesajeDe(g, s.id);
+    if (!p || diasEntre(p.fecha, hoyISO()) > 21 || !(s.aves > 0)) return;
+    const ancho = Number(p.ancho_clase) || ANCHO_CLASE;
+    const peso = s.aves / Number(p.n);
+    Object.keys(p.conteo || {}).forEach(k => {
+      const c = Number(p.conteo[k]);
+      if (c > 0){ puntos.push([Number(k) + ancho / 2, c * peso]); total += c * peso; suma += (Number(k) + ancho / 2) * c * peso; }
+    });
+  });
+  if (!total) return null;
+  const prom = suma / total;
+  let sq = 0, dentro = 0;
+  puntos.forEach(([x, w]) => { sq += w * (x - prom) ** 2; if (x >= prom * 0.9 && x <= prom * 1.1) dentro += w; });
+  return { promedio: prom, cv: Math.sqrt(sq / total) / prom * 100, uniformidad: dentro / total * 100 };
+}
+
+// Traspasos sugeridos a partir del último pesaje de cada sección
+function sugerenciasTraspaso(g){
+  const secs = seccionesActivas(g);
+  const G = secs.find(s => s.tipo === 'grandes'), P = secs.find(s => s.tipo === 'pequenas'), R = secs.find(s => s.tipo === 'recuperacion');
+  const out = { lineas: [], traspasos: [] };
+  if (!G || !P) return out;
+  const pg = ultimoPesajeDe(g, G.id), pp = ultimoPesajeDe(g, P.id);
+  if (!pg || !pp){ out.lineas.push(`Pesa ${!pg ? G.nombre : P.nombre} para calcular los traspasos.`); return out; }
+  if (Math.abs(diasEntre(pg.fecha, pp.fecha)) > 7) out.lineas.push('Los últimos pesajes de Grandes y Pequeñas tienen más de una semana de diferencia: conviene pesarlas en la misma ronda.');
+  const mg = Number(pg.promedio_g), mp = Number(pp.promedio_g);
+  const dif = (mg - mp) / mg * 100;
+  if (dif < 3){
+    out.parejas = true;
+    out.lineas.push(`${G.nombre} y ${P.nombre} ya están parejas (diferencia de ${fmtNum(Math.max(dif, 0), 1)} %). No hace falta intercambiar aves; puedes igualar su alimento.`);
+  } else {
+    const corte = (mg + mp) / 2;
+    const fG = fraccionConteo(pg, x => x < mg * 0.9 && x <= corte);
+    const fP = fraccionConteo(pp, x => x > mp * 1.1 && x >= corte);
+    const aG = redondearAves(fG * G.aves), aP = redondearAves(fP * P.aves);
+    if (aG > 0) out.traspasos.push({ desde: G, hacia: P, aves: aG, pct: fG * 100,
+      regla: `las que pesen menos de ${fmtNum(redondear10(Math.min(mg * 0.9, corte)), 0)} g` });
+    if (aP > 0) out.traspasos.push({ desde: P, hacia: G, aves: aP, pct: fP * 100,
+      regla: `las que pesen más de ${fmtNum(redondear10(Math.max(mp * 1.1, corte)), 0)} g` });
+    if (!out.traspasos.length) out.lineas.push('Cada sección tiene sus aves dentro de su rango: no hay traspasos que hacer en esta ronda.');
+  }
+  // Recuperación: las que ya alcanzaron a las pequeñas vuelven
+  const pr = R ? ultimoPesajeDe(g, R.id) : null;
+  if (R && pr && R.aves > 0){
+    const fR = fraccionConteo(pr, x => x >= mp * 0.9);
+    const aR = redondearAves(fR * R.aves);
+    if (aR > 0) out.traspasos.push({ desde: R, hacia: P, aves: aR, pct: fR * 100,
+      regla: `las que pesen ${fmtNum(redondear10(mp * 0.9), 0)} g o más (ya alcanzaron a ${P.nombre})` });
+  }
+  // Pequeñas muy livianas: revisar a ojo si van a Recuperación
+  if (R){
+    const fMuy = fraccionConteo(pp, x => x < mp * 0.8);
+    const aMuy = redondearAves(fMuy * P.aves);
+    if (aMuy > 0) out.lineas.push(`En ${P.nombre}, cerca de ${fmtNum(aMuy, 0)} aves pesan menos de ${fmtNum(redondear10(mp * 0.8), 0)} g (−20 %): revisa si deben ir a ${R.nombre}.`);
+  }
+  return out;
+}
+
+// Mensajes para el copiloto (uniformidad, guía y CV a las 20 semanas)
+function mensajesSeccionesCopiloto(g){
+  const msgs = [];
+  if (!g || (g.tipo !== 'reproductora' && g.tipo !== 'ponedora')) return msgs;
+  const secs = seccionesActivas(g);
+  secs.forEach(s => {
+    const p = ultimoPesajeDe(g, s.id);
+    if (!p || diasEntre(p.fecha, hoyISO()) > 21) return;
+    if (p.uniformidad != null && Number(p.uniformidad) < 80)
+      msgs.push({ nivel: 'atencion', texto: `${s.nombre}: uniformidad ${fmtNum(Number(p.uniformidad), 0)} % en el pesaje del ${fechaCorta(p.fecha)} (meta 80 % o más).` });
+    const obj = Number(p.peso_objetivo_g) || pesoObjetivoLote(g, p.fecha);
+    if (obj && s.tipo === 'pequenas' && Number(p.promedio_g) < obj * 0.9)
+      msgs.push({ nivel: 'atencion', texto: `${s.nombre} va ${fmtNum((1 - Number(p.promedio_g) / obj) * 100, 0)} % bajo la guía (${fmtNum(Number(p.promedio_g), 0)} g contra ${fmtNum(obj, 0)} g): conviene subir unos gramos su ración.` });
+    if (obj && s.tipo === 'grandes' && Number(p.promedio_g) > obj * 1.1)
+      msgs.push({ nivel: 'atencion', texto: `${s.nombre} va ${fmtNum((Number(p.promedio_g) / obj - 1) * 100, 0)} % sobre la guía (${fmtNum(Number(p.promedio_g), 0)} g contra ${fmtNum(obj, 0)} g): conviene restringir un poco su ración.` });
+  });
+  const sug = sugerenciasTraspaso(g);
+  if (sug.traspasos.length)
+    msgs.push({ nivel: 'atencion', texto: `Hay aves por pasar entre secciones (${sug.traspasos.map(t => `${fmtNum(t.aves, 0)} de ${t.desde.nombre} a ${t.hacia.nombre}`).join('; ')}). Detalle en la pestaña Secciones.` });
+
+  // CV del lote cerca de la semana 20 (regla del manual Ross de reproductoras)
+  const semana = semanaDeGalpon(g);
+  if (g.tipo === 'reproductora' && semana >= 18 && semana <= 22){
+    let est = uniformidadGlobalSecciones(g);
+    if (!est){
+      const ents = registrosSimple[g.id] || {};
+      const conMuestra = Object.keys(ents).sort().map(k => ents[k]).filter(e => (e.pesosMuestra || []).length >= 10);
+      const m = conMuestra.length ? calcularMuestra(conMuestra[conMuestra.length - 1].pesosMuestra) : null;
+      if (m && m.cv != null) est = { cv: m.cv, uniformidad: m.uniformidad };
+    }
+    if (est && est.cv > 8)
+      msgs.push({ nivel: 'atencion', texto: `CV del lote ${fmtNum(est.cv, 1)} % en la semana ${semana} (meta 8 % o menos, uniformidad 80 % o más). Si la parvada no es uniforme, el manual Ross recomienda retrasar 1 a 2 semanas la estimulación de luz.` });
+    else if (est)
+      msgs.push({ nivel: 'ok', texto: `CV del lote ${fmtNum(est.cv, 1)} % en la semana ${semana}: parvada uniforme para la estimulación de luz (desde la semana 21).` });
+  }
+  return msgs;
+}
+
+// Recordatorio de pesaje cada 15 días (para "Para hoy" y la agenda)
+function recordatorioPesajeSecciones(g){
+  const secs = seccionesActivas(g);
+  if (!loteUsaSecciones(g) || !secs.length) return null;
+  const d = datosSecciones(g);
+  const ultimo = d.pesajes.length ? d.pesajes[d.pesajes.length - 1].fecha : null;
+  const base = ultimo || (secs.map(s => s.creado_en).filter(Boolean).sort()[0] || '').slice(0, 10);
+  const hace = base ? diasEntre(base, hoyISO()) : DIAS_ENTRE_PESAJES;
+  const falta = DIAS_ENTRE_PESAJES - hace;
+  const texto = `Pesaje de secciones: pesar el ${PCT_MUESTRA_SECCION} % de cada una (${secs.filter(s => s.aves > 0).map(s => `${s.nombre} ~${fmtNum(muestraMeta(s.aves), 0)}`).join(', ')})${ultimo ? ` · último: ${fechaCorta(ultimo)}` : ''}`;
+  if (falta <= 0) return { nivel: 'atencion', cuando: 'Hoy', orden: 0, texto };
+  if (falta === 1) return { nivel: 'ok', cuando: 'Mañana', orden: 1, texto };
+  if (falta <= 3) return { nivel: 'ok', cuando: `En ${falta} días`, orden: falta, texto };
+  return null;
+}
+
+async function cargarSecciones(g){
+  const panel = document.getElementById('panelSecciones');
+  const btn = document.getElementById('btnPestanaSecciones');
+  if (!loteUsaSecciones(g)){
+    if (panel) panel.style.display = 'none';
+    if (btn) btn.style.display = 'none';
+    const t = document.getElementById('seccionesTactil');
+    if (t) t.innerHTML = '';
+    return;
+  }
+  if (btn) btn.style.display = esStaff() ? '' : 'none';
+  try {
+    const [s, p, t] = await Promise.all([
+      supabaseClient.from('secciones_lote').select('*').eq('lote_id', g.id).order('orden'),
+      supabaseClient.from('pesajes_seccion').select('*').eq('lote_id', g.id).order('fecha').order('id'),
+      supabaseClient.from('traspasos_seccion').select('*').eq('lote_id', g.id).order('fecha').order('id')
+    ]);
+    const err = s.error || p.error || t.error;
+    seccionesPorLote[g.id] = err
+      ? { error: err, secciones: [], pesajes: [], traspasos: [] }
+      : { secciones: s.data || [], pesajes: p.data || [], traspasos: t.data || [] };
+  } catch (e) {
+    seccionesPorLote[g.id] = { error: e, secciones: [], pesajes: [], traspasos: [] };
+  }
+  if (loteActual !== g) return;
+  renderSecciones();
+  if (rolActual === 'galponero') renderParaHoyGalponero();
+  else renderCopilotoLote();
+}
+
+function renderSecciones(){
+  const g = loteActual;
+  const panel = document.getElementById('panelSecciones');
+  const tactil = document.getElementById('seccionesTactil');
+  if (!g || !loteUsaSecciones(g)){
+    if (panel) panel.style.display = 'none';
+    if (tactil) tactil.innerHTML = '';
+    return;
+  }
+  if (esStaff()){
+    if (tactil) tactil.innerHTML = '';
+    if (panel){ panel.style.display = 'block'; document.getElementById('contenidoSecciones').innerHTML = htmlPanelSecciones(g); dibujarGraficaSecciones(g); }
+  } else {
+    if (panel) panel.style.display = 'none';
+    if (tactil) tactil.innerHTML = htmlSeccionesTactil(g);
+  }
+}
+
+function htmlTarjetaSeccion(g, s){
+  const p = ultimoPesajeDe(g, s.id);
+  const aj = Number(s.ajuste_alimento_g) || 0;
+  let pesaje = '<div class="sub" style="margin:4px 0 0;">Sin pesajes todavía</div>';
+  if (p){
+    const obj = Number(p.peso_objetivo_g) || pesoObjetivoLote(g, p.fecha);
+    const vsGuia = obj ? (Number(p.promedio_g) / obj - 1) * 100 : null;
+    pesaje = `<div class="seccion-prom">${fmtNum(Number(p.promedio_g), 0)} g${vsGuia != null ? ` <span class="${Math.abs(vsGuia) <= 5 ? 'txt-ok' : 'txt-atencion'}">${vsGuia >= 0 ? '+' : ''}${fmtNum(vsGuia, 0)} % guía</span>` : ''}</div>
+      <div class="seccion-meta">CV ${p.cv != null ? fmtNum(Number(p.cv), 1) + ' %' : '—'} · U ${fmtNum(Number(p.uniformidad), 0)} % · ${fmtNum(p.n, 0)} aves · ${fechaCorta(p.fecha)}</div>`;
+  }
+  return `<div class="tarjeta-seccion ${claseTipoSeccion(s.tipo)}">
+    <div class="seccion-cab"><b>${esc(s.nombre)}</b><span>${fmtNum(s.aves, 0)} aves</span></div>
+    ${pesaje}
+    ${aj ? `<div class="seccion-alimento">🌾 ${aj > 0 ? '+' : ''}${fmtNum(aj, 1)} g/ave/día <span>(${aj > 0 ? '+' : ''}${fmtNum(aj * s.aves / 1000, 1)} kg/día)</span></div>` : ''}
+  </div>`;
+}
+
+function htmlSugerencias(g){
+  const sug = sugerenciasTraspaso(g);
+  if (!sug.traspasos.length && !sug.lineas.length) return '';
+  const filas = sug.traspasos.map((t, i) => `<div class="fila-sugerencia">
+      <div>↔ Pasar <b>${fmtNum(t.aves, 0)} aves</b> de <b>${esc(t.desde.nombre)}</b> a <b>${esc(t.hacia.nombre)}</b>: ${esc(t.regla)} <span class="sub">(${fmtNum(t.pct, 0)} % de la muestra)</span></div>
+      <button type="button" class="btn-secundario btn-chico" onclick="abrirTraspaso(${i})">Registrar</button>
+    </div>`).join('');
+  return `<div class="rol-nota sugerencias-secciones"><b>Sugerencia del último pesaje</b>${filas}${sug.lineas.map(l => `<div style="margin-top:6px;">${esc(l)}</div>`).join('')}</div>`;
+}
+
+function htmlPanelSecciones(g){
+  const d = datosSecciones(g);
+  if (!d) return '<div class="sub">Cargando…</div>';
+  if (d.error){
+    return funcionNoExiste(d.error) || /secciones_lote|pesajes_seccion|traspasos_seccion/.test(String(d.error.message || ''))
+      ? '<div class="sub">Falta activar esta función: ejecuta en Supabase el archivo <b>sql/18_secciones_y_clasificacion.sql</b>.</div>'
+      : `<div class="sub">No se pudo cargar: ${esc(mensajeError(d.error))}</div>`;
+  }
+  const secs = seccionesActivas(g);
+  if (!secs.length){
+    return `<div class="sub">Divide el lote en secciones para trabajar la uniformidad durante el levante: al inicio se reparten las aves por número en <b>Grandes</b> y <b>Pequeñas</b> (y las que se ven muy pequeñas o lastimadas en <b>Recuperación</b>). Cada ${DIAS_ENTRE_PESAJES} días se pesa el ${PCT_MUESTRA_SECCION} % de cada sección en el cuadro de conteo y Angy calcula cuántas aves pasar entre secciones.</div>
+      <div class="botones-fila"><button onclick="abrirEditarSecciones()">⚖️ Organizar en secciones</button></div>`;
+  }
+  const vivas = avesVivasLote(g);
+  const suma = secs.reduce((a, s) => a + (s.aves || 0), 0);
+  const glob = uniformidadGlobalSecciones(g);
+  const rec = recordatorioPesajeSecciones(g);
+  const historial = [
+    ...d.pesajes.map(p => ({ fecha: p.fecha, id: p.id, orden: 1, html: `⚖️ <b>${esc(nombreSeccion(g, p.seccion_id))}</b>: ${fmtNum(p.n, 0)} aves · ${fmtNum(Number(p.promedio_g), 0)} g · CV ${p.cv != null ? fmtNum(Number(p.cv), 1) + ' %' : '—'} · U ${fmtNum(Number(p.uniformidad), 0)} %`, borrar: p.id })),
+    ...d.traspasos.map(t => ({ fecha: t.fecha, id: t.id, orden: 0, html: `↔ ${fmtNum(t.aves, 0)} aves de <b>${esc(nombreSeccion(g, t.desde_id))}</b> a <b>${esc(nombreSeccion(g, t.hacia_id))}</b>${t.motivo ? ` <span class="sub">· ${esc(t.motivo)}</span>` : ''}` }))
+  ].sort((a, b) => (b.fecha.localeCompare(a.fecha)) || (b.orden - a.orden) || (b.id - a.id)).slice(0, 20);
+  return `
+    <div class="botones-fila acciones-secciones">
+      <button onclick="abrirPesajeSeccion()">⚖️ Pesar sección</button>
+      <button class="btn-secundario" onclick="abrirTraspaso()">↔ Traspaso</button>
+      <button class="btn-secundario" onclick="abrirEditarSecciones()">✏️ Editar</button>
+    </div>
+    ${rec && rec.cuando === 'Hoy' ? `<div class="rol-nota" style="background:var(--amarillo-suave); border-color:var(--amarillo); margin-top:12px;">📋 Toca el pesaje de secciones (cada ${DIAS_ENTRE_PESAJES} días).</div>` : ''}
+    <div class="grid-secciones">${secs.map(s => htmlTarjetaSeccion(g, s)).join('')}</div>
+    <div class="sub" style="margin-top:8px;">
+      ${glob ? `Todo el lote: <b>${fmtNum(glob.promedio, 0)} g</b> · CV <b>${fmtNum(glob.cv, 1)} %</b> · uniformidad <b>${fmtNum(glob.uniformidad, 0)} %</b> (ponderado por las aves de cada sección). ` : ''}
+      Suma de secciones: <b>${fmtNum(suma, 0)}</b> aves${suma !== vivas ? ` · aves vivas del lote: <b>${fmtNum(vivas, 0)}</b> (diferencia ${fmtNum(suma - vivas, 0)}: corrige los conteos en ✏️ Editar)` : ''}.
+    </div>
+    ${htmlSugerencias(g)}
+    ${d.pesajes.length ? `<div class="seccion-titulo">Peso por sección</div><div class="grafica-secciones"><canvas id="chartSecciones"></canvas></div>` : ''}
+    ${historial.length ? `<div class="seccion-titulo">Historial</div>${historial.map(h => `<div class="fila-historial-seccion"><span class="fecha">${fechaCorta(h.fecha)}</span><span class="txt">${h.html}</span>${h.borrar ? `<button type="button" class="btn-icono-borrar" title="Borrar pesaje" onclick="borrarPesajeSeccion(${h.borrar})">✕</button>` : ''}</div>`).join('')}` : ''}`;
+}
+
+function htmlSeccionesTactil(g){
+  const d = datosSecciones(g);
+  const secs = seccionesActivas(g);
+  if (!d || d.error || !secs.length) return '';
+  const corto = secs.map(s => `${s.nombre} ${fmtNum(s.aves, 0)}`).join(' · ');
+  return `<details class="rol-nota plegable secciones-tactil" style="margin:12px 0 0; text-align:left;">
+    <summary><b>⚖️ Secciones</b><span class="solo-cerrado"> · ${esc(corto)}</span><span class="flecha-plegable"></span></summary>
+    <div class="grid-secciones">${secs.map(s => htmlTarjetaSeccion(g, s)).join('')}</div>
+    ${htmlSugerencias(g)}
+    <div class="botones-fila" style="margin-top:10px;">
+      <button type="button" onclick="abrirPesajeSeccion()">⚖️ Pesar sección</button>
+      <button type="button" class="btn-secundario" onclick="abrirTraspaso()">↔ Traspaso</button>
+    </div>
+  </details>`;
+}
+
+function dibujarGraficaSecciones(g){
+  try { if (_chartSecciones) _chartSecciones.destroy(); } catch (e) {}
+  _chartSecciones = null;
+  const canvas = document.getElementById('chartSecciones');
+  const d = datosSecciones(g);
+  if (!canvas || !d || typeof Chart === 'undefined') return;
+  const fechas = [...new Set(d.pesajes.map(p => p.fecha))].sort();
+  const colores = { grandes: '#1565C0', pequenas: '#EF6C00', recuperacion: '#C62828', otra: '#6A1B9A' };
+  const datasets = d.secciones.filter(s => pesajesDe(g, s.id).length).map(s => ({
+    label: s.nombre, borderColor: colores[s.tipo] || '#555', backgroundColor: colores[s.tipo] || '#555', tension: 0.25, spanGaps: true,
+    data: fechas.map(f => { const p = pesajesDe(g, s.id).filter(x => x.fecha === f).pop(); return p ? Number(p.promedio_g) : null; })
+  }));
+  const guia = fechas.map(f => pesoObjetivoLote(g, f));
+  if (guia.some(x => x)) datasets.push({ label: 'Guía', data: guia, borderColor: '#9E9E9E', borderDash: [6, 4], pointRadius: 0, spanGaps: true });
+  try {
+    _chartSecciones = new Chart(canvas, { type: 'line', data: { labels: fechas.map(fechaCorta), datasets },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } }, scales: { y: { title: { display: true, text: 'g' } } } } });
+  } catch (e) { console.warn('Gráfica de secciones', e); }
+}
+
+// ---------- Ventana propia (pesaje, traspaso, edición) ----------
+function abrirVentanaSecciones(titulo, html){
+  document.getElementById('modalSeccionesTitulo').textContent = titulo;
+  document.getElementById('modalSeccionesBody').innerHTML = html;
+  document.getElementById('modalSecciones').classList.add('active');
+}
+function cerrarVentanaSecciones(){
+  document.getElementById('modalSecciones').classList.remove('active');
+  _pesaje = null;
+}
+
+// ---------- Editar / organizar secciones ----------
+function abrirEditarSecciones(){
+  const g = loteActual;
+  if (!g || !esStaff()) return;
+  let filas = seccionesActivas(g).map(s => ({ id: s.id, nombre: s.nombre, tipo: s.tipo, aves: s.aves, ajuste: Number(s.ajuste_alimento_g) || 0 }));
+  if (!filas.length){
+    const vivas = Math.max(avesVivasLote(g), 0);
+    filas = [
+      { nombre: 'Grandes', tipo: 'grandes', aves: Math.ceil(vivas / 2), ajuste: 0 },
+      { nombre: 'Pequeñas', tipo: 'pequenas', aves: Math.floor(vivas / 2), ajuste: 0 },
+      { nombre: 'Recuperación', tipo: 'recuperacion', aves: 0, ajuste: 0 }
+    ];
+  }
+  window._filasSecciones = filas;
+  abrirVentanaSecciones(seccionesActivas(g).length ? '✏️ Editar secciones' : '⚖️ Organizar en secciones', htmlEditarSecciones());
+}
+function htmlEditarSecciones(){
+  const g = loteActual;
+  const filas = window._filasSecciones || [];
+  const suma = filas.reduce((a, f) => a + (Number(f.aves) || 0), 0);
+  const vivas = avesVivasLote(g);
+  return `<div class="sub">Aves vivas del lote: <b>${fmtNum(vivas, 0)}</b>. Al inicio se reparten por número entre Grandes y Pequeñas; las demasiado pequeñas o lastimadas van a Recuperación. El ajuste de alimento es en gramos por ave al día (+ para dar más, − para restringir).</div>
+    <div class="editar-secciones">
+      <div class="fila-editar-seccion encabezado"><span>Nombre</span><span>Tipo</span><span>Aves</span><span>Alim. g/ave</span><span></span></div>
+      ${filas.map((f, i) => `<div class="fila-editar-seccion">
+        <input type="text" value="${esc(f.nombre)}" maxlength="40" oninput="window._filasSecciones[${i}].nombre=this.value">
+        <select onchange="window._filasSecciones[${i}].tipo=this.value">${Object.keys(TIPOS_SECCION).map(t => `<option value="${t}" ${t === f.tipo ? 'selected' : ''}>${TIPOS_SECCION[t]}</option>`).join('')}</select>
+        <input type="number" inputmode="numeric" min="0" value="${Number(f.aves) || 0}" oninput="window._filasSecciones[${i}].aves=parseInt(this.value)||0; actualizarSumaSecciones()">
+        <input type="number" inputmode="decimal" step="0.5" value="${Number(f.ajuste) || 0}" oninput="window._filasSecciones[${i}].ajuste=parseFloat(this.value)||0">
+        <button type="button" class="btn-icono-borrar" title="Quitar" onclick="quitarFilaSeccion(${i})">✕</button>
+      </div>`).join('')}
+    </div>
+    <div class="sub" id="sumaSecciones">${htmlSumaSecciones(suma, vivas)}</div>
+    <div class="botones-fila">
+      <button type="button" class="btn-secundario" onclick="agregarFilaSeccion()">+ Agregar sección</button>
+      <button type="button" onclick="guardarSecciones()">Guardar</button>
+    </div>`;
+}
+function htmlSumaSecciones(suma, vivas){
+  return `Suma: <b>${fmtNum(suma, 0)}</b> aves${suma !== vivas ? ` <span class="txt-atencion">(${suma > vivas ? '+' : ''}${fmtNum(suma - vivas, 0)} frente a las aves vivas)</span>` : ' ✔'}`;
+}
+function actualizarSumaSecciones(){
+  const el = document.getElementById('sumaSecciones');
+  if (el) el.innerHTML = htmlSumaSecciones((window._filasSecciones || []).reduce((a, f) => a + (Number(f.aves) || 0), 0), avesVivasLote(loteActual));
+}
+function agregarFilaSeccion(){
+  window._filasSecciones.push({ nombre: '', tipo: 'otra', aves: 0, ajuste: 0 });
+  document.getElementById('modalSeccionesBody').innerHTML = htmlEditarSecciones();
+}
+function quitarFilaSeccion(i){
+  window._filasSecciones.splice(i, 1);
+  document.getElementById('modalSeccionesBody').innerHTML = htmlEditarSecciones();
+}
+async function guardarSecciones(){
+  const g = loteActual;
+  const filas = (window._filasSecciones || []).filter(f => String(f.nombre || '').trim());
+  if (!filas.length){ mostrarToast('Agrega al menos una sección con nombre.', 'advertencia'); return; }
+  const { error } = await supabaseClient.rpc('guardar_secciones', {
+    p_lote_id: g.id,
+    p_secciones: filas.map(f => ({ id: f.id || null, nombre: String(f.nombre).trim(), tipo: f.tipo, aves: Number(f.aves) || 0, ajuste_alimento_g: Number(f.ajuste) || 0 }))
+  });
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  cerrarVentanaSecciones();
+  mostrarToast('Secciones guardadas.', 'exito');
+  await cargarSecciones(g);
+}
+
+// ---------- Traspaso ----------
+function abrirTraspaso(idxSugerencia){
+  const g = loteActual;
+  const secs = seccionesActivas(g);
+  if (secs.length < 2){ mostrarToast('Se necesitan al menos dos secciones.', 'advertencia'); return; }
+  const sug = idxSugerencia != null ? sugerenciasTraspaso(g).traspasos[idxSugerencia] : null;
+  const desde = sug ? sug.desde.id : secs[0].id, hacia = sug ? sug.hacia.id : secs[1].id;
+  const opciones = sel => secs.map(s => `<option value="${s.id}" ${String(s.id) === String(sel) ? 'selected' : ''}>${esc(s.nombre)} (${fmtNum(s.aves, 0)})</option>`).join('');
+  abrirVentanaSecciones('↔ Pasar aves entre secciones', `
+    <div class="form-traspaso">
+      <label>Desde<select id="trDesde">${opciones(desde)}</select></label>
+      <label>Hacia<select id="trHacia">${opciones(hacia)}</select></label>
+      <label>Aves que pasaron<input type="number" id="trAves" inputmode="numeric" min="1" value="${sug ? sug.aves : ''}" placeholder="0"></label>
+      <label>Fecha<input type="date" id="trFecha" value="${hoyISO()}" max="${hoyISO()}"></label>
+      <label class="ancho-completo">Motivo<select id="trMotivo">
+        <option>Clasificación por pesaje</option><option>Ave muy pequeña</option><option>Ave lastimada o débil</option><option>Ya se recuperó</option><option>Otro</option>
+      </select></label>
+    </div>
+    ${sug ? `<div class="sub">Sugerido: ${esc(sug.regla)}. Escribe las aves que realmente pasaste.</div>` : ''}
+    <div class="botones-fila"><button type="button" onclick="guardarTraspaso()">Guardar traspaso</button></div>`);
+}
+async function guardarTraspaso(){
+  const g = loteActual;
+  const desde = Number(document.getElementById('trDesde').value), hacia = Number(document.getElementById('trHacia').value);
+  const aves = parseInt(document.getElementById('trAves').value) || 0;
+  if (desde === hacia){ mostrarToast('Elige dos secciones distintas.', 'advertencia'); return; }
+  if (aves <= 0){ mostrarToast('Escribe cuántas aves pasaron.', 'advertencia'); return; }
+  const { error } = await supabaseClient.rpc('registrar_traspaso_seccion', {
+    p_desde: desde, p_hacia: hacia, p_aves: aves,
+    p_fecha: document.getElementById('trFecha').value || hoyISO(),
+    p_motivo: document.getElementById('trMotivo').value
+  });
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  cerrarVentanaSecciones();
+  mostrarToast(`Traspaso guardado: ${fmtNum(aves, 0)} aves.`, 'exito');
+  await cargarSecciones(g);
+}
+
+async function borrarPesajeSeccion(id){
+  if (!esStaff()) return;
+  if (!confirm('¿Borrar este pesaje? Ya no contará en las sugerencias ni en la gráfica.')) return;
+  const g = loteActual;
+  const { error } = await supabaseClient.from('pesajes_seccion').delete().eq('id', id);
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  await cargarSecciones(g);
+}
+
+// ---------- Cuadro de pesaje por conteo ----------
+function claveBorradorPesaje(loteId, secId){ return `angy_pesaje_${loteId}_${secId}`; }
+function guardarBorradorPesaje(){
+  if (!_pesaje) return;
+  try { localStorage.setItem(claveBorradorPesaje(_pesaje.loteId, _pesaje.seccionId), JSON.stringify({ fecha: _pesaje.fecha, conteo: _pesaje.conteo, desde: _pesaje.desde, hasta: _pesaje.hasta, pila: _pesaje.pila })); } catch (e) {}
+}
+function leerBorradorPesaje(loteId, secId){
+  try {
+    const b = JSON.parse(localStorage.getItem(claveBorradorPesaje(loteId, secId)) || 'null');
+    return b && b.fecha === hoyISO() && b.conteo ? b : null;
+  } catch (e) { return null; }
+}
+function borrarBorradorPesaje(loteId, secId){ try { localStorage.removeItem(claveBorradorPesaje(loteId, secId)); } catch (e) {} }
+
+function abrirPesajeSeccion(secId){
+  const g = loteActual;
+  const secs = seccionesActivas(g).filter(s => s.aves > 0 || String(s.id) === String(secId));
+  if (!secs.length){ mostrarToast('Primero organiza el lote en secciones.', 'advertencia'); return; }
+  const s = secs.find(x => String(x.id) === String(secId)) || secs.find(x => leerBorradorPesaje(g.id, x.id)) || secs[0];
+  _pesaje = { loteId: g.id, seccionId: s.id, fecha: hoyISO(), conteo: {}, pila: [], desde: null, hasta: null };
+  const b = leerBorradorPesaje(g.id, s.id);
+  if (b){ Object.assign(_pesaje, { conteo: b.conteo, pila: b.pila || [], desde: b.desde, hasta: b.hasta }); }
+  if (_pesaje.desde == null){
+    const ult = ultimoPesajeDe(g, s.id);
+    // Referencia: el último pesaje de la sección (con unos días de crecimiento) o la guía
+    let ref = pesoObjetivoLote(g, hoyISO());
+    if (ult){
+      const crec = ref && pesoObjetivoLote(g, ult.fecha) ? ref / pesoObjetivoLote(g, ult.fecha) : 1;
+      ref = Number(ult.promedio_g) * Math.min(Math.max(crec, 1), 1.5);
+    }
+    if (ref) definirRangoPesaje(ref);
+  }
+  abrirVentanaSecciones('⚖️ Pesaje por conteo', '<div id="cuerpoPesaje"></div>');
+  renderPesaje();
+  document.querySelector('#modalSecciones .modal-content').scrollTop = 0;
+}
+function definirRangoPesaje(ref){
+  _pesaje.desde = Math.max(0, Math.floor(ref * 0.75 / ANCHO_CLASE) * ANCHO_CLASE);
+  _pesaje.hasta = Math.ceil(ref * 1.25 / ANCHO_CLASE) * ANCHO_CLASE;
+}
+function armarCuadroPesaje(){
+  const v = parseFloat(document.getElementById('pesoAproxPesaje').value);
+  if (!(v > 0)){ mostrarToast('Escribe un peso aproximado en gramos.', 'advertencia'); return; }
+  definirRangoPesaje(v);
+  renderPesaje();
+}
+function cambiarSeccionPesaje(id){
+  if (!_pesaje) return;
+  guardarBorradorPesaje();
+  cerrarVentanaSecciones();
+  abrirPesajeSeccion(id);
+}
+function ampliarCuadroPesaje(lado){
+  if (lado < 0) _pesaje.desde = Math.max(0, _pesaje.desde - 5 * ANCHO_CLASE);
+  else _pesaje.hasta += 5 * ANCHO_CLASE;
+  guardarBorradorPesaje();
+  renderPesaje();
+}
+function sumarConteo(k){
+  if (!_pesaje) return;
+  _pesaje.conteo[k] = (Number(_pesaje.conteo[k]) || 0) + 1;
+  _pesaje.pila.push(k);
+  if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+  guardarBorradorPesaje();
+  renderPesaje();
+}
+function restarConteo(k){
+  if (!_pesaje || !(_pesaje.conteo[k] > 0)) return;
+  _pesaje.conteo[k]--;
+  const i = _pesaje.pila.lastIndexOf(k);
+  if (i >= 0) _pesaje.pila.splice(i, 1);
+  guardarBorradorPesaje();
+  renderPesaje();
+}
+function deshacerConteo(){
+  if (!_pesaje || !_pesaje.pila.length) return;
+  restarConteo(_pesaje.pila[_pesaje.pila.length - 1]);
+}
+function renderPesaje(){
+  const cont = document.getElementById('cuerpoPesaje');
+  if (!cont || !_pesaje) return;
+  const g = loteActual;
+  const secs = seccionesActivas(g).filter(s => s.aves > 0 || String(s.id) === String(_pesaje.seccionId));
+  const s = secs.find(x => String(x.id) === String(_pesaje.seccionId));
+  const chips = `<div class="chips-seccion">${secs.map(x => `<button type="button" class="${String(x.id) === String(_pesaje.seccionId) ? '' : 'btn-secundario'}" onclick="cambiarSeccionPesaje(${x.id})">${esc(x.nombre)}${leerBorradorPesaje(g.id, x.id) && String(x.id) !== String(_pesaje.seccionId) ? ' •' : ''}</button>`).join('')}</div>`;
+  if (_pesaje.desde == null){
+    cont.innerHTML = chips + `<div class="sub">No hay guía ni pesajes anteriores para armar el cuadro. ¿Cuánto pesa más o menos un ave de esta sección?</div>
+      <div class="botones-fila"><input type="number" id="pesoAproxPesaje" inputmode="numeric" placeholder="g" style="max-width:140px;"><button type="button" onclick="armarCuadroPesaje()">Armar cuadro</button></div>`;
+    return;
+  }
+  const est = estadisticaConteo(_pesaje.conteo);
+  const meta = muestraMeta(s ? s.aves : 0);
+  const n = est ? est.n : 0;
+  const obj = pesoObjetivoLote(g, _pesaje.fecha);
+  const max = Math.max(1, ...Object.values(_pesaje.conteo).map(Number));
+  let filas = '';
+  for (let k = _pesaje.desde; k <= _pesaje.hasta; k += ANCHO_CLASE){
+    const c = Number(_pesaje.conteo[k]) || 0;
+    const centro = k + ANCHO_CLASE / 2;
+    const enRango = est && centro >= est.promedio * 0.9 && centro <= est.promedio * 1.1;
+    const esObj = obj && obj >= k && obj < k + ANCHO_CLASE;
+    filas += `<div class="fila-conteo${enRango ? ' en-rango' : ''}${esObj ? ' es-objetivo' : ''}" onclick="sumarConteo(${k})">
+      <span class="clase">${fmtNum(k, 0)}–${fmtNum(k + ANCHO_CLASE - 1, 0)}</span>
+      <span class="barra"><i style="width:${c ? Math.max(4, c / max * 100) : 0}%"></i></span>
+      <b class="cuenta">${c || ''}</b>
+      <button type="button" class="menos" onclick="event.stopPropagation(); restarConteo(${k})" ${c ? '' : 'disabled'}>−</button>
+    </div>`;
+  }
+  cont.innerHTML = chips + `
+    <div class="resumen-pesaje">
+      <div><span>Pesadas</span><b>${fmtNum(n, 0)}<small> / ${fmtNum(meta, 0)}</small></b></div>
+      <div><span>Promedio</span><b>${est ? fmtNum(est.promedio, 0) + '<small> g</small>' : '—'}</b></div>
+      <div><span>CV</span><b>${est && est.cv != null ? fmtNum(est.cv, 1) + '<small> %</small>' : '—'}</b></div>
+      <div><span>Unif.</span><b>${est ? fmtNum(est.uniformidad, 0) + '<small> %</small>' : '—'}</b></div>
+      <div class="progreso-pesaje"><i style="width:${Math.min(100, n / meta * 100)}%"></i></div>
+    </div>
+    <div class="sub" style="margin:6px 0;">Toca la fila del peso de cada ave (${fmtNum(ANCHO_CLASE, 0)} g por fila). ${obj ? `Guía de esta semana: <b>${fmtNum(obj, 0)} g</b> (fila marcada). ` : ''}En verde, el rango ±10 % del promedio.</div>
+    <button type="button" class="btn-secundario btn-ampliar" onclick="ampliarCuadroPesaje(-1)">▲ Más livianas</button>
+    <div class="cuadro-conteo">${filas}</div>
+    <button type="button" class="btn-secundario btn-ampliar" onclick="ampliarCuadroPesaje(1)">▼ Más pesadas</button>
+    <div class="acciones-pesaje">
+      <button type="button" class="btn-secundario" onclick="deshacerConteo()" ${_pesaje.pila.length ? '' : 'disabled'}>↶ Deshacer</button>
+      <button type="button" onclick="guardarPesajeSeccion()" ${n ? '' : 'disabled'}>Guardar pesaje</button>
+    </div>`;
+}
+async function guardarPesajeSeccion(){
+  if (!_pesaje) return;
+  const g = loteActual;
+  const est = estadisticaConteo(_pesaje.conteo);
+  if (!est){ mostrarToast('Todavía no hay aves pesadas.', 'advertencia'); return; }
+  const s = seccionesActivas(g).find(x => String(x.id) === String(_pesaje.seccionId));
+  const meta = muestraMeta(s ? s.aves : 0);
+  if (est.n < meta && !confirm(`Pesaste ${est.n} aves y la meta es ${meta} (el ${PCT_MUESTRA_SECCION} % de la sección). ¿Guardar así?`)) return;
+  const conteo = {};
+  Object.keys(_pesaje.conteo).forEach(k => { if (Number(_pesaje.conteo[k]) > 0) conteo[k] = Number(_pesaje.conteo[k]); });
+  const { loteId, seccionId } = _pesaje;
+  const { error } = await supabaseClient.rpc('guardar_pesaje_seccion', { p: {
+    seccion_id: seccionId, fecha: _pesaje.fecha, ancho_clase: ANCHO_CLASE, conteo, peso_objetivo_g: pesoObjetivoLote(g, _pesaje.fecha)
+  } });
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  borrarBorradorPesaje(loteId, seccionId);
+  mostrarToast(`Pesaje guardado: ${est.n} aves, ${fmtNum(est.promedio, 0)} g.`, 'exito');
+  await cargarSecciones(g);
+  // Resultado y siguiente paso
+  const pendientes = seccionesActivas(g).filter(x => x.aves > 0 && String(x.id) !== String(seccionId) &&
+    !pesajesDe(g, x.id).some(p => diasEntre(p.fecha, hoyISO()) <= 3));
+  abrirVentanaSecciones('✔ Pesaje guardado', `
+    <div class="resumen-pesaje">
+      <div><span>Pesadas</span><b>${fmtNum(est.n, 0)}</b></div>
+      <div><span>Promedio</span><b>${fmtNum(est.promedio, 0)}<small> g</small></b></div>
+      <div><span>CV</span><b>${est.cv != null ? fmtNum(est.cv, 1) + '<small> %</small>' : '—'}</b></div>
+      <div><span>Unif.</span><b>${fmtNum(est.uniformidad, 0)}<small> %</small></b></div>
+    </div>
+    ${pendientes.length ? `<div class="sub" style="margin-top:10px;">Falta pesar: <b>${pendientes.map(x => esc(x.nombre)).join(', ')}</b>.</div>` : htmlSugerencias(g)}
+    <div class="botones-fila">
+      ${pendientes.length ? `<button type="button" onclick="cerrarVentanaSecciones(); abrirPesajeSeccion(${pendientes[0].id})">Pesar ${esc(pendientes[0].nombre)}</button>` : ''}
+      <button type="button" class="btn-secundario" onclick="cerrarVentanaSecciones()">Cerrar</button>
+    </div>`);
+}
+
+Object.assign(window, { abrirEditarSecciones, agregarFilaSeccion, quitarFilaSeccion, guardarSecciones, actualizarSumaSecciones,
+  abrirTraspaso, guardarTraspaso, borrarPesajeSeccion, abrirPesajeSeccion, armarCuadroPesaje, cambiarSeccionPesaje,
+  ampliarCuadroPesaje, sumarConteo, restarConteo, deshacerConteo, guardarPesajeSeccion, cerrarVentanaSecciones });
+
 Object.assign(window, { alternarMenuPerfil, cerrarMenuPerfil, ocultarRecordatorioAvisos, generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,
   volverAGalpones,

@@ -733,6 +733,7 @@
           <button data-pestana="copiloto" class="btn-secundario" onclick="mostrarPestanaLote('copiloto')">🧭 Copiloto</button>
           <button data-pestana="economia" class="btn-secundario" onclick="mostrarPestanaLote('economia')">💲 Economía</button>
           <button data-pestana="incubacion" class="btn-secundario" id="btnPestanaIncubacion" onclick="mostrarPestanaLote('incubacion')">🥚 Incubación</button>
+          <button data-pestana="secciones" class="btn-secundario" id="btnPestanaSecciones" style="display:none;" onclick="mostrarPestanaLote('secciones')">⚖️ Secciones</button>
         </div>
       </div>
 
@@ -763,6 +764,9 @@
           <div><span>Raza:</span> <strong id="tactilRaza">Ross 308</strong></div>
           <div><span>Tipo:</span> <strong id="tactilTipo">Engorde</strong></div>
         </div>
+
+        <!-- Secciones del levante (Grandes, Pequeñas, Recuperación): pesaje y traspasos -->
+        <div id="seccionesTactil"></div>
 
         <!-- Contenedor dinámico para los botones de galpones (se llena solo si hay más de 1) -->
         <div class="tabs-tactil" id="tabsGalponesTactil" style="margin-top: 10px;"></div>
@@ -969,6 +973,14 @@
       </div>
       </div>
 
+      <div class="pestana-lote" data-pestana="secciones">
+      <div class="panel" id="panelSecciones" style="display:none;">
+        <h3>Secciones y uniformidad</h3>
+        <div class="sub">Levante por secciones: pesaje del 10 % de cada sección cada 15 días, traspasos y ajuste de alimento para llegar a la postura con todas las aves del mismo peso.</div>
+        <div id="contenidoSecciones"></div>
+      </div>
+      </div>
+
       <div class="panel" id="panelFinalizarSimple">
         <h3>Acciones del lote</h3>
         <div class="sub">Corrige los datos con los que se creó el lote, o ciérralo al terminar el ciclo: al finalizar se guarda su liquidación en el historial del galpón y ya no se podrá capturar ni editar nada.</div>
@@ -990,6 +1002,17 @@
       <button class="btn-cerrar-modal" onclick="cerrarModal()">×</button>
     </div>
     <div id="modalBody"></div>
+  </div>
+</div>
+
+<!-- VENTANA DE SECCIONES (pesaje por conteo, traspasos, edición) -->
+<div class="modal-overlay" id="modalSecciones">
+  <div class="modal-content modal-secciones">
+    <div class="modal-header">
+      <h3 id="modalSeccionesTitulo">⚖️ Secciones</h3>
+      <button class="btn-cerrar-modal" onclick="cerrarVentanaSecciones()">×</button>
+    </div>
+    <div id="modalSeccionesBody"></div>
   </div>
 </div>
 

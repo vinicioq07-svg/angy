@@ -473,3 +473,81 @@ body.modo-galponero .acciones-tactil{
     background: var(--azul-muy-claro) !important; padding: 8px 0 !important; margin: -8px 0 8px !important;
   }
 }
+
+/* ============================================================
+   SECCIONES DEL LEVANTE (Grandes / Pequeñas / Recuperación)
+   ============================================================ */
+.acciones-secciones{ margin-top: 4px; }
+.grid-secciones{ display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
+.tarjeta-seccion{ background: #fff; border: 1px solid var(--borde); border-left: 4px solid var(--azul-principal); border-radius: 12px; padding: 10px 12px; text-align: left; color: var(--texto); min-width: 0; }
+.tarjeta-seccion.seccion-pequenas{ border-left-color: #EF6C00; }
+.tarjeta-seccion.seccion-recuperacion{ border-left-color: #C62828; }
+.tarjeta-seccion.seccion-otra{ border-left-color: #6A1B9A; }
+.seccion-cab{ display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 8px; align-items: baseline; }
+.seccion-cab span{ font-size: 13px; color: var(--texto-secundario); white-space: nowrap; }
+.seccion-prom{ font-size: 20px; font-weight: 700; margin-top: 4px; }
+.seccion-prom span{ font-size: 12px; font-weight: 600; margin-left: 4px; white-space: nowrap; }
+.seccion-meta{ font-size: 12px; color: var(--texto-secundario); }
+.seccion-alimento{ font-size: 13px; margin-top: 6px; color: var(--texto); }
+.seccion-alimento span{ color: var(--texto-secundario); }
+.txt-ok{ color: var(--verde); }
+.txt-atencion{ color: #B26A00; }
+.sugerencias-secciones{ margin-top: 12px; text-align: left; }
+.fila-sugerencia{ display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 8px; }
+.btn-chico{ padding: 6px 12px !important; min-height: auto !important; font-size: 13px !important; white-space: nowrap; }
+.grafica-secciones{ position: relative; height: 240px; }
+.fila-historial-seccion{ display: flex; gap: 10px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--borde); font-size: 14px; }
+.fila-historial-seccion .fecha{ color: var(--texto-secundario); min-width: 74px; font-size: 13px; }
+.fila-historial-seccion .txt{ flex: 1; }
+.btn-icono-borrar{ background: transparent !important; color: var(--texto-secundario) !important; border: none !important; box-shadow: none !important; padding: 2px 8px !important; min-height: auto !important; font-size: 15px; }
+.btn-icono-borrar:hover{ color: var(--rojo) !important; }
+.secciones-tactil .grid-secciones{ grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.secciones-tactil .tarjeta-seccion{ padding: 8px 10px; }
+.secciones-tactil .seccion-prom{ font-size: 17px; }
+
+/* Ventana: editar secciones y traspaso */
+.modal-secciones{ max-width: 620px; }
+.editar-secciones{ margin: 12px 0 6px; }
+.fila-editar-seccion{ display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 80px 80px 32px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.fila-editar-seccion.encabezado{ font-size: 11px; font-weight: 700; color: var(--texto-secundario); text-transform: uppercase; }
+.fila-editar-seccion input, .fila-editar-seccion select{ width: 100%; min-width: 0; padding: 8px; font-size: 15px; }
+.form-traspaso{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-traspaso label{ display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--texto-secundario); }
+.form-traspaso .ancho-completo{ grid-column: 1 / -1; }
+.form-traspaso input, .form-traspaso select{ width: 100%; padding: 10px; font-size: 16px; }
+
+/* Cuadro de pesaje por conteo */
+.chips-seccion{ display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
+.chips-seccion button{ flex: 0 0 auto; padding: 7px 14px; min-height: 36px; font-size: 14px; white-space: nowrap; }
+.resumen-pesaje{ position: sticky; top: -1px; z-index: 2; background: var(--azul-muy-claro, #EEF4FB); border-radius: 12px; padding: 10px 12px 12px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+.resumen-pesaje > div span{ display: block; font-size: 11px; color: var(--texto-secundario); text-transform: uppercase; font-weight: 700; }
+.resumen-pesaje > div b{ font-size: 20px; }
+.resumen-pesaje small{ font-size: 12px; font-weight: 600; color: var(--texto-secundario); }
+.progreso-pesaje{ grid-column: 1 / -1; height: 6px; background: #fff; border-radius: 3px; overflow: hidden; }
+.progreso-pesaje i{ display: block; height: 100%; background: var(--verde); border-radius: 3px; transition: width .15s; }
+.cuadro-conteo{ border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; }
+.fila-conteo{ display: grid; grid-template-columns: 92px minmax(0, 1fr) 36px 40px; align-items: center; gap: 8px; padding: 0 6px 0 10px; min-height: 44px; border-bottom: 1px solid #EDF0F4; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: rgba(21, 101, 192, .15); }
+.fila-conteo:last-child{ border-bottom: none; }
+.fila-conteo:active{ background: var(--azul-muy-claro, #EEF4FB); }
+.fila-conteo.en-rango{ background: rgba(46, 125, 50, .07); }
+.fila-conteo.es-objetivo .clase{ color: var(--azul-principal); font-weight: 800; }
+.fila-conteo.es-objetivo .clase::after{ content: ' ◂'; }
+.fila-conteo .clase{ font-size: 14px; font-variant-numeric: tabular-nums; color: var(--texto); }
+.fila-conteo .barra{ height: 18px; background: #F2F4F7; border-radius: 5px; overflow: hidden; }
+.fila-conteo .barra i{ display: block; height: 100%; background: var(--azul-principal); border-radius: 5px; }
+.fila-conteo.en-rango .barra i{ background: var(--verde); }
+.fila-conteo .cuenta{ text-align: right; font-size: 16px; font-variant-numeric: tabular-nums; }
+.fila-conteo .menos{ background: transparent !important; color: var(--texto-secundario) !important; border: 1px solid var(--borde) !important; box-shadow: none !important; padding: 0 !important; min-height: 32px !important; height: 32px; width: 36px; font-size: 20px; border-radius: 8px; }
+.fila-conteo .menos:disabled{ opacity: .3; }
+.btn-ampliar{ width: 100%; margin: 6px 0; padding: 6px !important; min-height: 34px !important; font-size: 13px !important; }
+.acciones-pesaje{ position: sticky; bottom: -1px; background: #fff; display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; padding: 10px 0 calc(4px + env(safe-area-inset-bottom)); margin-top: 6px; border-top: 1px solid var(--borde); }
+.acciones-pesaje button{ min-height: 50px; font-size: 16px; white-space: nowrap; }
+@media (max-width: 768px){
+  .grid-secciones{ grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .acciones-secciones{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .acciones-secciones button:first-child{ grid-column: 1 / -1; }
+  .modal-secciones{ max-height: 94vh; }
+  .fila-editar-seccion{ grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px 58px 28px; gap: 4px; }
+  .fila-editar-seccion input, .fila-editar-seccion select{ padding: 8px 5px; font-size: 14px; }
+  .fila-sugerencia{ flex-direction: column; align-items: stretch; }
+}
