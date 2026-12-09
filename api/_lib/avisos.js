@@ -114,14 +114,21 @@ function armarCuerpo(lineas, max = 5) {
 
 // Resumen de la mañana para cada usuario con rol
 // ¿El administrador o supervisor ve este galpón? (supervisor con granjas asignadas: solo esas)
+// Multiempresa: nunca se avisa de un galpón de otra empresa
+function mismaEmpresa(u, empresaId) {
+  return u.empresa_id == null || empresaId == null || u.empresa_id === empresaId;
+}
 function staffVeGalpon(ctx, u, galponId) {
+  const gal = ctx.galpones.find(x => x.id === galponId);
+  if (!mismaEmpresa(u, gal ? gal.empresa_id : null)) return false;
   if (u.rol === 'admin') return true;
   if (u.rol !== 'supervisor') return false;
   if (!u.granjas || !u.granjas.length) return true;
   const g = ctx.galpones.find(x => x.id === galponId);
   return !!g && u.granjas.includes(g.granja_id);
 }
-function staffVeGranja(u, granjaId) {
+function staffVeGranja(ctx, u, granjaId) {
+  if (!mismaEmpresa(u, ctx.empresaDeGranja ? ctx.empresaDeGranja[granjaId] : null)) return false;
   return u.rol === 'admin' || !u.granjas || !u.granjas.length || u.granjas.includes(granjaId);
 }
 
@@ -143,11 +150,11 @@ function avisosDiarios(ctx, hoy) {
         a.vacunasAtrasadas.forEach(v => lineas.push(`${galpon}: ${v.producto} atrasada (día ${v.diaVida})`));
         if (a.pesaje) lineas.push(`${galpon}: toca pesaje semanal`);
       });
-      if (lineas.length) mensajes.push({ tipo: 'resumen_galponero', email: u.email, titulo: 'Angy · Para hoy', cuerpo: armarCuerpo(lineas), url: '/' });
+      if (lineas.length) mensajes.push({ tipo: 'resumen_galponero', email: u.email, empresa_id: u.empresa_id, titulo: 'Angy · Para hoy', cuerpo: armarCuerpo(lineas), url: '/' });
     } else if (u.rol === 'admin' || u.rol === 'supervisor') {
       const lineas = [];
       const visibles = analisis.filter(x => staffVeGalpon(ctx, u, x.lote.galpon_id));
-      const bajosVisibles = bajos.filter(b => staffVeGranja(u, b.granjaId));
+      const bajosVisibles = bajos.filter(b => staffVeGranja(ctx, u, b.granjaId));
       visibles.forEach(({ galpon, a }) => {
         if (a.mortalidadAyer) lineas.push(`⚠ ${galpon}: mortalidad alta ayer (${a.mortalidadAyer.mortalidad} aves${a.mortalidadAyer.promedio != null ? `; promedio ${a.mortalidadAyer.promedio}/día` : ''})`);
       });
@@ -159,7 +166,7 @@ function avisosDiarios(ctx, hoy) {
       bajosVisibles.forEach(b => lineas.push(`Alimento por acabarse: ${b.producto} en ${b.bodega} (${b.dias} días)`));
       mensajes.push({
         tipo: lineas.length ? 'resumen_staff' : 'todo_en_orden',
-        email: u.email,
+        email: u.email, empresa_id: u.empresa_id,
         titulo: lineas.length ? 'Angy · Resumen del día' : 'Angy · Todo en orden',
         cuerpo: lineas.length ? armarCuerpo(lineas) : `${visibles.length} lote(s) vigente(s) sin alertas. ¡Buen día!`,
         url: '/'
@@ -185,8 +192,9 @@ function avisoPorRegistro(ctx, lote, fecha, registradoPor) {
 
 // ¿Este usuario debe recibir este tipo de aviso?
 //   apagado → nadie; obligatorio → todos; opcional → salvo que el usuario lo haya silenciado
-function debeRecibir(tipo, email, config, preferencias) {
-  const fila = (config || []).find(c => c.tipo === tipo);
+function debeRecibir(tipo, email, config, preferencias, empresaId) {
+  // Con multiempresa cada empresa tiene su propia configuración
+  const fila = (config || []).find(c => c.tipo === tipo && (c.empresa_id == null || empresaId == null || c.empresa_id === empresaId));
   const estado = fila ? fila.estado : (TIPOS_AVISO[tipo] || 'opcional');
   if (estado === 'apagado') return false;
   if (estado === 'obligatorio') return true;
@@ -194,7 +202,7 @@ function debeRecibir(tipo, email, config, preferencias) {
   return !pref || pref.activo !== false;
 }
 function aplicarPreferencias(mensajes, config, preferencias) {
-  return mensajes.filter(m => debeRecibir(m.tipo, m.email, config, preferencias));
+  return mensajes.filter(m => debeRecibir(m.tipo, m.email, config, preferencias, m.empresa_id));
 }
 
-module.exports = { TIPOS_AVISO, debeRecibir, aplicarPreferencias, hoyEcuador, sumarDias, diasEntre, mismoProducto, edadDias, evaluarMortalidad, analizarLote, stockBajo, avisosDiarios, avisoPorRegistro, staffVeGalpon };
+module.exports = { TIPOS_AVISO, mismaEmpresa, staffVeGranja, debeRecibir, aplicarPreferencias, hoyEcuador, sumarDias, diasEntre, mismoProducto, edadDias, evaluarMortalidad, analizarLote, stockBajo, avisosDiarios, avisoPorRegistro, staffVeGalpon };

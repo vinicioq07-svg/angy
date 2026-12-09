@@ -31,7 +31,7 @@ async function usuarioDeLaPeticion(db, req) {
   const { data, error } = await db.auth.getUser(token);
   if (error || !data || !data.user) return null;
   const email = String(data.user.email || '').toLowerCase();
-  const { data: perfiles } = await db.from('usuarios').select('id, email, nombre, rol').ilike('email', email).limit(1);
+  const { data: perfiles } = await db.from('usuarios').select('*').ilike('email', email).limit(1);
   const perfil = (perfiles || []).find(p => String(p.email).toLowerCase() === email);
   return perfil ? { ...perfil, email } : null;
 }
@@ -41,10 +41,11 @@ async function cargarContexto(db, hoy, soloLoteId) {
   const desde = sumarDias(hoy, -30);
   let qLotes = db.from('lotes').select('*, razas(nombre, tipo_crianza, plan_manejo)');
   qLotes = soloLoteId != null ? qLotes.eq('id', soloLoteId) : qLotes.eq('finalizado', false);
-  const [lotes, galpones, usuarios, asignaciones, asigGranjas] = await Promise.all([
+  const [lotes, galpones, usuarios, asignaciones, asigGranjas, granjas, empresas] = await Promise.all([
     qLotes, db.from('galpones').select('id, nombre, granja_id'),
-    db.from('usuarios').select('id, email, nombre, rol'), db.from('usuario_galpones').select('usuario_id, galpon_id'),
-    db.from('usuario_granjas').select('usuario_id, granja_id')
+    db.from('usuarios').select('*'), db.from('usuario_galpones').select('usuario_id, galpon_id'),
+    db.from('usuario_granjas').select('usuario_id, granja_id'),
+    db.from('granjas').select('*'), db.from('empresa').select('*')
   ]);
   for (const r of [lotes, galpones, usuarios, asignaciones]) if (r.error) throw r.error;
   const granjasDe = id => (asigGranjas.error ? [] : (asigGranjas.data || [])).filter(a => a.usuario_id === id).map(a => a.granja_id);
@@ -78,9 +79,15 @@ async function cargarContexto(db, hoy, soloLoteId) {
     db.from('productos').select('id, nombre, categoria'),
     db.from('movimientos_inventario').select('bodega_id, producto_id, cantidad_kg, tipo, fecha').eq('tipo', 'consumo').gte('fecha', sumarDias(hoy, -7))
   ]);
+  // Multiempresa (paso 22): empresa de cada granja; los usuarios de empresas suspendidas no reciben avisos
+  const empresaDeGranja = {};
+  (granjas.error ? [] : (granjas.data || [])).forEach(g => { empresaDeGranja[g.id] = g.empresa_id != null ? g.empresa_id : null; });
+  const suspendidas = (empresas.error ? [] : (empresas.data || [])).filter(e => e.activa === false).map(e => e.id);
+  const usuariosActivos = usuarios.data.filter(u => u.superadmin || !suspendidas.includes(u.empresa_id));
   return {
-    lotes: lotes.data, galpones: galpones.data, registros, medicinas,
-    usuarios: usuarios.data.map(u => ({ ...u, galpones: asignaciones.data.filter(a => a.usuario_id === u.id).map(a => a.galpon_id), granjas: u.rol === 'supervisor' ? granjasDe(u.id) : [] })),
+    lotes: lotes.data, galpones: galpones.data.map(g => ({ ...g, empresa_id: empresaDeGranja[g.granja_id] != null ? empresaDeGranja[g.granja_id] : null })),
+    registros, medicinas, empresaDeGranja,
+    usuarios: usuariosActivos.map(u => ({ ...u, galpones: asignaciones.data.filter(a => a.usuario_id === u.id).map(a => a.galpon_id), granjas: u.rol === 'supervisor' ? granjasDe(u.id) : [] })),
     existencias: existencias.error ? [] : existencias.data, bodegas: bodegas.error ? [] : bodegas.data,
     productos: productos.error ? [] : productos.data, movimientos: movimientos.error ? [] : movimientos.data,
     config: config.error ? [] : config.data, preferencias: preferencias.error ? [] : preferencias.data,
