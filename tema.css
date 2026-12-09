@@ -640,3 +640,27 @@ body.modo-galponero .acciones-tactil{
   .acciones-registro > span{ display: none; }
   .acciones-registro button{ flex: 1; white-space: nowrap; font-size: 15px; padding: 0 10px; }
 }
+
+/* ============================================================
+   MULTIEMPRESA
+   ============================================================ */
+.chip-empresa{ background: var(--azul-muy-claro, #EEF4FB) !important; color: var(--azul-profundo) !important; border: 1px solid var(--azul-claro) !important;
+  box-shadow: none !important; border-radius: 999px !important; padding: 6px 14px !important; min-height: 36px !important; font-size: 13px !important; font-weight: 700;
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 10px; }
+.form-nueva-empresa{ display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 14px; }
+.form-nueva-empresa input{ flex: 1; min-width: 200px; }
+.grid-empresas{ display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
+.tarjeta-empresa{ border: 1px solid var(--borde); border-radius: 14px; padding: 14px 16px; background: #fff; }
+.tarjeta-empresa.actual{ border-color: var(--azul-principal); box-shadow: 0 0 0 2px var(--azul-claro); }
+.tarjeta-empresa.suspendida{ opacity: .75; background: #FBFBFB; }
+.tarjeta-empresa .cab{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; }
+.tarjeta-empresa .datos{ display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 10px 0 6px; font-size: 13px; color: var(--texto-secundario); }
+.tarjeta-empresa .datos b{ color: var(--texto); font-size: 15px; }
+.fila-granja-config{ display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.pill-comun{ display: inline-block; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #EEF1F6; color: var(--texto-secundario); vertical-align: middle; margin-left: 6px; }
+@media (max-width: 768px){
+  .chip-empresa{ max-width: 130px; margin-right: 6px; padding: 6px 10px !important; }
+  .fila-granja-config{ grid-template-columns: minmax(0, 1fr) auto; }
+  .fila-granja-config .sub{ display: none; }
+}
+.fila-granja-config input{ max-width: none !important; width: 100%; }

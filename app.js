@@ -855,7 +855,9 @@ function actualizarSelectorGranja(){
   if (!cont) return;
     // BLINDAJE: Si no hay granja cargada aún, mostramos un mensaje de carga
   if (!granjaActual) {
-    cont.innerHTML = `<h2>Cargando granja...</h2>`;
+    cont.innerHTML = granjas.length === 0 && rolActual === 'admin'
+      ? `<h2>${esc((empresaDB && empresaDB.nombre) || 'Nueva empresa')}</h2>`
+      : `<h2>Cargando granja...</h2>`;
     return;
   }
   if (rolActual === 'galponero' || granjas.length <= 1){
@@ -2424,7 +2426,13 @@ async function agregarTipoCrianza(){
   const id = nombre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g, '');
   if (!id || tiposCrianza.includes(id)){ mostrarToast('Ese tipo ya existe.', 'advertencia'); return; }
   const formulario = (document.getElementById('nuevoTipoFormulario') || {}).value || 'engorde';
+  let idFinal = id;
   let { error } = await supabaseClient.from('tipos_crianza').insert([{ id, nombre, formulario }]);
+  if (error && (String(error.code) === '23505' || /duplicate key/i.test(error.message || '')) && empresaActualId != null){
+    // Ese código ya lo usa otra empresa: se guarda con el número de la empresa
+    idFinal = `${id}-${empresaActualId}`;
+    ({ error } = await supabaseClient.from('tipos_crianza').insert([{ id: idFinal, nombre, formulario }]));
+  }
   if (error && /formulario/i.test(error.message || '')){
     mostrarToast('Primero ejecuta en Supabase el archivo sql/17_huevos_por_tamano_y_tipos_de_crianza.sql.', 'error', 8000);
     return;
@@ -2434,9 +2442,9 @@ async function agregarTipoCrianza(){
     mostrarToast('No se pudo guardar el tipo: ' + mensajeError(error), 'error');
     return;
   }
-  tiposCrianza.push(id);
-  nombresTipo[id] = nombre;
-  formularioPorTipo[id] = formulario;
+  tiposCrianza.push(idFinal);
+  nombresTipo[idFinal] = nombre;
+  formularioPorTipo[idFinal] = formulario;
   input.value = '';
   renderListaTiposCrianza();
   mostrarToast(`Tipo "${nombre}" agregado.`, 'exito');
@@ -2575,6 +2583,11 @@ async function guardarProducto(){
 // ============================================================
 //  CONFIGURACIÓN — RAZAS (CON EDITAR/CREAR)
 // ============================================================
+function razaEsComun(nombre){
+  const r = razasDB.find(x => x.nombre === nombre);
+  return !!(r && Object.prototype.hasOwnProperty.call(r, 'empresa_id') && r.empresa_id === null);
+}
+
 function renderListaRazas(){
   const cont = document.getElementById('listaRazas');
   if (!cont) return;
@@ -2589,11 +2602,12 @@ function renderListaRazas(){
       const numSemanas = Object.keys(r.semanas).length;
       const numManejo = (r.manejo || []).length;
       const nombreEscapado = nombre.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const comun = razaEsComun(nombre);
       return `<div class="card-galpon" style="margin-bottom:10px;">
-        <h4>${esc(nombre)}</h4>
+        <h4>${esc(nombre)}${comun ? ' <span class="pill-comun" title="Catálogo común de Angy: lo mantiene el superadmin">Catálogo común</span>' : ''}</h4>
         <div class="sub"><span class="pill ${esc(r.tipo)}">${esc(nombresTipo[r.tipo] || r.tipo)}</span></div>
         <div class="sub">${numSemanas} semana(s) de guía · ${numManejo} aplicación(es) de manejo</div>
-        <button class="btn-secundario" onclick="toggleFormNuevaRaza('${nombreEscapado}')">✏️ Editar</button>
+        <button class="btn-secundario" onclick="toggleFormNuevaRaza('${nombreEscapado}')">${comun && !esSuperadmin ? '👁 Ver' : '✏️ Editar'}</button>
       </div>`;
     }).join('');
   }
@@ -2726,7 +2740,17 @@ async function guardarNuevaRaza(){
   const existente = razasDB.find(r => r.nombre.toLowerCase() === nombreOriginal.toLowerCase())
                  || razasDB.find(r => r.nombre.toLowerCase() === nombre.toLowerCase());
   const filaRaza = { nombre, tipo_crianza: tipo, guia_semanas: semanasData, plan_manejo: manejoData };
-  const consulta = existente
+  let editable = existente;
+  if (existente && existente.empresa_id === null && !esSuperadmin){
+    // Raza del catálogo común: solo el superadmin la cambia; con otro nombre se guarda como raza propia
+    if (nombre.toLowerCase() === existente.nombre.toLowerCase()){
+      mostrarToast('Esta raza es del catálogo común y solo la modifica el superadmin. Para ajustarla, guárdala con otro nombre: quedará como raza propia de tu empresa.', 'advertencia', 8000);
+      return;
+    }
+    editable = null;
+  }
+  if (!editable && esSuperadmin && (document.getElementById('razaComun') || {}).checked) filaRaza.empresa_id = null;
+  const consulta = editable
     ? supabaseClient.from('razas').update(filaRaza).eq('id', existente.id).select().single()
     : supabaseClient.from('razas').insert([filaRaza]).select().single();
   const { data, error } = await consulta;
@@ -2735,11 +2759,11 @@ async function guardarNuevaRaza(){
     mostrarToast('No se pudo guardar la raza: ' + mensajeError(error), 'error');
     return;
   }
-  if (existente) Object.assign(existente, data); else razasDB.push(data);
+  if (editable) Object.assign(editable, data); else razasDB.push(data);
   // Si se renombró, los lotes que la usan muestran el nombre nuevo
-  if (existente && nombreOriginal !== nombre) lotes.forEach(l => { if (l.raza === nombreOriginal) l.raza = nombre; });
+  if (editable && nombreOriginal !== nombre) lotes.forEach(l => { if (l.raza === nombreOriginal) l.raza = nombre; });
 
-  if (_razaEnEdicion && _razaEnEdicion !== nombre) delete guiasRaza[_razaEnEdicion];
+  if (editable && _razaEnEdicion && _razaEnEdicion !== nombre) delete guiasRaza[_razaEnEdicion];
   guiasRaza[nombre] = { tipo, semanas: semanasData, manejo: manejoData };
   
   document.getElementById('panelNuevaRaza').style.display = 'none';
@@ -2761,7 +2785,8 @@ async function cargarUsuarios(){
     if (errA) throw errA;
     const { data: asigGranjas, error: errG } = await supabaseClient.from('usuario_granjas').select('usuario_id, granja_id');
     _granjasSupervisorDisponible = !errG;
-    usuarios = (dbUsuarios || []).map(u => ({
+    // La cuenta del superadmin no se gestiona desde las empresas
+    usuarios = (dbUsuarios || []).filter(u => !u.superadmin).map(u => ({
       id: u.id, nombre: u.nombre, email: u.email, rol: u.rol,
       galpones: (asignaciones || []).filter(a => a.usuario_id === u.id).map(a => a.galpon_id),
       granjas: (errG ? [] : (asigGranjas || [])).filter(a => a.usuario_id === u.id).map(a => a.granja_id)
@@ -3494,7 +3519,7 @@ function alternarMenuPerfil(ev){
   if (abrir){
     const perfil = (typeof leerRolDeCache === 'function' && leerRolDeCache(usuarioActualEmail)) || {};
     const ROLES = { admin: 'Administrador', supervisor: 'Supervisor', galponero: 'Galponero' };
-    document.getElementById('menuPerfilUsuario').innerHTML = `<b>${esc(perfil.nombre || usuarioActualEmail || '')}</b><span>${esc(ROLES[rolActual] || '')}</span>`;
+    document.getElementById('menuPerfilUsuario').innerHTML = `<b>${esc(perfil.nombre || usuarioActualEmail || '')}</b><span>${esc(esSuperadmin ? 'Superadmin' : (ROLES[rolActual] || ''))}${empresaDB && empresaDB.nombre ? ' · ' + esc(empresaDB.nombre) : ''}</span>`;
     const avisos = document.getElementById('btnAvisos');
     const item = document.getElementById('menuPerfilAvisos');
     if (item && avisos){ item.style.display = avisos.style.display === 'none' ? 'none' : ''; item.textContent = avisos.textContent; }
@@ -4600,6 +4625,20 @@ function renderDashboardResumen(){
   // Validación para evitar errores si no hay granja cargada
   if (!granjaActual) {
     const nombreEl = document.getElementById('nombreGranjaDashboard');
+    const grid = document.getElementById('gridResumenDashboard');
+    if (granjas.length === 0 && rolActual === 'admin'){
+      // Empresa nueva: primeros pasos
+      if (nombreEl) nombreEl.textContent = (empresaDB && empresaDB.nombre) || 'tu empresa';
+      if (grid) grid.innerHTML = `<div class="rol-nota" style="grid-column:1/-1; text-align:left;">
+        <b>👋 Bienvenido. Para empezar:</b><br>
+        1. Crea la primera <b>granja</b> en Configuración → Empresa y usuarios → Granjas.<br>
+        2. Agrega sus <b>galpones</b> en Galpones.<br>
+        3. Crea a los <b>usuarios</b> (supervisores y galponeros) y asígnales sus galpones.<br>
+        4. Carga los <b>productos</b> (alimentos y medicinas) e inicia el primer <b>lote</b>.
+        <div class="botones-fila"><button type="button" onclick="mostrarTab('config', document.querySelector('[data-tab=&quot;config&quot;]')); mostrarSeccionConfig('empresa');">Crear la primera granja</button></div>
+      </div>`;
+      return;
+    }
     if (nombreEl) nombreEl.textContent = 'Cargando granja...';
     return; // Detiene la ejecución acá para que no explote
   }
@@ -5619,7 +5658,10 @@ function renderConfigAvisos(){
 
 async function guardarConfigAviso(tipo, estado){
   if (rolActual !== 'admin') return;
-  const { error } = await supabaseClient.from('config_avisos').upsert([{ tipo, estado }], { onConflict: 'tipo' });
+  let { error } = empresaActualId != null
+    ? await supabaseClient.from('config_avisos').upsert([{ empresa_id: empresaActualId, tipo, estado }], { onConflict: 'empresa_id,tipo' })
+    : { error: { message: 'sin empresa' } };
+  if (error) ({ error } = await supabaseClient.from('config_avisos').upsert([{ tipo, estado }], { onConflict: 'tipo' }));   // base sin multiempresa
   if (error){
     mostrarToast(funcionNoExiste(error) ? 'Primero ejecuta en Supabase el archivo sql/12_notificaciones.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error');
     renderConfigAvisos();
@@ -5883,7 +5925,7 @@ async function sincronizarPendientes() {
 async function obtenerPerfil(email){
   const { data, error } = await supabaseClient
     .from('usuarios')
-    .select('nombre, rol, email')
+    .select('*')
     .ilike('email', email)
     .limit(1);
   if (error) throw error;
@@ -5892,7 +5934,8 @@ async function obtenerPerfil(email){
 }
 
 function guardarRolEnCache(email, perfil){
-  try { localStorage.setItem('angy_perfil', JSON.stringify({ email, rol: perfil.rol, nombre: perfil.nombre })); } catch (e) {}
+  try { localStorage.setItem('angy_perfil', JSON.stringify({ email, rol: perfil.rol, nombre: perfil.nombre,
+    empresa_id: perfil.empresa_id != null ? perfil.empresa_id : null, superadmin: !!perfil.superadmin })); } catch (e) {}
 }
 
 function leerRolDeCache(email){
@@ -5966,7 +6009,18 @@ async function completarLogin(rol, email) {
 
   rolActual = rol;
   usuarioActualEmail = email;
-  
+  aplicarPerfilEmpresa(leerRolDeCache(email));
+
+  // Empresa suspendida: no se entra (el superadmin siempre puede)
+  try { await cargarEmpresa(); } catch (e) {}
+  if (empresaDB && empresaDB.activa === false && !esSuperadmin){
+    mostrarCargandoLogin(false);
+    mostrarToast('El acceso de tu empresa está suspendido. Comunícate con el administrador de Angy.', 'error', 9000);
+    await supabaseClient.auth.signOut();
+    return;
+  }
+  actualizarChipEmpresa();
+
   // Cargamos los datos y aplicamos los permisos ANTES de mostrar nada
   await cargarDatosDesdeNube();
   aplicarRol(); 
@@ -6165,7 +6219,7 @@ let _empresaDisponible = true; // false si aún no se ejecutó el SQL 13
 let _logoEmpresaTemp;          // undefined = sin cambios, null = quitar, string = nuevo logo
 
 async function cargarEmpresa(){
-  const { data, error } = await supabaseClient.from('empresa').select('*').eq('id', 1).maybeSingle();
+  const { data, error } = await supabaseClient.from('empresa').select('*').eq('id', empresaActualId != null ? empresaActualId : 1).maybeSingle();
   if (error){
     _empresaDisponible = !funcionNoExiste(error) && !/relation .* does not exist|empresa/i.test(error.message || '');
     empresaDB = null;
@@ -6246,7 +6300,7 @@ async function guardarEmpresa(){
     actualizado_en: new Date().toISOString(), actualizado_por: usuarioActualEmail
   };
   if (_logoEmpresaTemp !== undefined) datos.logo = _logoEmpresaTemp;
-  const { error } = await supabaseClient.from('empresa').update(datos).eq('id', 1);
+  const { error } = await supabaseClient.from('empresa').update(datos).eq('id', (empresaDB && empresaDB.id) || empresaActualId || 1);
   if (error){
     mostrarToast(/empresa/i.test(error.message || '') || funcionNoExiste(error)
       ? 'Primero ejecuta en Supabase el archivo sql/13_empresa_y_pdf.sql.'
@@ -6768,12 +6822,14 @@ async function guardarEditarLote(){
 // ============================================================
 function mostrarSeccionConfig(seccion){
   const secciones = [...document.querySelectorAll('.config-seccion')];
-  if (!secciones.some(x => x.dataset.seccion === seccion)) seccion = 'empresa';
+  if (!secciones.some(x => x.dataset.seccion === seccion) || (seccion === 'empresas' && !esSuperadmin)) seccion = 'empresa';
   secciones.forEach(x => { x.style.display = x.dataset.seccion === seccion ? 'block' : 'none'; });
   document.querySelectorAll('#selectorConfig button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.seccion !== seccion));
   mostrarBotonActivo('selectorConfig');
   try { localStorage.setItem('angy_seccion_config', seccion); } catch (e) {}
   if (seccion === 'respaldo') renderRespaldo();
+  if (seccion === 'empresas') renderEmpresas();
+  if (seccion === 'empresa') renderGranjasConfig();
 }
 
 // ============================================================
@@ -7835,7 +7891,8 @@ async function descargarRespaldo(){
     const ahora = new Date();
     const dd = n => String(n).padStart(2, '0');
     const sello = `${ahora.getFullYear()}-${dd(ahora.getMonth() + 1)}-${dd(ahora.getDate())}_${dd(ahora.getHours())}h${dd(ahora.getMinutes())}`;
-    const nombreBase = `angy_respaldo_${sello}`;
+    const empresaSlug = (empresaDB && empresaDB.nombre ? empresaDB.nombre : '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+    const nombreBase = `angy_respaldo_${empresaSlug ? empresaSlug + '_' : ''}${sello}`;
 
     // 1. Copia completa (JSON)
     const copia = { app: 'Angy — Gestión Avícola', tipo: 'respaldo', version: 1, creado_en: ahora.toISOString(),
@@ -7872,7 +7929,7 @@ async function descargarRespaldo(){
 
     // Se anota la fecha del respaldo (en la base, si existe la columna, y en este equipo)
     try { localStorage.setItem('angy_ultimo_respaldo', ahora.toISOString()); } catch (e) {}
-    const { error } = await supabaseClient.from('empresa').update({ ultimo_respaldo: ahora.toISOString(), ultimo_respaldo_por: usuarioActualEmail }).eq('id', 1);
+    const { error } = await supabaseClient.from('empresa').update({ ultimo_respaldo: ahora.toISOString(), ultimo_respaldo_por: usuarioActualEmail }).eq('id', (empresaDB && empresaDB.id) || empresaActualId || 1);
     if (!error && empresaDB) Object.assign(empresaDB, { ultimo_respaldo: ahora.toISOString(), ultimo_respaldo_por: usuarioActualEmail });
     const total = Object.values(conteo).reduce((a, b) => a + b, 0);
     mostrarToast(`Copia de seguridad descargada: ${fmtNum(total, 0)} filas de ${Object.keys(conteo).length} tablas.`, 'exito', 6000);
@@ -7942,6 +7999,146 @@ function irARespaldo(){
 }
 
 Object.assign(window, { descargarRespaldo, irARespaldo, renderRespaldo });
+
+// ============================================================
+//  MULTIEMPRESA: superadmin, empresas y granjas
+// ============================================================
+var empresaActualId = null;     // empresa del usuario (para el superadmin, la que tiene abierta)
+var esSuperadmin = false;
+
+function aplicarPerfilEmpresa(perfil){
+  empresaActualId = perfil && perfil.empresa_id != null ? perfil.empresa_id : null;
+  esSuperadmin = !!(perfil && perfil.superadmin);
+  document.body.classList.toggle('es-superadmin', esSuperadmin);
+  ['btnSeccionEmpresas', 'razaComunCont'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = esSuperadmin ? '' : 'none'; });
+  const item = document.getElementById('menuPerfilEmpresas');
+  if (item) item.style.display = esSuperadmin ? '' : 'none';
+}
+
+// Nombre de la empresa abierta (chip del superadmin y menú de perfil)
+function actualizarChipEmpresa(){
+  const chip = document.getElementById('chipEmpresa');
+  const nombre = empresaDB && empresaDB.nombre ? empresaDB.nombre : '';
+  if (chip){
+    chip.style.display = esSuperadmin && nombre ? '' : 'none';
+    chip.textContent = '🏢 ' + nombre;
+  }
+}
+
+function irAEmpresas(){
+  cerrarMenuPerfil();
+  mostrarTab('config', document.querySelector('[data-tab="config"]'));
+  mostrarSeccionConfig('empresas');
+}
+
+async function renderEmpresas(){
+  const cont = document.getElementById('contenidoEmpresas');
+  if (!cont || !esSuperadmin) return;
+  cont.innerHTML = '<div class="sub">Cargando…</div>';
+  const { data, error } = await supabaseClient.rpc('listar_empresas');
+  if (error){
+    cont.innerHTML = funcionNoExiste(error)
+      ? '<div class="sub">Falta activar la multiempresa: ejecuta en Supabase <b>sql/22_multiempresa.sql</b>.</div>'
+      : `<div class="sub">No se pudo cargar: ${esc(mensajeError(error))}</div>`;
+    return;
+  }
+  const hoy = hoyISO();
+  cont.innerHTML = `
+    <div class="form-nueva-empresa">
+      <input type="text" id="nuevaEmpresaNombre" maxlength="80" placeholder="Nombre de la nueva avícola">
+      <button type="button" onclick="crearEmpresa()">+ Crear empresa</button>
+    </div>
+    <div class="grid-empresas">${(data || []).map(e => {
+      const dias = e.ultimo_registro ? diasEntre(e.ultimo_registro, hoy) : null;
+      return `<div class="tarjeta-empresa${e.actual ? ' actual' : ''}${e.activa ? '' : ' suspendida'}">
+        <div class="cab"><b>${esc(e.nombre)}</b>${e.actual ? '<span class="pill engorde">Abierta</span>' : ''}${e.activa ? '' : '<span class="pill" style="background:#FDECEA; color:#B42318;">Suspendida</span>'}</div>
+        <div class="datos">
+          <span><b>${fmtNum(e.granjas, 0)}</b> granja(s)</span><span><b>${fmtNum(e.galpones, 0)}</b> galpón(es)</span>
+          <span><b>${fmtNum(e.lotes_activos, 0)}</b> lote(s) activo(s)</span><span><b>${fmtNum(e.usuarios, 0)}</b> usuario(s)</span>
+        </div>
+        <div class="sub">${e.ultimo_registro ? `Último registro: ${fechaCorta(e.ultimo_registro)}${dias === 0 ? ' (hoy)' : dias === 1 ? ' (ayer)' : ` (hace ${dias} días)`}` : 'Sin registros todavía'} · creada el ${fechaCorta(String(e.creado_en).slice(0, 10))}</div>
+        <div class="botones-fila">
+          ${e.actual ? '' : `<button type="button" onclick="entrarAEmpresa(${e.id})">Entrar</button>`}
+          <button type="button" class="btn-secundario" onclick="activarEmpresa(${e.id}, ${!e.activa})">${e.activa ? 'Suspender' : 'Reactivar'}</button>
+        </div>
+      </div>`;
+    }).join('')}</div>
+    <div class="sub" style="margin-top:12px;">Para preparar una empresa nueva: entra a ella, crea su primera granja en <b>Empresa y usuarios → Granjas</b> y agrega a su administrador en <b>Usuarios</b>. Desde ahí, su administrador crea a sus supervisores y galponeros. Una empresa suspendida no puede entrar a la app, pero sus datos se conservan.</div>`;
+}
+
+async function crearEmpresa(){
+  const input = document.getElementById('nuevaEmpresaNombre');
+  const nombre = (input && input.value || '').trim();
+  if (!nombre){ mostrarToast('Escribe el nombre de la empresa.', 'advertencia'); return; }
+  const { data, error } = await supabaseClient.rpc('crear_empresa', { p_nombre: nombre });
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  mostrarToast(`Empresa "${nombre}" creada.`, 'exito');
+  if (confirm(`¿Entrar ahora a "${nombre}" para crear su granja y su administrador?`)) await entrarAEmpresa(data);
+  else renderEmpresas();
+}
+
+async function entrarAEmpresa(id){
+  const { error } = await supabaseClient.rpc('cambiar_empresa', { p_empresa_id: id });
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  // Se descarta todo lo de la empresa anterior y se vuelve a cargar la app
+  try { localStorage.removeItem('angy_cache_datos'); localStorage.setItem('angy_seccion_config', 'empresas'); } catch (e) {}
+  location.reload();
+}
+
+async function activarEmpresa(id, activa){
+  if (!activa && !confirm('¿Suspender esta empresa? Sus usuarios no podrán entrar a la app hasta que la reactives. Los datos se conservan.')) return;
+  const { error } = await supabaseClient.rpc('activar_empresa', { p_empresa_id: id, p_activa: activa });
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  mostrarToast(activa ? 'Empresa reactivada.' : 'Empresa suspendida.', 'exito');
+  renderEmpresas();
+}
+
+// ---------- Granjas de la empresa (administrador) ----------
+function renderGranjasConfig(){
+  const cont = document.getElementById('contenidoGranjas');
+  if (!cont || rolActual !== 'admin') return;
+  cont.innerHTML = `${granjas.length ? granjas.map(g => `<div class="fila-granja-config">
+      <input type="text" value="${esc(g.nombre)}" maxlength="60" id="granjaNombre_${g.id}">
+      <span class="sub">${fmtNum(galpones.filter(x => String(x.granjaId) === String(g.id)).length, 0)} galpón(es)</span>
+      <button type="button" class="btn-secundario btn-chico" onclick="renombrarGranja(${JSON.stringify(g.id).replace(/"/g, '&quot;')})">Guardar nombre</button>
+    </div>`).join('') : '<div class="sub">Esta empresa todavía no tiene granjas.</div>'}
+    <div class="form-nueva-empresa" style="margin-top:12px;">
+      <input type="text" id="nuevaGranjaNombre" maxlength="60" placeholder="Nombre de la nueva granja">
+      <button type="button" onclick="crearGranja()">+ Agregar granja</button>
+    </div>`;
+}
+
+async function crearGranja(){
+  const nombre = (document.getElementById('nuevaGranjaNombre').value || '').trim();
+  if (!nombre){ mostrarToast('Escribe el nombre de la granja.', 'advertencia'); return; }
+  const { data, error } = await supabaseClient.from('granjas').insert([{ nombre }]).select().single();
+  if (error){ mostrarToast('No se pudo crear la granja: ' + mensajeError(error), 'error'); return; }
+  // Cada granja nace con su bodega general (para el inventario)
+  const { error: errB } = await supabaseClient.from('bodegas').insert([{ granja_id: data.id, nombre: 'Bodega ' + nombre }]);
+  if (errB) console.warn('Bodega de la granja nueva', errB);
+  granjas.push(data);
+  if (!granjaActual) granjaActual = data;
+  try { await cargarExistencias(); } catch (e) {}
+  actualizarSelectorGranja();
+  renderGridGalpones();
+  renderDashboardResumen();
+  renderGranjasConfig();
+  mostrarToast(`Granja "${nombre}" creada. Ya puedes agregar sus galpones.`, 'exito');
+}
+
+async function renombrarGranja(id){
+  const el = document.getElementById('granjaNombre_' + id);
+  const nombre = (el && el.value || '').trim();
+  if (!nombre){ mostrarToast('El nombre no puede quedar vacío.', 'advertencia'); return; }
+  const { error } = await supabaseClient.from('granjas').update({ nombre }).eq('id', id);
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  const g = granjas.find(x => String(x.id) === String(id));
+  if (g) g.nombre = nombre;
+  actualizarSelectorGranja();
+  mostrarToast('Nombre guardado.', 'exito');
+}
+
+Object.assign(window, { irAEmpresas, renderEmpresas, crearEmpresa, entrarAEmpresa, activarEmpresa, crearGranja, renombrarGranja });
 
 Object.assign(window, { alternarMenuPerfil, cerrarMenuPerfil, ocultarRecordatorioAvisos, generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,

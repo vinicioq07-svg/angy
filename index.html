@@ -141,10 +141,12 @@
         </label>
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
     <div class="topbar-controles">
+        <button type="button" id="chipEmpresa" class="chip-empresa" style="display:none;" onclick="irAEmpresas()" title="Empresa abierta (superadmin)"></button>
         <div class="menu-perfil" id="menuPerfilCont">
           <button type="button" id="btnPerfil" class="btn-perfil" onclick="alternarMenuPerfil(event)" aria-label="Mi cuenta" aria-haspopup="true">👤</button>
           <div id="menuPerfil" class="menu-perfil-lista" style="display:none;" role="menu">
             <div class="menu-perfil-usuario" id="menuPerfilUsuario"></div>
+            <button id="menuPerfilEmpresas" style="display:none;" onclick="irAEmpresas()">🏢 Empresas</button>
             <button type="button" id="menuPerfilAvisos" onclick="cerrarMenuPerfil(); activarAvisos()">🔔 Activar avisos</button>
             <button type="button" onclick="cerrarMenuPerfil(); abrirCambiarClave(false)">🔑 Cambiar contraseña</button>
             <button type="button" class="menu-perfil-salir" onclick="cerrarMenuPerfil(); cerrarSesion()">↩ Cerrar sesión</button>
@@ -382,10 +384,17 @@
         <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">Crianza, razas y productos</button>
         <button data-seccion="bitacora" class="btn-secundario" onclick="mostrarSeccionConfig('bitacora')">Bitácora</button>
         <button data-seccion="respaldo" class="btn-secundario" onclick="mostrarSeccionConfig('respaldo')">💾 Copia de seguridad</button>
+        <button data-seccion="empresas" id="btnSeccionEmpresas" class="btn-secundario" style="display:none;" onclick="mostrarSeccionConfig('empresas')">🏢 Empresas</button>
       </div>
     </div>
 
     <div class="config-seccion" data-seccion="empresa">
+
+    <div class="panel" id="panelGranjasConfig">
+      <h3>Granjas</h3>
+      <div class="sub">Las granjas de tu empresa. Cada una tiene sus galpones y su bodega.</div>
+      <div id="contenidoGranjas"></div>
+    </div>
 
     <div class="panel" id="panelEmpresa">
       <h3>Datos de la empresa</h3>
@@ -504,6 +513,7 @@
               <option value="ponedora">Ponedora — huevo comercial</option>
               <option value="reproductora">Reproductora — huevo fértil</option>
             </select>
+            <label id="razaComunCont" class="solo-superadmin" style="display:none; margin-top:8px; font-weight:500;"><input type="checkbox" id="razaComun" checked style="width:auto; margin-right:6px;">Catálogo común (para todas las empresas)</label>
           </div>
         </div>
 
@@ -608,6 +618,14 @@
       <div class="tabla-scroll" id="contenidoBitacora"><div class="sub">Cargando...</div></div>
     </div>
 
+    </div>
+
+    <div class="config-seccion" data-seccion="empresas" style="display:none;">
+    <div class="panel" id="panelEmpresas">
+      <h3>🏢 Empresas (superadmin)</h3>
+      <div class="sub">Cada avícola tiene sus granjas, usuarios e información totalmente separados. Tú puedes entrar a cualquiera para configurarla o darle soporte.</div>
+      <div id="contenidoEmpresas"></div>
+    </div>
     </div>
 
     <div class="config-seccion" data-seccion="respaldo" style="display:none;">
