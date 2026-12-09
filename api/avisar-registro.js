@@ -1,6 +1,6 @@
 // Se llama desde la app al guardar un día: si la mortalidad es anormalmente alta,
 // avisa al instante a administradores y supervisores.
-const { avisoPorRegistro, hoyEcuador, debeRecibir, staffVeGalpon } = require('./_lib/avisos');
+const { avisoPorRegistro, hoyEcuador, debeRecibir, staffVeGalpon, mismaEmpresa } = require('./_lib/avisos');
 const s = require('./_lib/servicio');
 
 module.exports = async (req, res) => {
@@ -17,6 +17,8 @@ module.exports = async (req, res) => {
     const ctx = await s.cargarContexto(db, hoyEcuador(), body.lote_id);
     const lote = ctx.lotes[0];
     if (!lote) return res.status(404).json({ error: 'Lote no encontrado' });
+    const galponLote = ctx.galpones.find(g => g.id === lote.galpon_id);
+    if (!mismaEmpresa(usuario, galponLote ? galponLote.empresa_id : null)) return res.status(403).json({ error: 'Sin permiso' });
     // Un galponero solo puede pedir avisos de sus galpones
     if (usuario.rol === 'galponero') {
       const yo = ctx.usuarios.find(u => u.id === usuario.id);
@@ -30,7 +32,7 @@ module.exports = async (req, res) => {
     if (!(await s.marcarAviso(db, `mortalidad|${lote.id}|${fecha}`))) return res.status(200).json({ aviso: false, motivo: 'ya enviado' });
     s.configurarPush();
     const destinatarios = ctx.usuarios
-      .filter(u => staffVeGalpon(ctx, u, lote.galpon_id) && debeRecibir('alerta_mortalidad', u.email, ctx.config, ctx.preferencias))
+      .filter(u => staffVeGalpon(ctx, u, lote.galpon_id) && debeRecibir('alerta_mortalidad', u.email, ctx.config, ctx.preferencias, u.empresa_id))
       .map(u => u.email);
     if (!destinatarios.length) return res.status(200).json({ aviso: false, motivo: 'alerta desactivada' });
     const r = await s.enviarA(db, destinatarios, aviso);

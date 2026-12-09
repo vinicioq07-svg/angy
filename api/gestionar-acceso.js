@@ -22,12 +22,28 @@ async function buscarCuenta(db, email) {
 }
 
 async function registrarBitacora(db, admin, accion, email) {
+  const fila = { usuario_email: admin.email, usuario_rol: admin.rol, tabla: 'cuentas_acceso', accion, referencia: email, despues: { email } };
   try {
-    await db.from('bitacora').insert([{
-      usuario_email: admin.email, usuario_rol: admin.rol, tabla: 'cuentas_acceso',
-      accion, referencia: email, despues: { email }
-    }]);
+    let { error } = await db.from('bitacora').insert([admin.empresa_id != null ? { ...fila, empresa_id: admin.empresa_id } : fila]);
+    if (error && admin.empresa_id != null) await db.from('bitacora').insert([fila]);   // base sin multiempresa
   } catch (e) { console.error('bitácora', e); }
+}
+
+// Multiempresa: el administrador solo gestiona cuentas de usuarios de SU empresa.
+// Devuelve un texto de error, o null si puede.
+async function verificarEmpresa(db, admin, email, accion) {
+  if (!admin.superadmin && admin.empresa_id != null) {
+    const { data: emp } = await db.from('empresa').select('*').eq('id', admin.empresa_id).maybeSingle();
+    if (emp && emp.activa === false) return 'Tu empresa está suspendida. Comunícate con el administrador de Angy.';
+  }
+  const { data } = await db.from('usuarios').select('*').ilike('email', email);
+  const perfil = (data || []).find(p => String(p.email || '').toLowerCase() === email);
+  if (!perfil) return accion === 'eliminar' ? null : 'Primero agrega el usuario en la app.';
+  if (perfil.superadmin && !admin.superadmin) return 'No puedes cambiar la cuenta del superadmin.';
+  if (admin.empresa_id != null && perfil.empresa_id != null && perfil.empresa_id !== admin.empresa_id) {
+    return 'Ese correo pertenece a otra empresa.';
+  }
+  return null;
 }
 
 module.exports = async (req, res) => {
@@ -44,6 +60,9 @@ module.exports = async (req, res) => {
     const accion = String(cuerpo.accion || '');
     const email = String(cuerpo.email || '').trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Correo no válido.' });
+    if (!['crear', 'restablecer', 'eliminar'].includes(accion)) return res.status(400).json({ error: 'Acción no válida.' });
+    const problema = await verificarEmpresa(db, admin, email, accion);
+    if (problema) return res.status(403).json({ error: problema });
 
     if (accion === 'crear' || accion === 'restablecer') {
       if (!claveSegura(cuerpo.clave)) {
