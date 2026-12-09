@@ -4596,6 +4596,7 @@ function renderRanking(){
 
 function renderDashboardResumen(){
   cargarEconomiaGranja();
+  if (rolActual === 'admin'){ if (empresaDB) renderAvisoRespaldo(); else cargarEmpresa().then(renderAvisoRespaldo).catch(() => renderAvisoRespaldo()); }
   // Validación para evitar errores si no hay granja cargada
   if (!granjaActual) {
     const nombreEl = document.getElementById('nombreGranjaDashboard');
@@ -6772,6 +6773,7 @@ function mostrarSeccionConfig(seccion){
   document.querySelectorAll('#selectorConfig button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.seccion !== seccion));
   mostrarBotonActivo('selectorConfig');
   try { localStorage.setItem('angy_seccion_config', seccion); } catch (e) {}
+  if (seccion === 'respaldo') renderRespaldo();
 }
 
 // ============================================================
@@ -7742,6 +7744,204 @@ async function guardarPesajeSeccion(){
 Object.assign(window, { abrirEditarSecciones, agregarFilaSeccion, quitarFilaSeccion, guardarSecciones, actualizarSumaSecciones,
   abrirTraspaso, cambiarModoTraspaso, guardarTraspaso, borrarPesajeSeccion, abrirPesajeSeccion, armarCuadroPesaje, cambiarSeccionPesaje,
   ampliarCuadroPesaje, sumarConteo, restarConteo, deshacerConteo, guardarPesajeSeccion, cerrarVentanaSecciones });
+
+// ============================================================
+//  COPIA DE SEGURIDAD (solo administrador)
+//  Descarga todas las tablas: Excel (para leer) y JSON (copia completa para restaurar)
+// ============================================================
+const TABLAS_RESPALDO = [
+  ['empresa', 'Empresa'], ['granjas', 'Granjas'], ['galpones', 'Galpones'], ['tipos_crianza', 'Tipos de crianza'], ['razas', 'Razas'],
+  ['lotes', 'Lotes'], ['registros_diarios', 'Registros diarios'], ['registros_consumos', 'Consumos de alimento'],
+  ['medicinas_aplicadas', 'Medicinas aplicadas'], ['productos', 'Productos'], ['proveedores', 'Proveedores'], ['bodegas', 'Bodegas'],
+  ['existencias', 'Existencias'], ['movimientos_inventario', 'Movimientos de inventario'], ['costos_lote', 'Costos'],
+  ['ventas_lote', 'Ventas'], ['liquidaciones', 'Liquidaciones'], ['incubaciones', 'Incubaciones'], ['secciones_lote', 'Secciones'],
+  ['pesajes_seccion', 'Pesajes por sección'], ['traspasos_seccion', 'Traspasos entre secciones'], ['usuarios', 'Usuarios'],
+  ['usuario_galpones', 'Usuarios por galpón'], ['usuario_granjas', 'Usuarios por granja'], ['config_avisos', 'Config. de avisos'],
+  ['bitacora', 'Bitácora']
+];
+const ORDEN_RESPALDO = { existencias: 'bodega_id', config_avisos: 'tipo' };
+const DIAS_AVISO_RESPALDO = 7;
+const LIB_XLSX = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+
+// Lee una tabla completa por páginas de 1000 filas
+async function leerTablaCompleta(tabla){
+  const filas = [];
+  const orden = ORDEN_RESPALDO[tabla] || 'id';
+  for (let desde = 0; ; desde += 1000){
+    let q = supabaseClient.from(tabla).select('*').range(desde, desde + 999);
+    let { data, error } = await q.order(orden);
+    if (error && /column|order/i.test(error.message || '')) ({ data, error } = await supabaseClient.from(tabla).select('*').range(desde, desde + 999));
+    if (error) throw error;
+    filas.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return filas;
+}
+
+function fechaUltimoRespaldo(){
+  const db = empresaDB && empresaDB.ultimo_respaldo ? empresaDB.ultimo_respaldo : null;
+  let local = null;
+  try { local = localStorage.getItem('angy_ultimo_respaldo'); } catch (e) {}
+  return [db, local].filter(Boolean).sort().pop() || null;
+}
+function diasDesdeRespaldo(){
+  const f = fechaUltimoRespaldo();
+  return f ? Math.floor((Date.now() - new Date(f).getTime()) / 86400000) : null;
+}
+
+async function renderRespaldo(){
+  const cont = document.getElementById('contenidoRespaldo');
+  if (!cont || rolActual !== 'admin') return;
+  if (!empresaDB) { try { await cargarEmpresa(); } catch (e) {} }
+  const f = fechaUltimoRespaldo(), dias = diasDesdeRespaldo();
+  cont.innerHTML = `
+    <div class="rol-nota" style="${dias == null || dias >= DIAS_AVISO_RESPALDO ? 'background:var(--amarillo-suave); border-color:var(--amarillo);' : ''}">
+      ${f ? `Último respaldo: <b>${esc(new Date(f).toLocaleString('es', { dateStyle: 'long', timeStyle: 'short' }))}</b>${empresaDB && empresaDB.ultimo_respaldo_por ? ` por ${esc(empresaDB.ultimo_respaldo_por)}` : ''} (${dias === 0 ? 'hoy' : dias === 1 ? 'ayer' : `hace ${dias} días`}).`
+        : '<b>Todavía no se ha descargado ninguna copia de seguridad.</b>'}
+      ${dias == null || dias >= DIAS_AVISO_RESPALDO ? ' Te recomendamos descargar una ahora.' : ''}
+    </div>
+    <div class="botones-fila">
+      <button type="button" id="btnRespaldo" onclick="descargarRespaldo()">⬇ Descargar copia de seguridad</button>
+    </div>
+    <div id="progresoRespaldo" class="sub"></div>
+    <div class="sub" style="margin-top:10px;">
+      Se descargan <b>dos archivos</b> con todos los datos de todas las granjas:<br>
+      • <b>Excel</b> (.xlsx): una hoja por tabla, más una hoja <b>"Registros legibles"</b> con granja, galpón y lote por nombre. Sirve para revisar o analizar.<br>
+      • <b>Copia completa</b> (.json): el archivo que permite <b>restaurar</b> la información si algún día hiciera falta. Guárdalo sin modificar.<br>
+      Guarda ambos en un lugar seguro fuera del celular (Google Drive, un disco externo o el correo). Recomendado: <b>una vez por semana</b>.
+      Por seguridad no se incluyen las contraseñas ni las suscripciones de notificaciones.
+    </div>`;
+}
+
+async function descargarRespaldo(){
+  if (rolActual !== 'admin') return;
+  const btn = document.getElementById('btnRespaldo');
+  const prog = document.getElementById('progresoRespaldo');
+  if (btn){ btn.disabled = true; btn.textContent = 'Preparando…'; }
+  const datos = {}, conteo = {}, omitidas = [];
+  try {
+    for (let i = 0; i < TABLAS_RESPALDO.length; i++){
+      const [tabla, nombre] = TABLAS_RESPALDO[i];
+      if (prog) prog.textContent = `Leyendo ${nombre} (${i + 1} de ${TABLAS_RESPALDO.length})…`;
+      try {
+        datos[tabla] = await leerTablaCompleta(tabla);
+        conteo[tabla] = datos[tabla].length;
+      } catch (e) {
+        // Una tabla que todavía no existe (falta su SQL) no detiene el respaldo
+        if (/does not exist|schema cache|relation|Could not find/i.test(e.message || '')) omitidas.push(tabla);
+        else throw e;
+      }
+    }
+    const ahora = new Date();
+    const dd = n => String(n).padStart(2, '0');
+    const sello = `${ahora.getFullYear()}-${dd(ahora.getMonth() + 1)}-${dd(ahora.getDate())}_${dd(ahora.getHours())}h${dd(ahora.getMinutes())}`;
+    const nombreBase = `angy_respaldo_${sello}`;
+
+    // 1. Copia completa (JSON)
+    const copia = { app: 'Angy — Gestión Avícola', tipo: 'respaldo', version: 1, creado_en: ahora.toISOString(),
+      creado_por: usuarioActualEmail, conteo, omitidas, datos };
+    descargarBlob(new Blob([JSON.stringify(copia)], { type: 'application/json' }), nombreBase + '.json');
+
+    // 2. Excel
+    if (prog) prog.textContent = 'Armando el Excel…';
+    try {
+      if (!window.XLSX) await cargarScript(LIB_XLSX);
+      const libro = XLSX.utils.book_new();
+      const legibles = registrosLegibles(datos);
+      if (legibles.length) XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(legibles), 'Registros legibles');
+      TABLAS_RESPALDO.forEach(([tabla, nombre]) => {
+        if (!datos[tabla]) return;
+        const filas = datos[tabla].map(f => {
+          const o = {};
+          Object.keys(f).forEach(k => {
+            let v = f[k];
+            if (v !== null && typeof v === 'object') v = JSON.stringify(v);
+            if (typeof v === 'string' && v.length > 32000) v = v.slice(0, 200) + '… (completo en el archivo .json)';
+            o[k] = v;
+          });
+          return o;
+        });
+        const hoja = filas.length ? XLSX.utils.json_to_sheet(filas) : XLSX.utils.aoa_to_sheet([['(sin datos)']]);
+        XLSX.utils.book_append_sheet(libro, hoja, nombre.slice(0, 31));
+      });
+      XLSX.writeFile(libro, nombreBase + '.xlsx');
+    } catch (e) {
+      console.warn('Excel del respaldo', e);
+      mostrarToast('Se descargó la copia completa (.json), pero no se pudo armar el Excel. Revisa tu conexión e inténtalo de nuevo.', 'advertencia', 7000);
+    }
+
+    // Se anota la fecha del respaldo (en la base, si existe la columna, y en este equipo)
+    try { localStorage.setItem('angy_ultimo_respaldo', ahora.toISOString()); } catch (e) {}
+    const { error } = await supabaseClient.from('empresa').update({ ultimo_respaldo: ahora.toISOString(), ultimo_respaldo_por: usuarioActualEmail }).eq('id', 1);
+    if (!error && empresaDB) Object.assign(empresaDB, { ultimo_respaldo: ahora.toISOString(), ultimo_respaldo_por: usuarioActualEmail });
+    const total = Object.values(conteo).reduce((a, b) => a + b, 0);
+    mostrarToast(`Copia de seguridad descargada: ${fmtNum(total, 0)} filas de ${Object.keys(conteo).length} tablas.`, 'exito', 6000);
+    if (omitidas.length) console.info('Tablas no encontradas (no incluidas):', omitidas.join(', '));
+  } catch (e) {
+    console.error(e);
+    mostrarToast('No se pudo completar la copia: ' + mensajeError(e), 'error', 7000);
+  } finally {
+    if (btn){ btn.disabled = false; btn.textContent = '⬇ Descargar copia de seguridad'; }
+    if (prog) prog.textContent = '';
+    renderRespaldo();
+    renderAvisoRespaldo();
+  }
+}
+
+function descargarBlob(blob, nombre){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nombre;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+
+// Hoja "Registros legibles": un renglón por día con nombres en lugar de números
+function registrosLegibles(datos){
+  const por = (t) => Object.fromEntries((datos[t] || []).map(x => [x.id, x]));
+  const gr = por('granjas'), ga = por('galpones'), lo = por('lotes'), ra = por('razas'), pr = por('productos');
+  const consumos = {};
+  (datos.registros_consumos || []).forEach(c => { (consumos[c.registro_id] = consumos[c.registro_id] || []).push(c); });
+  const meds = {};
+  (datos.medicinas_aplicadas || []).forEach(m => { (meds[m.registro_id] = meds[m.registro_id] || []).push(m); });
+  return (datos.registros_diarios || []).slice().sort((a, b) => (a.lote_id - b.lote_id) || String(a.fecha).localeCompare(b.fecha)).map(r => {
+    const l = lo[r.lote_id] || {}, g = ga[l.galpon_id] || {}, f = gr[g.granja_id] || {};
+    const cs = consumos[r.id] || [];
+    const kg = cs.reduce((a, c) => a + num(c.cantidad), 0) || num(r.consumo_alimento_a) + num(r.consumo_alimento_b);
+    return {
+      Granja: f.nombre || '', 'Galpón': g.nombre || '', Lote: l.numero_lote || '', Raza: (ra[l.raza_id] || {}).nombre || '',
+      Fecha: r.fecha, 'Mortalidad hembras': r.mortalidad_h || 0, 'Mortalidad machos': r.mortalidad_m || 0, 'Salida/venta': r.salida_venta || 0,
+      'Alimento (kg)': kg, 'Sacos': cs.reduce((a, c) => a + num(c.sacos), 0) || '',
+      'Alimentos': cs.map(c => `${(pr[c.producto_id] || {}).nombre || c.producto_id}: ${num(c.cantidad)} kg`).join('; '),
+      'Agua (L)': r.agua_litros ?? '', 'Peso (g)': r.peso_promedio_g ?? '', 'Uniformidad %': r.uniformidad_pct ?? '', 'CV %': r.cv_pct ?? '',
+      'T° mín': r.temp_min_c ?? '', 'T° máx': r.temp_max_c ?? '', 'Humedad %': r.humedad_pct ?? '',
+      'Huevo comercial': r.huevo_comercial || 0, 'Huevo fértil': r.huevo_fertil || 0, 'Huevo extra': r.huevo_extra || 0, 'Huevo roto': r.huevo_roto || 0,
+      'Peso huevo (g)': r.peso_huevo_g ?? '',
+      'Medicinas': (meds[r.id] || []).map(m => `${(pr[m.producto_id] || {}).nombre || m.producto_id}: ${num(m.cantidad)}`).join('; '),
+      'Registrado por': r.creado_por || '', 'Editado por': r.actualizado_por || ''
+    };
+  });
+}
+
+// Recordatorio en el Inicio del administrador si pasaron más de 7 días
+function renderAvisoRespaldo(){
+  const el = document.getElementById('avisoRespaldo');
+  if (!el) return;
+  const dias = diasDesdeRespaldo();
+  if (rolActual !== 'admin' || (dias != null && dias < DIAS_AVISO_RESPALDO)){ el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="rol-nota" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; background:var(--amarillo-suave); border-color:var(--amarillo); margin-bottom:16px;">
+    <span style="flex:1; min-width:200px;">💾 ${dias == null ? 'Todavía no tienes una copia de seguridad de tus datos.' : `Tu última copia de seguridad es de hace ${dias} días.`} Descárgala y guárdala fuera del celular.</span>
+    <button type="button" class="btn-chico" onclick="irARespaldo()">Hacer copia ahora</button>
+  </div>`;
+}
+function irARespaldo(){
+  mostrarTab('config', document.querySelector('[data-tab="config"]'));
+  mostrarSeccionConfig('respaldo');
+  renderRespaldo();
+}
+
+Object.assign(window, { descargarRespaldo, irARespaldo, renderRespaldo });
 
 Object.assign(window, { alternarMenuPerfil, cerrarMenuPerfil, ocultarRecordatorioAvisos, generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,

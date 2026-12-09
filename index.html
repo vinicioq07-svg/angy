@@ -160,6 +160,7 @@
 
   <!-- TAB DASHBOARD -->
   <section id="tab-dashboard" class="tab-content active">
+    <div id="avisoRespaldo"></div>
     <div class="panel" id="panelResumenDashboard">
       <h3>Resumen — <span id="nombreGranjaDashboard"></span></h3>
       <div class="sub">Un vistazo rápido de cada galpón. Haz clic en uno para ver el detalle completo.</div>
@@ -380,6 +381,7 @@
         <button data-seccion="empresa" onclick="mostrarSeccionConfig('empresa')">Empresa y usuarios</button>
         <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">Crianza, razas y productos</button>
         <button data-seccion="bitacora" class="btn-secundario" onclick="mostrarSeccionConfig('bitacora')">Bitácora</button>
+        <button data-seccion="respaldo" class="btn-secundario" onclick="mostrarSeccionConfig('respaldo')">💾 Copia de seguridad</button>
       </div>
     </div>
 
@@ -606,6 +608,14 @@
       <div class="tabla-scroll" id="contenidoBitacora"><div class="sub">Cargando...</div></div>
     </div>
 
+    </div>
+
+    <div class="config-seccion" data-seccion="respaldo" style="display:none;">
+    <div class="panel" id="panelRespaldo">
+      <h3>💾 Copia de seguridad</h3>
+      <div class="sub">Descarga todos los datos de Angy a tu equipo. El plan gratuito de Supabase no guarda copias automáticas: esta es tu protección si algo se borra por error.</div>
+      <div id="contenidoRespaldo"></div>
+    </div>
     </div>
 
   </section>
