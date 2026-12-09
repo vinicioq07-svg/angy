@@ -664,3 +664,7 @@ body.modo-galponero .acciones-tactil{
   .fila-granja-config .sub{ display: none; }
 }
 .fila-granja-config input{ max-width: none !important; width: 100%; }
+.limites-empresa{ border-top: 1px solid var(--borde); margin-top: 10px; padding-top: 10px; }
+.campos-limites{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.campos-limites label{ display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--texto-secundario); }
+.campos-limites input{ width: 100%; min-width: 0; padding: 8px; }

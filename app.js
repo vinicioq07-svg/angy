@@ -257,9 +257,10 @@ function esErrorDeRed(err){
 // Traduce los errores de la base de datos a mensajes claros
 function mensajeError(err){
   const msg = String((err && err.message) || err || '');
-  const m = msg.match(/(YA_GUARDADO|SIN_PERMISO|DATOS_INVALIDOS|LOTE_FINALIZADO):\s*(.*)/);
+  const m = msg.match(/(YA_GUARDADO|SIN_PERMISO|DATOS_INVALIDOS|LOTE_FINALIZADO|LIMITE_PLAN):\s*(.*)/);
   if (m) return m[2];
   if (msg.includes('row-level security')) return 'No tienes permiso para esta acción.';
+  if (msg.includes('usuarios_email_unico')) return 'Ese correo ya está registrado en Angy (puede pertenecer a otra empresa).';
   if (msg.includes('duplicate key')) return 'Ya existe un registro igual (si se repite, ejecuta en Supabase el archivo sql/07_corregir_contadores.sql).';
   if (msg.includes('DELETE requires a WHERE')) return 'Falta una corrección en la base: ejecuta en Supabase el archivo sql/06_correccion_recalculo.sql.';
   return msg || 'Error desconocido';
@@ -8053,12 +8054,24 @@ async function renderEmpresas(){
       return `<div class="tarjeta-empresa${e.actual ? ' actual' : ''}${e.activa ? '' : ' suspendida'}">
         <div class="cab"><b>${esc(e.nombre)}</b>${e.actual ? '<span class="pill engorde">Abierta</span>' : ''}${e.activa ? '' : '<span class="pill" style="background:#FDECEA; color:#B42318;">Suspendida</span>'}</div>
         <div class="datos">
-          <span><b>${fmtNum(e.granjas, 0)}</b> granja(s)</span><span><b>${fmtNum(e.galpones, 0)}</b> galpón(es)</span>
-          <span><b>${fmtNum(e.lotes_activos, 0)}</b> lote(s) activo(s)</span><span><b>${fmtNum(e.usuarios, 0)}</b> usuario(s)</span>
+          <span><b>${fmtNum(e.granjas, 0)}</b>${e.max_granjas != null ? ` / ${fmtNum(e.max_granjas, 0)}` : ''} granja(s)</span>
+          <span><b>${fmtNum(e.galpones, 0)}</b>${e.max_galpones != null ? ` / ${fmtNum(e.max_galpones, 0)}` : ''} galpón(es)</span>
+          <span><b>${fmtNum(e.lotes_activos, 0)}</b> lote(s) activo(s)</span>
+          <span><b>${fmtNum(e.usuarios, 0)}</b>${e.max_usuarios != null ? ` / ${fmtNum(e.max_usuarios, 0)}` : ''} usuario(s)</span>
+        </div>
+        <div class="limites-empresa" id="limitesEmpresa_${e.id}" style="display:none;">
+          <div class="sub">Máximo permitido (vacío = sin límite):</div>
+          <div class="campos-limites">
+            <label>Granjas<input type="number" min="0" inputmode="numeric" id="limG_${e.id}" value="${e.max_granjas ?? ''}" placeholder="∞"></label>
+            <label>Galpones<input type="number" min="0" inputmode="numeric" id="limGa_${e.id}" value="${e.max_galpones ?? ''}" placeholder="∞"></label>
+            <label>Usuarios<input type="number" min="0" inputmode="numeric" id="limU_${e.id}" value="${e.max_usuarios ?? ''}" placeholder="∞"></label>
+          </div>
+          <div class="botones-fila"><button type="button" class="btn-chico" onclick="guardarLimitesEmpresa(${e.id})">Guardar límites</button></div>
         </div>
         <div class="sub">${e.ultimo_registro ? `Último registro: ${fechaCorta(e.ultimo_registro)}${dias === 0 ? ' (hoy)' : dias === 1 ? ' (ayer)' : ` (hace ${dias} días)`}` : 'Sin registros todavía'} · creada el ${fechaCorta(String(e.creado_en).slice(0, 10))}</div>
         <div class="botones-fila">
           ${e.actual ? '' : `<button type="button" onclick="entrarAEmpresa(${e.id})">Entrar</button>`}
+          <button type="button" class="btn-secundario" onclick="const x=document.getElementById('limitesEmpresa_${e.id}'); x.style.display = x.style.display === 'none' ? '' : 'none';">Límites</button>
           <button type="button" class="btn-secundario" onclick="activarEmpresa(${e.id}, ${!e.activa})">${e.activa ? 'Suspender' : 'Reactivar'}</button>
         </div>
       </div>`;
@@ -8083,6 +8096,19 @@ async function entrarAEmpresa(id){
   // Se descarta todo lo de la empresa anterior y se vuelve a cargar la app
   try { localStorage.removeItem('angy_cache_datos'); localStorage.setItem('angy_seccion_config', 'empresas'); } catch (e) {}
   location.reload();
+}
+
+async function guardarLimitesEmpresa(id){
+  const leer = k => { const v = (document.getElementById(k + id) || {}).value; return v === '' || v == null ? null : parseInt(v); };
+  const lim = [leer('limG_'), leer('limGa_'), leer('limU_')];
+  if (lim.some(x => x != null && (isNaN(x) || x < 0))){ mostrarToast('Los límites deben ser números de 0 en adelante, o vacíos.', 'advertencia'); return; }
+  const { error } = await supabaseClient.rpc('fijar_limites_empresa', { p_empresa_id: id, p_granjas: lim[0], p_galpones: lim[1], p_usuarios: lim[2] });
+  if (error){
+    mostrarToast(funcionNoExiste(error) ? 'Falta ejecutar en Supabase el archivo sql/23_limites_por_empresa.sql.' : mensajeError(error), 'error', 7000);
+    return;
+  }
+  mostrarToast('Límites guardados.', 'exito');
+  renderEmpresas();
 }
 
 async function activarEmpresa(id, activa){
@@ -8138,7 +8164,7 @@ async function renombrarGranja(id){
   mostrarToast('Nombre guardado.', 'exito');
 }
 
-Object.assign(window, { irAEmpresas, renderEmpresas, crearEmpresa, entrarAEmpresa, activarEmpresa, crearGranja, renombrarGranja });
+Object.assign(window, { irAEmpresas, renderEmpresas, crearEmpresa, guardarLimitesEmpresa, entrarAEmpresa, activarEmpresa, crearGranja, renombrarGranja });
 
 Object.assign(window, { alternarMenuPerfil, cerrarMenuPerfil, ocultarRecordatorioAvisos, generarClaveTemporal, restablecerClaveUsuario, abrirCambiarClave, guardarNuevaClave, cerrarSubvistasGalpones, mostrarPestanaInventario, mostrarPestanaLote, mostrarSeccionConfig, abrirEditarLote, actualizarCamposEditarLote, guardarEditarLote, descargarLiquidacionPDF, guardarEmpresa, seleccionarLogoEmpresa, quitarLogoEmpresa, probarAvisoDesdePanel,
   mostrarTab,
