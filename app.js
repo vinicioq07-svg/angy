@@ -617,7 +617,13 @@ function evaluarAlertasLote(g, mortalidadSerie){
       const semanaNum = semanaUltimo;
       const filaGuia = guia.semanas[semanaNum];
       const filaAnterior = guia.semanas[semanaNum - 1];
-      if (filaGuia && filaGuia.consumoAcumG != null){
+      const progDia = guiaDelDia(g, diaDeVida(g, claves[claves.length - 1]));
+      if (progDia && progDia.alimentoG){
+        const esperadoDiaG = progDia.alimentoG;
+        if (ultimoGramosAve > 0 && (ultimoGramosAve > esperadoDiaG * 1.3 || ultimoGramosAve < esperadoDiaG * 0.7)){
+          alertas.push(`Consumo ${Math.round(ultimoGramosAve)} g/ave/día vs. programa ${Math.round(esperadoDiaG)} g/ave/día (día ${diaDeVida(g, claves[claves.length - 1])})`);
+        }
+      } else if (filaGuia && filaGuia.consumoAcumG != null){
         const incremento = filaGuia.consumoAcumG - (filaAnterior && filaAnterior.consumoAcumG != null ? filaAnterior.consumoAcumG : 0);
         const esperadoDiaG = incremento / 7;
         if (esperadoDiaG > 0 && (ultimoGramosAve > esperadoDiaG * 1.3 || ultimoGramosAve < esperadoDiaG * 0.7)){
@@ -655,6 +661,20 @@ function evaluarAlertasLote(g, mortalidadSerie){
       const caida = ((promPrevio - ultimo.agua) / promPrevio) * 100;
       if (caida >= 10){
         alertas.push(`El agua bajó ${caida.toFixed(0)}% frente a los 3 registros anteriores: revisar bebederos y salud del lote`);
+      }
+    }
+    // Agua por ave contra el programa diario de la guía (si lo tiene)
+    if (conAgua.length){
+      const claves = Object.keys(entradas).sort();
+      let saldo = g.numInicial || 0, ultimo = null;
+      claves.forEach(k => {
+        const d = entradas[k], antes = saldo;
+        saldo -= (d.mort || 0) + (d.salida || 0);
+        if (!d.soloVentas && d.agua > 0 && antes > 0) ultimo = { k, mlAve: d.agua * 1000 / antes };
+      });
+      const prog = ultimo && guiaDelDia(g, diaDeVida(g, ultimo.k));
+      if (prog && prog.aguaMl && (ultimo.mlAve < prog.aguaMl * 0.75 || ultimo.mlAve > prog.aguaMl * 1.4)){
+        alertas.push(`Agua ${Math.round(ultimo.mlAve)} ml/ave/día vs. programa ${Math.round(prog.aguaMl)} ml/ave/día: ${ultimo.mlAve < prog.aguaMl ? 'revisar bebederos, presión y salud del lote' : 'revisar fugas o calor excesivo'}`);
       }
     }
     // Relación agua:alimento del último día que tenga ambos datos
@@ -2247,6 +2267,10 @@ function htmlGuiaAlimentoDia(g, r, fila, aves){
     const kg = (aves.h * num(fila.alimentoHembraG) + aves.m * num(fila.alimentoMachoG || fila.alimentoHembraG)) / 1000;
     return `Programa de la guía: hembras ${fmtNum(fila.alimentoHembraG, 0)} g/ave/día${aves.m ? `, machos ${fmtNum(fila.alimentoMachoG || fila.alimentoHembraG, 0)} g` : ''} ≈ <b>${fmtNum(kg, 0)} kg</b>`;
   }
+  const prog = guiaDelDia(g, r.numDia + edadIngresoDias(g));
+  if (prog && prog.alimentoG){
+    return `Programa del día ${r.numDia + edadIngresoDias(g)}: ${fmtNum(prog.alimentoG, 0)} g/ave${prog.aguaMl ? `, agua ${fmtNum(prog.aguaMl, 0)} ml/ave` : ''} ≈ <b>${fmtNum(prog.alimentoG * aves.t / 1000, 0)} kg</b>${prog.fase ? ` · fase ${esc(prog.fase)}` : ''}`;
+  }
   const sem = Math.ceil((r.numDia + edadIngresoDias(g)) / 7);
   const semanas = guiasRaza[g.raza].semanas;
   const prev = sem > 1 && semanas[sem - 1] ? num(semanas[sem - 1].consumoAcumG) : 0;
@@ -2687,10 +2711,15 @@ function toggleFormNuevaRaza(nombreExistente){
       if (dosisInput && item.dosis) dosisInput.value = item.dosis;
     });
     
+    const conPrograma = Object.values(r.semanas).some(f => Array.isArray(f.alimentoDiaG) || Array.isArray(f.aguaDiaMl) || f.avesM2 || f.faseAlimento);
+    const nota = document.getElementById('notaProgramaDiario');
+    if (nota) nota.style.display = conPrograma ? '' : 'none';
     if (!Object.keys(r.semanas).length) agregarFilaGuia();
     if (!(r.manejo || []).length) agregarFilaManejo();
   } else {
     document.getElementById('razaNombre').value = '';
+    const nota = document.getElementById('notaProgramaDiario');
+    if (nota) nota.style.display = 'none';
     agregarFilaGuia();
     agregarFilaManejo();
   }
@@ -7033,6 +7062,20 @@ function kgSacoDe(entradas, conDatos){
   return kgSaco;
 }
 
+// Programa diario de la guía (si la raza lo tiene): alimento y agua por ave para cada día de vida,
+// más la densidad y la fase de alimento de la semana
+function guiaDelDia(g, dia){
+  const semanas = guiasRaza[g.raza] && guiasRaza[g.raza].semanas;
+  if (!semanas || !(dia >= 1)) return null;
+  const sem = Math.ceil(dia / 7), f = semanas[sem];
+  if (!f) return null;
+  const i = (dia - 1) % 7;
+  const deLista = v => Array.isArray(v) && v[i] != null && Number(v[i]) > 0 ? Number(v[i]) : null;
+  const r = { sem, alimentoG: deLista(f.alimentoDiaG), aguaMl: deLista(f.aguaDiaMl),
+    avesM2: Number(f.avesM2) > 0 ? Number(f.avesM2) : null, fase: f.faseAlimento || null };
+  return (r.alimentoG || r.aguaMl || r.avesM2 || r.fase) ? r : null;
+}
+
 function infoAlimentoHoy(g){
   const entradas = registrosSimple[g.id] || {};
   const hoy = hoyISO();
@@ -7054,7 +7097,10 @@ function infoAlimentoHoy(g){
     return previo == null ? null : (semanas[s].consumoAcumG - previo) / 7;
   };
   let gAveGuia = promSemana(sem);
-  if (gAveGuia != null){
+  const delDia = guiaDelDia(g, dia);
+  if (delDia && delDia.alimentoG){
+    gAveGuia = null;   // el programa diario manda sobre el promedio de la semana
+  } else if (gAveGuia != null){
     const p = (dia - (7 * sem - 3)) / 7;
     const vecino = promSemana(p < 0 ? sem - 1 : sem + 1);
     if (vecino != null) gAveGuia += Math.abs(p) * (vecino - gAveGuia);
@@ -7087,14 +7133,19 @@ function infoAlimentoHoy(g){
     return { ultimaClave, esAyer: ultimaClave === ayer, ultimo: ultimaClave ? entradas[ultimaClave] : null,
       hoyRegistrado: !!(entradas[hoy] && !entradas[hoy].soloVentas), kg, kgSaco: kgSacoDe(entradas, conDatos), fuente, vivas };
   }
-  if (gAveGuia > 0 && vivas > 0){ kg = gAveGuia * vivas / 1000; fuente = `según la guía de ${g.raza} para ${fmtNum(vivas, 0)} aves`; }
+  const extras = { delDia, aguaL: delDia && delDia.aguaMl && vivas > 0 ? delDia.aguaMl * vivas / 1000 : null, dia };
+  if (delDia && delDia.alimentoG && vivas > 0){
+    kg = delDia.alimentoG * vivas / 1000;
+    fuente = `según el programa de ${g.raza} para el día ${dia}: ${fmtNum(delDia.alimentoG, 0)} g/ave/día${delDia.fase ? ' (fase ' + delDia.fase + ')' : ''}, para ${fmtNum(vivas, 0)} aves`;
+  }
+  else if (gAveGuia > 0 && vivas > 0){ kg = gAveGuia * vivas / 1000; fuente = `según la guía de ${g.raza} para ${fmtNum(vivas, 0)} aves`; }
   else if (gAveReal > 0 && vivas > 0){ kg = gAveReal * vivas / 1000; fuente = `según lo que comieron en los últimos ${ult3.length} día(s), para ${fmtNum(vivas, 0)} aves`; }
   // Tamaño del saco: el del último alimento suministrado
   const kgSaco = kgSacoDe(entradas, conDatos);
   return {
     ultimaClave, esAyer: ultimaClave === ayer, ultimo: ultimaClave ? entradas[ultimaClave] : null,
     hoyRegistrado: !!(entradas[hoy] && !entradas[hoy].soloVentas),
-    kg, kgSaco, fuente, vivas
+    kg, kgSaco, fuente, vivas, ...extras
   };
 }
 
@@ -7130,6 +7181,14 @@ function htmlAyerYSugerido(g, enLote){
       <b>Alimento sugerido para hoy:</b> ${cantidad}
       <div style="font-size:12px; color:var(--texto-secundario);">Referencia ${esc(info.fuente)}. Ajusta según lo que coman.</div>
     </div>`;
+  }
+  const dd = info.delDia;
+  if (dd && (info.aguaL || dd.avesM2 || (dd.fase && !info.kg))){
+    const lineas = [];
+    if (dd.fase && !info.kg) lineas.push(`Fase de alimento: <b>${esc(dd.fase)}</b>`);
+    if (info.aguaL) lineas.push(`<b>Agua esperada hoy:</b> ≈ ${fmtNum(info.aguaL, 0)} L (${fmtNum(dd.aguaMl, 0)} ml/ave)`);
+    if (dd.avesM2 && info.vivas > 0) lineas.push(`<b>Densidad de la semana ${dd.sem}:</b> ${fmtNum(dd.avesM2, 1)} aves/m² → unos <b>${fmtNum(Math.ceil(info.vivas / dd.avesM2), 0)} m²</b> para ${fmtNum(info.vivas, 0)} aves`);
+    sugerido += `<div style="margin-top:6px; padding-top:6px; border-top:1px solid var(--borde);">${lineas.map(l => `<div>${l}</div>`).join('')}</div>`;
   }
   const estadoHoy = info.hoyRegistrado ? '<div style="margin-top:6px; color:var(--verde);"><b>✔ Hoy ya está registrado</b></div>' : '';
   if (!enLote) return `<div class="rol-nota" style="${margen} text-align:left;">${ayer}${sugerido}${estadoHoy}</div>`;
