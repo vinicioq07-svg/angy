@@ -495,7 +495,7 @@ body.modo-galponero .acciones-tactil{
 .sugerencias-secciones{ margin-top: 12px; text-align: left; }
 .fila-sugerencia{ display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 8px; }
 .btn-chico{ padding: 6px 12px !important; min-height: auto !important; font-size: 13px !important; white-space: nowrap; }
-.grafica-secciones{ position: relative; height: 240px; }
+.grafica-secciones{ position: relative; height: 380px; }
 .fila-historial-seccion{ display: flex; gap: 10px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--borde); font-size: 14px; }
 .fila-historial-seccion .fecha{ color: var(--texto-secundario); min-width: 74px; font-size: 13px; }
 .fila-historial-seccion .txt{ flex: 1; }

@@ -7485,7 +7485,8 @@ function htmlPanelSecciones(g){
       Suma de secciones: <b>${fmtNum(suma, 0)}</b> aves${suma !== vivas ? ` · aves vivas del lote: <b>${fmtNum(vivas, 0)}</b> (diferencia ${fmtNum(suma - vivas, 0)}: corrige los conteos en ✏️ Editar)` : ''}.
     </div>
     ${htmlSugerencias(g)}
-    ${d.pesajes.length ? `<div class="seccion-titulo">Peso por sección</div><div class="grafica-secciones"><canvas id="chartSecciones"></canvas></div>` : ''}
+    ${d.pesajes.length ? `<div class="seccion-titulo">Peso corporal y %CV por edad</div><div class="grafica-secciones"><canvas id="chartSecciones"></canvas></div>
+      <div class="sub">Como en el manual Ross: la curva amarilla es el objetivo de la guía; la naranja, el peso real del lote (todas las secciones, ponderado por sus aves); las punteadas, cada sección; la roja, el %CV del lote, que debe quedar bajo la línea gris del 8 %. Toca la leyenda para mostrar u ocultar una línea.</div>` : ''}
     ${historial.length ? `<div class="seccion-titulo">Historial</div>${historial.map(h => `<div class="fila-historial-seccion"><span class="fecha">${fechaCorta(h.fecha)}</span><span class="txt">${h.html}</span>${h.borrar ? `<button type="button" class="btn-icono-borrar" title="Borrar pesaje" onclick="borrarPesajeSeccion(${h.borrar})">✕</button>` : ''}</div>`).join('')}` : ''}`;
 }
 
@@ -7520,23 +7521,74 @@ function htmlSeccionesTactil(g){
   </div>`;
 }
 
+// Rondas de pesaje: los pesajes hechos con 4 días o menos de diferencia son una misma ronda
+function rondasDePesaje(g){
+  const d = datosSecciones(g);
+  if (!d) return [];
+  const rondas = [];
+  d.pesajes.slice().sort((a, b) => a.fecha.localeCompare(b.fecha)).forEach(p => {
+    const r = rondas[rondas.length - 1];
+    if (r && diasEntre(r.inicio, p.fecha) <= 4){ r.pesajes.push(p); r.fecha = p.fecha; }
+    else rondas.push({ inicio: p.fecha, fecha: p.fecha, pesajes: [p] });
+  });
+  // Peso, CV y uniformidad de todo el lote en cada ronda, ponderados por las aves de cada sección
+  rondas.forEach(r => {
+    let total = 0, suma = 0; const pts = [];
+    const ultimos = {};
+    r.pesajes.forEach(p => { ultimos[p.seccion_id] = p; });
+    Object.values(ultimos).forEach(p => {
+      const aves = Number(p.aves_seccion) || Number(p.n);
+      const w = aves / Number(p.n), ancho = Number(p.ancho_clase) || ANCHO_CLASE;
+      Object.keys(p.conteo || {}).forEach(k => { const c = Number(p.conteo[k]); if (c > 0){ const x = Number(k) + ancho / 2; pts.push([x, c * w]); total += c * w; suma += x * c * w; } });
+    });
+    if (!total) return;
+    const prom = suma / total;
+    let sq = 0; pts.forEach(([x, w]) => { sq += w * (x - prom) ** 2; });
+    r.dia = diaDeVida(g, r.fecha);
+    r.promedio = prom;
+    r.cv = Math.sqrt(sq / total) / prom * 100;
+  });
+  return rondas.filter(r => r.promedio);
+}
+
+// Gráfica como la del manual Ross: peso objetivo y real por edad, y %CV del lote con su objetivo
 function dibujarGraficaSecciones(g){
   try { if (_chartSecciones) _chartSecciones.destroy(); } catch (e) {}
   _chartSecciones = null;
   const canvas = document.getElementById('chartSecciones');
   const d = datosSecciones(g);
   if (!canvas || !d || typeof Chart === 'undefined') return;
-  const fechas = [...new Set(d.pesajes.map(p => p.fecha))].sort();
+  const guia = guiasRaza[g.raza] && guiasRaza[g.raza].semanas ? guiasRaza[g.raza].semanas : {};
+  const rondas = rondasDePesaje(g);
+  const ultimoDia = Math.max(diaDeVida(g, hoyISO()), ...rondas.map(r => r.dia));
+  const semanaFin = Math.max(24, Math.ceil(ultimoDia / 7) + 2);   // el levante completo (hasta la semana 24)
+  const objetivo = Object.keys(guia).map(Number).filter(w => w >= 1 && w <= semanaFin && Number(guia[w].pesoEsperadoG) > 0)
+    .sort((a, b) => a - b).map(w => ({ x: w * 7, y: Number(guia[w].pesoEsperadoG) }));
   const colores = { grandes: '#1565C0', pequenas: '#EF6C00', recuperacion: '#C62828', otra: '#6A1B9A' };
-  const datasets = d.secciones.filter(s => pesajesDe(g, s.id).length).map(s => ({
-    label: s.nombre, borderColor: colores[s.tipo] || '#555', backgroundColor: colores[s.tipo] || '#555', tension: 0.25, spanGaps: true,
-    data: fechas.map(f => { const p = pesajesDe(g, s.id).filter(x => x.fecha === f).pop(); return p ? Number(p.promedio_g) : null; })
-  }));
-  const guia = fechas.map(f => pesoObjetivoLote(g, f));
-  if (guia.some(x => x)) datasets.push({ label: 'Guía', data: guia, borderColor: '#9E9E9E', borderDash: [6, 4], pointRadius: 0, spanGaps: true });
+  const datasets = [];
+  if (objetivo.length) datasets.push({ label: 'Objetivo de peso (guía)', data: objetivo, borderColor: '#F5B700', backgroundColor: '#F5B700', borderWidth: 3, pointRadius: 0, tension: 0.3, yAxisID: 'y', order: 5 });
+  datasets.push({ label: 'Peso real del lote', data: rondas.map(r => ({ x: r.dia, y: Math.round(r.promedio) })), borderColor: '#F26B21', backgroundColor: '#1E88E5',
+    borderWidth: 2.5, pointRadius: 4, pointBackgroundColor: '#1E88E5', pointBorderColor: '#1E88E5', yAxisID: 'y', order: 2 });
+  d.secciones.filter(s => s.activa !== false && pesajesDe(g, s.id).length).forEach(s => {
+    datasets.push({ label: s.nombre, data: pesajesDe(g, s.id).map(p => ({ x: diaDeVida(g, p.fecha), y: Number(p.promedio_g) })),
+      borderColor: colores[s.tipo] || '#555', backgroundColor: colores[s.tipo] || '#555', borderWidth: 1.2, borderDash: [3, 3], pointRadius: 2.5, yAxisID: 'y', order: 3, hidden: false });
+  });
+  datasets.push({ label: '%CV del lote', data: rondas.map(r => ({ x: r.dia, y: Math.round(r.cv * 10) / 10 })), borderColor: '#B0123B', backgroundColor: '#111',
+    borderWidth: 2, pointRadius: 3.5, pointBackgroundColor: '#111', yAxisID: 'cv', order: 1 });
+  datasets.push({ label: 'Objetivo de %CV (8 %)', data: [{ x: 0, y: 8 }, { x: semanaFin * 7, y: 8 }], borderColor: '#9E9E9E', borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, yAxisID: 'cv', order: 6 });
   try {
-    _chartSecciones = new Chart(canvas, { type: 'line', data: { labels: fechas.map(fechaCorta), datasets },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } }, scales: { y: { title: { display: true, text: 'g' } } } } });
+    _chartSecciones = new Chart(canvas, { type: 'line', data: { datasets },
+      options: { responsive: true, maintainAspectRatio: false, parsing: false, interaction: { mode: 'nearest', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 14, font: { size: 11 } } },
+          tooltip: { callbacks: { title: it => it.length ? `Día ${it[0].parsed.x} (semana ${Math.ceil(it[0].parsed.x / 7)})` : '',
+            label: it => `${it.dataset.label}: ${fmtNum(it.parsed.y, it.dataset.yAxisID === 'cv' ? 1 : 0)}${it.dataset.yAxisID === 'cv' ? ' %' : ' g'}` } } },
+        scales: {
+          x: { type: 'linear', min: 0, max: semanaFin * 7, ticks: { stepSize: (canvas.parentElement && canvas.parentElement.clientWidth < 640) ? 28 : 7, autoSkip: false, maxRotation: 0, font: { size: 10 },
+                 callback: v => v > 0 && v % 7 === 0 ? [String(v), `(${v / 7})`] : '' },
+               title: { display: true, text: 'Edad, días (semanas)' }, grid: { color: '#EEF1F5' } },
+          y: { position: 'left', min: 0, title: { display: true, text: 'Peso corporal (g)' }, grid: { color: '#EEF1F5' } },
+          cv: { position: 'right', min: 0, max: 25, title: { display: true, text: '%CV' }, grid: { drawOnChartArea: false } }
+        } } });
   } catch (e) { console.warn('Gráfica de secciones', e); }
 }
 
