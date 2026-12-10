@@ -5086,6 +5086,9 @@ function inicializarVistaTactil() {
   botonesHTML += `<button class="tab-tactil" id="tabBtnMedicacion" onclick="cambiarTareaTactil('medicacion')">Medicación</button>`;
   botonesHTML += `<button class="tab-tactil" id="tabBtnOtros" onclick="cambiarTareaTactil('otros')">Otros</button>`;
   tabsTareas.innerHTML = botonesHTML;
+  const contSecc = document.getElementById('seccionesTactil');
+  if (contSecc) contSecc.innerHTML = '';   // se vuelve a llenar cuando cargan las secciones de este lote
+  if (tareaActivaTactil === 'secciones') tareaActivaTactil = 'consumo';
 
   // Mortalidad según el sexo del lote: hembras, machos o ambos
   const sexo = sexoDeLote(g);
@@ -5123,6 +5126,8 @@ function cambiarTareaTactil(tarea) {
   if (btn) btn.classList.add('active');
   const panel = document.getElementById(`tarea${sufijo}`);
   if (panel) panel.style.display = 'flex';
+  // En "Secciones" no se guarda el día: se ocultan Cancelar y Guardar
+  document.body.classList.toggle('tarea-secciones', tarea === 'secciones');
 }
 
 function cambiarDiaTactil(dias) {
@@ -5161,7 +5166,17 @@ function actualizarFechaTactil() {
   document.getElementById('nombreGranjaTactil').textContent = granjaActual ? granjaActual.nombre : '';
   document.getElementById('tactilGalponNombre').textContent = galpon ? galpon.nombre : '';
   document.getElementById('tactilLoteNum').textContent = g.numero;
-  document.getElementById('tactilNumAves').textContent = g.numInicial.toLocaleString('es');
+  // Reproductoras: hembras y machos vivos; los demás, el número de aves inicial
+  const lblAves = document.getElementById('tactilNumAvesLabel');
+  if (g.tipo === 'reproductora'){
+    let h = g.numInicialH || 0, m = g.numInicialM || 0;
+    Object.values(registrosSimple[g.id] || {}).forEach(e => { h -= e.mortH || 0; m -= e.mortM || 0; });
+    if (lblAves){ lblAves.textContent = 'Aves:'; lblAves.classList.add('etiqueta-aves-repro'); }
+    document.getElementById('tactilNumAves').textContent = `${Math.max(h, 0).toLocaleString('es')} H · ${Math.max(m, 0).toLocaleString('es')} M`;
+  } else {
+    if (lblAves){ lblAves.textContent = 'Nº aves:'; lblAves.classList.remove('etiqueta-aves-repro'); }
+    document.getElementById('tactilNumAves').textContent = g.numInicial.toLocaleString('es');
+  }
   document.getElementById('tactilRaza').textContent = g.raza;
   document.getElementById('tactilTipo').textContent = etiquetaTipo(g);
   
@@ -7346,6 +7361,7 @@ async function cargarSecciones(g){
     if (btn) btn.style.display = 'none';
     const t = document.getElementById('seccionesTactil');
     if (t) t.innerHTML = '';
+    actualizarPestanaSeccionesTactil(false);
     return;
   }
   if (btn) btn.style.display = esStaff() ? '' : 'none';
@@ -7383,6 +7399,7 @@ function renderSecciones(){
   } else {
     if (panel) panel.style.display = 'none';
     if (tactil) tactil.innerHTML = htmlSeccionesTactil(g);
+    actualizarPestanaSeccionesTactil(!!(tactil && tactil.innerHTML));
   }
 }
 
@@ -7472,20 +7489,35 @@ function htmlPanelSecciones(g){
     ${historial.length ? `<div class="seccion-titulo">Historial</div>${historial.map(h => `<div class="fila-historial-seccion"><span class="fecha">${fechaCorta(h.fecha)}</span><span class="txt">${h.html}</span>${h.borrar ? `<button type="button" class="btn-icono-borrar" title="Borrar pesaje" onclick="borrarPesajeSeccion(${h.borrar})">✕</button>` : ''}</div>`).join('')}` : ''}`;
 }
 
+// Galponero: las secciones van en su propia pestaña, después de "Otros"
+function actualizarPestanaSeccionesTactil(hay){
+  const tabs = document.getElementById('tabsTareasTactil');
+  if (!tabs) return;
+  let btn = document.getElementById('tabBtnSecciones');
+  if (hay && !btn){
+    btn = document.createElement('button');
+    btn.className = 'tab-tactil'; btn.id = 'tabBtnSecciones'; btn.textContent = 'Secciones';
+    btn.onclick = () => cambiarTareaTactil('secciones');
+    tabs.appendChild(btn);
+  } else if (!hay && btn){
+    if (tareaActivaTactil === 'secciones') cambiarTareaTactil('consumo');
+    btn.remove();
+  }
+}
+
 function htmlSeccionesTactil(g){
   const d = datosSecciones(g);
   const secs = seccionesActivas(g);
   if (!d || d.error || !secs.length) return '';
   const corto = secs.map(s => `${s.nombre} ${fmtNum(s.aves, 0)}`).join(' · ');
-  return `<details class="rol-nota plegable secciones-tactil" style="margin:12px 0 0; text-align:left;">
-    <summary><b>⚖️ Secciones</b><span class="solo-cerrado"> · ${esc(corto)}</span><span class="flecha-plegable"></span></summary>
+  return `<div class="secciones-tactil">
     <div class="grid-secciones">${secs.map(s => htmlTarjetaSeccion(g, s)).join('')}</div>
     ${htmlSugerencias(g)}
     <div class="botones-fila" style="margin-top:10px;">
       <button type="button" onclick="abrirPesajeSeccion()">⚖️ Pesar sección</button>
       <button type="button" class="btn-secundario" onclick="abrirTraspaso()">⇄ Intercambio</button>
     </div>
-  </details>`;
+  </div>`;
 }
 
 function dibujarGraficaSecciones(g){

@@ -672,3 +672,8 @@ body.modo-galponero .acciones-tactil{
 .titulo-grupo-granja{ grid-column: 1 / -1; font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
   color: var(--azul-profundo); margin: 6px 0 -2px; padding-bottom: 6px; border-bottom: 1px solid var(--borde); }
 .titulo-grupo-granja:first-child{ margin-top: 0; }
+/* Pestaña Secciones del galponero: no hay nada que guardar del día */
+body.tarea-secciones #botonesAccionTactil{ display: none !important; }
+#tareaSecciones .secciones-tactil{ text-align: left; }
+#tactilNumAves{ white-space: nowrap; }
+@media (max-width: 480px){ .etiqueta-aves-repro{ display: none; } }

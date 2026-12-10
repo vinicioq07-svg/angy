@@ -788,13 +788,10 @@
         <div class="info-lote-tactil">
           <div><span>Galpón:</span> <strong id="tactilGalponNombre">Galpón 1</strong></div>
           <div><span>Lote:</span> <strong id="tactilLoteNum">1</strong></div>
-          <div><span>Nº aves:</span> <strong id="tactilNumAves">1,000</strong></div>
+          <div><span id="tactilNumAvesLabel">Nº aves:</span> <strong id="tactilNumAves">1,000</strong></div>
           <div><span>Raza:</span> <strong id="tactilRaza">Ross 308</strong></div>
           <div><span>Tipo:</span> <strong id="tactilTipo">Engorde</strong></div>
         </div>
-
-        <!-- Secciones del levante (Grandes, Pequeñas, Recuperación): pesaje y traspasos -->
-        <div id="seccionesTactil"></div>
 
         <!-- Contenedor dinámico para los botones de galpones (se llena solo si hay más de 1) -->
         <div class="tabs-tactil" id="tabsGalponesTactil" style="margin-top: 10px;"></div>
@@ -944,6 +941,11 @@
     <div class="label-tactil">HUMEDAD (%)</div>
     <input type="number" id="tactilHumedad" value="0" inputmode="numeric" class="input-grande-tactil" onclick="this.select()">
   </div>
+</div>
+
+<!-- ================= PESTAÑA: SECCIONES (levante: pesaje e intercambio) ================= -->
+<div id="tareaSecciones" class="grid-tactil-nuevo" style="display:none;">
+  <div id="seccionesTactil" style="width:100%;"></div>
 </div>
 
         <!-- BOTONES DE ACCIÓN -->
