@@ -3430,6 +3430,9 @@ function copilotoLote(g, hist){
     }
   }
 
+  // 6b. Control de la mortalidad (solo administrador y supervisor)
+  if (esStaff()) mensajesControlMortalidad(g).forEach(m => add(m.nivel, m.texto));
+
   // 7. Secciones del levante: uniformidad, guía, traspasos y CV a las 20 semanas
   mensajesSeccionesCopiloto(g).forEach(m => add(m.nivel, m.texto));
 
@@ -3442,6 +3445,92 @@ function copilotoLote(g, hist){
   if (!msgs.some(m => m.nivel !== 'ok')) msgs.unshift({ nivel: 'ok', texto: 'Todo en orden: sin alertas en los registros del lote.' });
   const orden = { alerta: 0, atencion: 1, ok: 2 };
   return msgs.sort((a, b) => orden[a.nivel] - orden[b.nivel]);
+}
+
+// ---------- Control de la mortalidad: señales de que el dato no cuadra ----------
+// No acusan a nadie: avisan cuándo conviene que el supervisor verifique en el galpón.
+function mortalidadHastaDia(lote, D){
+  const ini = lote.numInicial || 0;
+  if (!ini) return null;
+  const dias = diasDeVida(lote, registrosSimple[lote.id] || {});
+  if (!dias.length || dias[dias.length - 1].dia < D) return null;
+  return 100 * dias.filter(d => d.dia <= D).reduce((s, d) => s + (d.mort || 0), 0) / ini;
+}
+
+function mensajesControlMortalidad(g){
+  const msgs = [];
+  const dias = diasDeVida(g, registrosSimple[g.id] || {});
+  if (dias.length < 7 || !g.numInicial) return msgs;
+  const ultimo = dias[dias.length - 1];
+  const guia = guiasRaza[g.raza];
+
+  // a) Engorde: el alimento lo comen las aves que de verdad están. Si cada ave "viva" come
+  //    bastante más que la guía y en ese tiempo hubo mortalidad, puede haber más aves que las registradas.
+  if (g.tipo === 'engorde' && guia && guia.semanas){
+    const tramo = dias.slice(-14).filter(d => num(d.cons) > 0 && d.saldoAntes > 0);
+    if (tramo.length >= 7){
+      let gReal = 0, gGuia = 0, avesDia = 0;
+      tramo.forEach(d => {
+        const sem = Math.max(1, Math.ceil(d.dia / 7));
+        const f = guia.semanas[sem], fa = guia.semanas[sem - 1];
+        if (!f || f.consumoAcumG == null) return;
+        const esperado = (num(f.consumoAcumG) - (fa && fa.consumoAcumG != null ? num(fa.consumoAcumG) : 0)) / 7;
+        if (!(esperado > 0)) return;
+        gReal += num(d.cons) * 1000; gGuia += esperado * d.saldoAntes; avesDia += d.saldoAntes;
+      });
+      const muertas = tramo.reduce((s, d) => s + (d.mort || 0), 0);
+      if (gGuia > 0 && avesDia > 0){
+        const exceso = (gReal / gGuia - 1) * 100;
+        if (exceso >= 12 && muertas >= Math.max(5, g.numInicial * 0.003)){
+          msgs.push({ nivel: 'atencion', texto: `En los últimos ${tramo.length} días cada ave registrada comió ${fmtNum(gReal / avesDia, 0)} g/día, ${fmtNum(exceso, 0)} % más que la guía (${fmtNum(gGuia / avesDia, 0)} g), y se registraron ${fmtNum(muertas, 0)} muertes. Si no hay desperdicio de alimento, puede haber más aves vivas que las registradas: conviene un conteo o verificar la mortalidad.` });
+        }
+      }
+    }
+  }
+
+  // b) Contra los otros galpones con lotes del mismo tipo y edad parecida
+  const otros = lotes.filter(x => x.id !== g.id && !x.finalizado && x.tipo === g.tipo && x.numInicial && registrosSimple[x.id]);
+  const comparables = [];
+  otros.forEach(x => {
+    const dx = diasDeVida(x, registrosSimple[x.id]);
+    if (!dx.length) return;
+    const edadX = dx[dx.length - 1].dia;
+    if (Math.abs(edadX - ultimo.dia) > 14) return;
+    const D = Math.min(edadX, ultimo.dia);
+    if (D < 7) return;
+    const m = mortalidadHastaDia(x, D), mio = mortalidadHastaDia(g, D);
+    if (m != null && mio != null) comparables.push({ x, D, m, mio });
+  });
+  if (comparables.length){
+    const mio = promedio(comparables.map(c => c.mio));
+    const ordenados = comparables.map(c => c.m).sort((a, b) => a - b);
+    const mediana = ordenados[Math.floor((ordenados.length - 1) / 2)];
+    if (mio - mediana >= 0.8 && mio >= mediana * 1.6){
+      const nombres = comparables.slice(0, 3).map(c => (galponDeLote(c.x) || {}).nombre || 'otro galpón').join(', ');
+      msgs.push({ nivel: 'atencion', texto: `La mortalidad de este lote (${fmtNum(mio, 1)} %) es bastante más alta que la de los otros galpones con lotes de edad parecida (${fmtNum(mediana, 1)} %: ${nombres}). Si no hay una causa clara (enfermedad, calor, falla de equipo), conviene que el supervisor verifique la mortalidad en el galpón.` });
+    }
+  }
+
+  // c) Cifras demasiado parejas: la mortalidad real varía bastante de un día a otro
+  const recientes = dias.slice(-21);
+  if (recientes.length >= 14){
+    const v = recientes.map(d => d.mort || 0);
+    const media = v.reduce((a, b) => a + b, 0) / v.length;
+    const varianza = v.reduce((a, b) => a + (b - media) ** 2, 0) / (v.length - 1);
+    if (media >= 1.5 && varianza / media < 0.35){
+      const min = Math.min(...v), max = Math.max(...v);
+      msgs.push({ nivel: 'atencion', texto: `La mortalidad diaria de los últimos ${v.length} días es muy pareja (casi siempre entre ${min} y ${max} aves). La mortalidad real suele variar más de un día a otro: conviene que el supervisor cuente las aves muertas en sus próximas visitas.` });
+    }
+  }
+
+  // d) Verificaciones del supervisor que no cuadraron
+  const hace30 = fechaISO(new Date(Date.now() - 30 * 86400000));
+  const ver = (_controlMort.verificaciones[g.id] || []).filter(v => v.contadas < v.reportadas && v.hasta >= hace30);
+  if (ver.length){
+    const v = ver[0];
+    msgs.push({ nivel: 'alerta', texto: `En la verificación del ${fechaCorta(v.hasta)} se contaron ${fmtNum(v.contadas, 0)} aves muertas, pero se registraron ${fmtNum(v.reportadas, 0)} (${fmtNum(v.reportadas - v.contadas, 0)} sin respaldo) entre el ${fechaCorta(v.desde)} y el ${fechaCorta(v.hasta)}.` });
+  }
+  return msgs;
 }
 
 const PUNTO_NIVEL = { alerta: 'punto-rojo', atencion: 'punto-amarillo', ok: 'punto-verde' };
@@ -3489,7 +3578,9 @@ async function renderCopilotoLote(){
       : '';
   };
   pintar(null);                       // primero con lo que ya hay
-  pintar(await cargarHistoricoGalpon(g));   // luego con la comparación del galpón
+  const [hist] = await Promise.all([cargarHistoricoGalpon(g), cargarControlMortalidad(g)]);
+  pintar(hist);                       // luego con la comparación del galpón y las verificaciones
+  renderControlMortalidad();
 }
 
 // Recuadro "Para hoy" del galponero (vacunas y pesaje)
@@ -5186,6 +5277,7 @@ function actualizarFechaTactil() {
   
   document.getElementById('tactilMortH').value = datos.mortH || 0;
   document.getElementById('tactilMortM').value = datos.mortM || 0;
+  actualizarEstadoFotoMort();
   document.getElementById('tactilPeso').value = datos.peso || 0;
   document.getElementById('tactilTemp').value = datos.tempMax || 0;
   document.getElementById('tactilHumedad').value = datos.humedad || 0;
@@ -7922,6 +8014,7 @@ const TABLAS_RESPALDO = [
   ['ventas_lote', 'Ventas'], ['liquidaciones', 'Liquidaciones'], ['incubaciones', 'Incubaciones'], ['secciones_lote', 'Secciones'],
   ['pesajes_seccion', 'Pesajes por sección'], ['traspasos_seccion', 'Traspasos entre secciones'], ['usuarios', 'Usuarios'],
   ['usuario_galpones', 'Usuarios por galpón'], ['usuario_granjas', 'Usuarios por granja'], ['config_avisos', 'Config. de avisos'],
+  ['verificaciones_mortalidad', 'Verificaciones de mortalidad'], ['fotos_mortalidad', 'Fotos de mortalidad (lista)'],
   ['bitacora', 'Bitácora']
 ];
 const ORDEN_RESPALDO = { existencias: 'bodega_id', config_avisos: 'tipo' };
@@ -8193,6 +8286,7 @@ async function renderEmpresas(){
 // ---------- Espacio usado por empresa (superadmin) ----------
 // Límite de la base de datos del plan gratuito de Supabase (cámbialo si subes de plan)
 var LIMITE_BD_MB = 500;
+var LIMITE_FOTOS_MB = 1024;   // almacenamiento de archivos del plan gratuito (1 GB)
 
 function fmtTamano(bytes){
   const mb = (bytes || 0) / 1048576;
@@ -8214,6 +8308,12 @@ async function cargarUsoEspacio(){
   }
   const d = data || {};
   const total = Number(d.total) || 0;
+  const rFotos = await supabaseClient.rpc('uso_fotos_empresas');
+  const fotosEmp = {};
+  (rFotos.error ? [] : (rFotos.data || [])).forEach(f => { fotosEmp[f.empresa_id] = f; });
+  const bytesFotos = Object.values(fotosEmp).reduce((a, f) => a + (Number(f.bytes) || 0), 0);
+  const nFotos = Object.values(fotosEmp).reduce((a, f) => a + (Number(f.fotos) || 0), 0);
+  const pctFotos = Math.min(100, bytesFotos / (LIMITE_FOTOS_MB * 1048576) * 100);
   const limite = LIMITE_BD_MB * 1048576;
   const pct = Math.min(100, total / limite * 100);
   const hoy = hoyISO();
@@ -8240,13 +8340,16 @@ async function cargarUsoEspacio(){
     <div class="barra-uso ${nivel}"><div style="width:${Math.max(pct, 0.5)}%"></div></div>
     <div class="sub">Datos de las empresas: ${fmtTamano(suma)} · catálogo común y sistema: ${fmtTamano(Math.max(0, total - suma))}</div>
     ${proyeccion ? `<div style="margin-top:4px;">${proyeccion}</div>` : ''}
+    ${rFotos.error ? '' : `<div class="cab" style="margin-top:12px;"><b>📷 Fotos de mortalidad</b><span>${fmtTamano(bytesFotos)} de ${fmtNum(LIMITE_FOTOS_MB / 1024, 0)} GB · ${fmtNum(nFotos, 0)} foto(s)</span></div>
+    <div class="barra-uso ${pctFotos >= 85 ? 'alto' : pctFotos >= 60 ? 'medio' : 'bajo'}"><div style="width:${Math.max(pctFotos, 0.5)}%"></div></div>`}
     ${pct >= 60 ? `<div class="sub" style="color:#B42318; margin-top:4px;">${pct >= 85 ? 'Ya casi está lleno: conviene pasar a un plan de pago pronto.' : 'Pasó del 60 %: ve planificando el cambio a un plan de pago.'}</div>` : ''}`;
   empresas.forEach(e => {
     const el = document.getElementById('usoEmp_' + e.id);
     if (!el) return;
     const b = Number(e.bytes) || 0;
     const kb = e.registros ? b / e.registros / 1024 : 0;
-    el.innerHTML = `💾 <b>${fmtTamano(b)}</b> de espacio${e.registros ? ` · ${fmtNum(e.registros, 0)} registros diarios` : ''}`;
+    const fe = fotosEmp[e.id];
+    el.innerHTML = `💾 <b>${fmtTamano(b)}</b> de espacio${e.registros ? ` · ${fmtNum(e.registros, 0)} registros diarios` : ''}${fe ? ` · 📷 ${fmtNum(fe.fotos, 0)} foto(s), ${fmtTamano(fe.bytes)}` : ''}`;
     el.title = e.registros ? `${fmtNum(e.registros, 0)} registros diarios · unos ${fmtNum(kb, 1)} KB por registro con todo lo que lleva` : 'Sin registros diarios todavía';
   });
 }
@@ -8482,4 +8585,242 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(err => console.warn('No se pudo activar el modo sin conexión', err));
   });
+}
+
+// ============================================================
+//  CONTROL DE MORTALIDAD: fotos del galponero y verificación del supervisor
+// ============================================================
+var _controlMort = { disponible: true, verificaciones: {}, fotos: {}, urls: {} };
+
+function faltaTablaControl(error){
+  return /does not exist|schema cache|Could not find|relation/i.test((error && (error.message || error.details)) || '');
+}
+
+async function cargarControlMortalidad(g){
+  if (!g || !_controlMort.disponible || !supabaseClient) return;
+  const desdeFotos = fechaISO(new Date(Date.now() - 30 * 86400000));
+  const [rv, rf] = await Promise.all([
+    supabaseClient.from('verificaciones_mortalidad').select('*').eq('lote_id', g.id).order('hasta', { ascending: false }).order('id', { ascending: false }),
+    supabaseClient.from('fotos_mortalidad').select('*').eq('lote_id', g.id).gte('fecha', desdeFotos).order('fecha', { ascending: false }).order('id', { ascending: false })
+  ]);
+  if (rv.error || rf.error){
+    if (faltaTablaControl(rv.error || rf.error)) _controlMort.disponible = false;
+    else console.warn('Control de mortalidad', rv.error || rf.error);
+    return;
+  }
+  _controlMort.verificaciones[g.id] = rv.data || [];
+  _controlMort.fotos[g.id] = rf.data || [];
+}
+
+// Aves registradas como muertas entre dos fechas (incluidas)
+function mortalidadRegistradaEntre(g, desde, hasta){
+  const e = registrosSimple[g.id] || {};
+  return Object.keys(e).filter(k => k >= desde && k <= hasta).reduce((s, k) => s + (e[k].mort || 0), 0);
+}
+
+function siguienteDia(iso){ const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + 1); return fechaISO(d); }
+
+function renderControlMortalidad(){
+  const panel = document.getElementById('panelControlMortalidad');
+  if (!panel) return;
+  const g = loteActual;
+  if (!g || !esStaff()){ panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const cont = document.getElementById('contenidoControlMortalidad');
+  if (!_controlMort.disponible){
+    cont.innerHTML = '<div class="sub">Para usar las verificaciones y las fotos de la mortalidad, ejecuta en Supabase <b>sql/25_control_de_mortalidad.sql</b>.</div>';
+    return;
+  }
+  const ver = _controlMort.verificaciones[g.id] || [];
+  const fotos = _controlMort.fotos[g.id] || [];
+  const hoy = hoyISO();
+  const desde = ver.length ? siguienteDia(ver[0].hasta) : (esFechaCalculable(g.fechaIngreso) ? g.fechaIngreso : hoy);
+  const pendientes = desde <= hoy ? mortalidadRegistradaEntre(g, desde, hoy) : 0;
+  const diasSin = ver.length ? diasEntre(ver[0].hasta, hoy) : null;
+  const fotosPend = fotos.filter(f => f.fecha >= desde).length;
+  const resumen = ver.length
+    ? `Última verificación: <b>${fechaCorta(ver[0].hasta)}</b> (${diasSin === 0 ? 'hoy' : diasSin === 1 ? 'ayer' : `hace ${diasSin} días`}).`
+    : 'Este lote todavía no tiene verificaciones.';
+  cont.innerHTML = `
+    <div class="resumen-control">
+      <div>${resumen} Desde entonces se registraron <b>${fmtNum(pendientes, 0)}</b> aves muertas${fotosPend ? ` y hay <b>${fotosPend}</b> foto(s)` : ''}.</div>
+      <button type="button" onclick="abrirVerificacionMortalidad()">✔ Verificar mortalidad</button>
+    </div>
+    <div id="formVerificacionMort" class="form-verificacion" style="display:none;">
+      <div class="campos-verificacion">
+        <label>Desde<input type="date" id="verMortDesde" value="${desde <= hoy ? desde : hoy}" max="${hoy}" onchange="actualizarReportadasVerificacion()"></label>
+        <label>Hasta<input type="date" id="verMortHasta" value="${hoy}" max="${hoy}" onchange="actualizarReportadasVerificacion()"></label>
+        <label>Registradas por el galponero<input type="text" id="verMortReportadas" readonly></label>
+        <label>Aves muertas que contaste<input type="number" id="verMortContadas" min="0" inputmode="numeric" placeholder="0"></label>
+      </div>
+      <input type="text" id="verMortNota" maxlength="300" placeholder="Nota (opcional): dónde estaban, estado de las aves…">
+      <div class="botones-fila">
+        <button type="button" onclick="guardarVerificacionMortalidad()">Guardar verificación</button>
+        <button type="button" class="btn-secundario" onclick="document.getElementById('formVerificacionMort').style.display='none'">Cancelar</button>
+      </div>
+    </div>
+    ${ver.length ? `<div class="seccion-titulo">Verificaciones</div>
+      <div class="lista-verificaciones">${ver.slice(0, 8).map(v => {
+        const dif = v.reportadas - v.contadas;
+        const estado = dif === 0 ? '<span class="pill ok-pill">✓ Cuadra</span>'
+          : dif > 0 ? `<span class="pill mal-pill">⚠ Faltan ${fmtNum(dif, 0)}</span>`
+          : `<span class="pill aviso-pill">+${fmtNum(-dif, 0)} sin registrar</span>`;
+        return `<div class="fila-verificacion">
+          <div><b>${fechaCorta(v.desde)}${v.desde !== v.hasta ? ' – ' + fechaCorta(v.hasta) : ''}</b> · registradas ${fmtNum(v.reportadas, 0)} · contadas ${fmtNum(v.contadas, 0)} ${estado}
+            <div class="sub">${esc(v.verificada_por || '')}${v.nota ? ' · ' + esc(v.nota) : ''}</div></div>
+          ${rolActual === 'admin' ? `<button type="button" class="btn-secundario btn-chico" onclick="eliminarVerificacionMortalidad(${v.id})">Eliminar</button>` : ''}
+        </div>`;
+      }).join('')}</div>` : ''}
+    <div class="seccion-titulo">Fotos de la mortalidad (últimos 30 días)</div>
+    ${fotos.length ? `<div class="galeria-mort">${fotos.slice(0, 24).map(f => `
+      <a class="foto-mort" href="#" onclick="verFotoMortalidad(${f.id}); return false;" title="${f.en_el_momento ? 'Tomada en el momento' : 'Foto antigua o de la galería'}">
+        <img id="imgMort_${f.id}" alt="Mortalidad ${fechaCorta(f.fecha)}" loading="lazy">
+        <span class="pie">${fechaCorta(f.fecha)}${f.en_el_momento ? '' : ' <b class="foto-dudosa">⚠ galería</b>'}</span>
+      </a>`).join('')}</div>`
+      : '<div class="sub">El galponero todavía no ha subido fotos. Puede tomarlas en la pestaña Mortalidad de su registro diario.</div>'}`;
+  cargarMiniaturasMortalidad(fotos.slice(0, 24));
+}
+
+async function cargarMiniaturasMortalidad(fotos){
+  const faltan = fotos.filter(f => !_controlMort.urls[f.ruta]).map(f => f.ruta);
+  if (faltan.length){
+    const { data, error } = await supabaseClient.storage.from('mortalidad').createSignedUrls(faltan, 3600);
+    if (error){ console.warn('Fotos de mortalidad', error); return; }
+    (data || []).forEach(d => { if (d.signedUrl) _controlMort.urls[d.path] = d.signedUrl; });
+  }
+  fotos.forEach(f => { const img = document.getElementById('imgMort_' + f.id); if (img && _controlMort.urls[f.ruta]) img.src = _controlMort.urls[f.ruta]; });
+}
+
+function verFotoMortalidad(id){
+  const g = loteActual;
+  const f = g && (_controlMort.fotos[g.id] || []).find(x => x.id === id);
+  if (!f || !_controlMort.urls[f.ruta]) return;
+  const tomada = f.tomada_en ? new Date(f.tomada_en).toLocaleString('es-EC', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+  const subida = new Date(f.subida_en).toLocaleString('es-EC', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const m = document.createElement('div');
+  m.className = 'visor-foto-mort';
+  m.onclick = () => m.remove();
+  m.innerHTML = `<img src="${_controlMort.urls[f.ruta]}" alt="Foto de mortalidad">
+    <div class="pie">Registro del ${fechaCorta(f.fecha)} · foto tomada: ${tomada} · subida: ${subida} · ${esc(f.subida_por || '')}
+    ${f.en_el_momento ? '' : '<br><b>⚠ La foto no se tomó en ese momento (es antigua o de la galería).</b>'}<br><span class="sub">Toca para cerrar</span></div>`;
+  document.body.appendChild(m);
+}
+
+function abrirVerificacionMortalidad(){
+  const f = document.getElementById('formVerificacionMort');
+  if (!f) return;
+  f.style.display = '';
+  actualizarReportadasVerificacion();
+  document.getElementById('verMortContadas').focus();
+}
+
+function actualizarReportadasVerificacion(){
+  const g = loteActual;
+  const d = document.getElementById('verMortDesde').value, h = document.getElementById('verMortHasta').value;
+  document.getElementById('verMortReportadas').value = g && d && h && d <= h ? fmtNum(mortalidadRegistradaEntre(g, d, h), 0) + ' aves' : '—';
+}
+
+async function guardarVerificacionMortalidad(){
+  const g = loteActual;
+  if (!g) return;
+  const desde = document.getElementById('verMortDesde').value, hasta = document.getElementById('verMortHasta').value;
+  const txt = document.getElementById('verMortContadas').value;
+  const contadas = parseInt(txt);
+  if (!desde || !hasta || desde > hasta){ mostrarToast('Revisa las fechas: "desde" no puede ser después de "hasta".', 'advertencia'); return; }
+  if (txt === '' || isNaN(contadas) || contadas < 0){ mostrarToast('Escribe cuántas aves muertas contaste (puede ser 0).', 'advertencia'); return; }
+  const reportadas = mortalidadRegistradaEntre(g, desde, hasta);
+  const nota = (document.getElementById('verMortNota').value || '').trim() || null;
+  const { error } = await supabaseClient.from('verificaciones_mortalidad').insert([{ lote_id: g.id, desde, hasta, reportadas, contadas, nota }]);
+  if (error){ mostrarToast('No se pudo guardar la verificación: ' + mensajeError(error), 'error'); return; }
+  const dif = reportadas - contadas;
+  mostrarToast(dif === 0 ? 'Verificación guardada: cuadra con lo registrado.' : dif > 0
+    ? `Verificación guardada: faltan ${dif} ave(s) muertas frente a lo registrado.` : `Verificación guardada: contaste ${-dif} ave(s) más de las registradas.`, dif > 0 ? 'advertencia' : 'exito', 6000);
+  await cargarControlMortalidad(g);
+  renderCopilotoLote();
+}
+
+async function eliminarVerificacionMortalidad(id){
+  if (!confirm('¿Eliminar esta verificación?')) return;
+  const { error } = await supabaseClient.from('verificaciones_mortalidad').delete().eq('id', id);
+  if (error){ mostrarToast(mensajeError(error), 'error'); return; }
+  await cargarControlMortalidad(loteActual);
+  renderCopilotoLote();
+}
+
+// ---------- Foto de la mortalidad (galponero) ----------
+async function actualizarEstadoFotoMort(){
+  const fila = document.getElementById('filaFotoMort');
+  const est = document.getElementById('estadoFotoMort');
+  const g = loteActual;
+  if (!fila || !est) return;
+  if (!_controlMort.disponible || !g){ fila.style.display = 'none'; return; }
+  fila.style.display = '';
+  const fecha = fechaTactilActual;
+  const { data, error } = await supabaseClient.from('fotos_mortalidad').select('id').eq('lote_id', g.id).eq('fecha', fecha);
+  if (error){
+    if (faltaTablaControl(error)){ _controlMort.disponible = false; fila.style.display = 'none'; }
+    return;
+  }
+  if (loteActual !== g || fechaTactilActual !== fecha) return;
+  const n = (data || []).length;
+  est.innerHTML = n ? `✓ <b>${n}</b> foto(s) guardada(s) de este día` : 'Opcional: toma la foto de las aves muertas antes de llevarlas a la compostera.';
+}
+
+async function procesarFotoMortalidad(file, lineas){
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0, w, h);
+    // Sello con el galpón, el día del registro y la hora de la foto
+    const fs = Math.max(14, Math.round(w / 42));
+    const alto = fs * 1.35 * lineas.length + fs * 0.7;
+    x.fillStyle = 'rgba(0,0,0,.6)';
+    x.fillRect(0, h - alto, w, alto);
+    x.fillStyle = '#fff';
+    x.font = `600 ${fs}px sans-serif`;
+    lineas.forEach((t, i) => x.fillText(t, fs * 0.6, h - alto + fs * 0.35 + fs * 1.35 * (i + 1) - fs * 0.25));
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('No se pudo comprimir la foto')), 'image/jpeg', 0.72));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function subirFotoMortalidad(input){
+  const file = input.files && input.files[0];
+  input.value = '';
+  const g = loteActual, fecha = fechaTactilActual;
+  if (!file || !g || !fecha) return;
+  const est = document.getElementById('estadoFotoMort');
+  if (est) est.textContent = 'Subiendo la foto…';
+  const tomada = file.lastModified ? new Date(file.lastModified) : null;
+  const enElMomento = !!tomada && Math.abs(Date.now() - tomada.getTime()) < 15 * 60000;
+  const galpon = galponDeLote(g);
+  const fmt = d => d.toLocaleString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  let blob;
+  try {
+    blob = await procesarFotoMortalidad(file, [
+      `${galpon ? galpon.nombre : 'Galpón'} · Mortalidad del ${fechaCorta(fecha)}`,
+      `Foto: ${tomada ? fmt(tomada) : '—'}${enElMomento ? '' : ' (no tomada en este momento)'} · ${usuarioActualEmail || ''}`
+    ]);
+  } catch (e){
+    mostrarToast('No se pudo leer la foto. Intenta tomarla de nuevo.', 'error');
+    actualizarEstadoFotoMort();
+    return;
+  }
+  const ruta = `${empresaActualId || 1}/${g.id}/${fecha}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
+  const up = await supabaseClient.storage.from('mortalidad').upload(ruta, blob, { contentType: 'image/jpeg', upsert: false });
+  if (up.error){
+    mostrarToast(/fetch|network|Failed/i.test(up.error.message || '') ? 'Sin conexión: la foto no se subió. Tómala de nuevo cuando tengas señal.' : 'No se pudo subir la foto: ' + mensajeError(up.error), 'error', 7000);
+    actualizarEstadoFotoMort();
+    return;
+  }
+  const { error } = await supabaseClient.from('fotos_mortalidad').insert([{
+    lote_id: g.id, fecha, ruta, bytes: blob.size, tomada_en: tomada ? tomada.toISOString() : null, en_el_momento: enElMomento
+  }]);
+  if (error){ mostrarToast('No se pudo guardar la foto: ' + mensajeError(error), 'error'); actualizarEstadoFotoMort(); return; }
+  mostrarToast(enElMomento ? 'Foto guardada.' : 'Foto guardada. Ojo: no parece tomada en este momento; usa la cámara.', enElMomento ? 'exito' : 'advertencia', 6000);
+  actualizarEstadoFotoMort();
 }

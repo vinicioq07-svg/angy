@@ -841,6 +841,11 @@
     <div class="label-tactil">MORTALIDAD MACHOS</div>
     <input type="number" id="tactilMortM" value="0" inputmode="numeric" pattern="[0-9]*" class="input-grande-tactil" onclick="this.select()">
   </div>
+  <div class="fila-foto-mort" id="filaFotoMort" style="display:none;">
+    <button type="button" class="btn-foto-mort" onclick="document.getElementById('inputFotoMort').click()">📷 Tomar foto de la mortalidad</button>
+    <input type="file" id="inputFotoMort" accept="image/*" capture="environment" hidden onchange="subirFotoMortalidad(this)">
+    <div class="estado-foto-mort" id="estadoFotoMort"></div>
+  </div>
 </div>
 
 <!-- ================= PESTAÑA: PRODUCCIÓN (Solo Ponedoras/Reproductoras) ================= -->
@@ -964,6 +969,12 @@
         <div class="sub" id="indicadoresCopiloto"></div>
         <div id="mensajesCopiloto"></div>
         <div id="agendaCopiloto"></div>
+      </div>
+
+      <div class="panel" id="panelControlMortalidad" style="display:none;">
+        <h3>Control de mortalidad</h3>
+        <div class="sub">Verificaciones del supervisor y fotos que sube el galponero</div>
+        <div id="contenidoControlMortalidad"></div>
       </div>
 
       <div class="panel" id="panelCalendarioManejo" style="display:none;">
