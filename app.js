@@ -8153,6 +8153,7 @@ async function renderEmpresas(){
   }
   const hoy = hoyISO();
   cont.innerHTML = `
+    <div class="uso-espacio" id="usoEspacioResumen"><div class="sub">Calculando el espacio usado…</div></div>
     <div class="form-nueva-empresa">
       <input type="text" id="nuevaEmpresaNombre" maxlength="80" placeholder="Nombre de la nueva avícola">
       <button type="button" onclick="crearEmpresa()">+ Crear empresa</button>
@@ -8166,6 +8167,7 @@ async function renderEmpresas(){
           <span><b>${fmtNum(e.galpones, 0)}</b>${e.max_galpones != null ? ` / ${fmtNum(e.max_galpones, 0)}` : ''} galpón(es)</span>
           <span><b>${fmtNum(e.lotes_activos, 0)}</b> lote(s) activo(s)</span>
           <span><b>${fmtNum(e.usuarios, 0)}</b>${e.max_usuarios != null ? ` / ${fmtNum(e.max_usuarios, 0)}` : ''} usuario(s)</span>
+          <span id="usoEmp_${e.id}" class="uso-emp"></span>
         </div>
         <div class="limites-empresa" id="limitesEmpresa_${e.id}" style="display:none;">
           <div class="sub">Máximo permitido (vacío = sin límite):</div>
@@ -8185,6 +8187,68 @@ async function renderEmpresas(){
       </div>`;
     }).join('')}</div>
     <div class="sub" style="margin-top:12px;">Para preparar una empresa nueva: entra a ella, crea su primera granja en <b>Empresa y usuarios → Granjas</b> y agrega a su administrador en <b>Usuarios</b>. Desde ahí, su administrador crea a sus supervisores y galponeros. Una empresa suspendida no puede entrar a la app, pero sus datos se conservan.</div>`;
+  cargarUsoEspacio();
+}
+
+// ---------- Espacio usado por empresa (superadmin) ----------
+// Límite de la base de datos del plan gratuito de Supabase (cámbialo si subes de plan)
+var LIMITE_BD_MB = 500;
+
+function fmtTamano(bytes){
+  const mb = (bytes || 0) / 1048576;
+  if (mb >= 1024) return fmtNum(mb / 1024, 2) + ' GB';
+  if (mb >= 10) return fmtNum(mb, 0) + ' MB';
+  if (mb >= 0.1) return fmtNum(mb, 1) + ' MB';
+  return fmtNum((bytes || 0) / 1024, 0) + ' KB';
+}
+
+async function cargarUsoEspacio(){
+  const cont = document.getElementById('usoEspacioResumen');
+  if (!cont) return;
+  const { data, error } = await supabaseClient.rpc('uso_espacio_empresas');
+  if (error){
+    cont.innerHTML = funcionNoExiste(error)
+      ? '<div class="sub">Para ver el espacio usado por cada empresa, ejecuta en Supabase <b>sql/24_espacio_por_empresa.sql</b>.</div>'
+      : `<div class="sub">No se pudo calcular el espacio: ${esc(mensajeError(error))}</div>`;
+    return;
+  }
+  const d = data || {};
+  const total = Number(d.total) || 0;
+  const limite = LIMITE_BD_MB * 1048576;
+  const pct = Math.min(100, total / limite * 100);
+  const hoy = hoyISO();
+  const empresas = d.empresas || [];
+  const suma = empresas.reduce((a, e) => a + (Number(e.bytes) || 0), 0);
+  // Ritmo de crecimiento: lo que ocupa cada empresa dividido para los días que lleva registrando
+  let porDia = 0;
+  empresas.forEach(e => {
+    if (!e.primer_registro || !e.bytes) return;
+    porDia += Number(e.bytes) / Math.max(30, diasEntre(e.primer_registro, hoy) + 1);
+  });
+  let proyeccion = '';
+  if (porDia > 0){
+    const dias = Math.max(0, limite - total) / porDia;
+    const anios = dias / 365;
+    proyeccion = anios >= 50 ? 'Al ritmo actual, el espacio alcanza para <b>más de 50 años</b>.'
+      : anios >= 2 ? `Al ritmo actual, el espacio alcanza para unos <b>${fmtNum(anios, 0)} años</b> más.`
+      : `Al ritmo actual, el espacio alcanza para unos <b>${fmtNum(Math.max(0, dias / 30), 0)} meses</b> más.`;
+    proyeccion += ` <span class="sub">(crece unos ${fmtTamano(porDia * 30)} al mes)</span>`;
+  }
+  const nivel = pct >= 85 ? 'alto' : pct >= 60 ? 'medio' : 'bajo';
+  cont.innerHTML = `
+    <div class="cab"><b>💾 Espacio de la base de datos</b><span>${fmtTamano(total)} de ${fmtNum(LIMITE_BD_MB, 0)} MB · ${fmtNum(pct, pct < 10 ? 1 : 0)} %</span></div>
+    <div class="barra-uso ${nivel}"><div style="width:${Math.max(pct, 0.5)}%"></div></div>
+    <div class="sub">Datos de las empresas: ${fmtTamano(suma)} · catálogo común y sistema: ${fmtTamano(Math.max(0, total - suma))}</div>
+    ${proyeccion ? `<div style="margin-top:4px;">${proyeccion}</div>` : ''}
+    ${pct >= 60 ? `<div class="sub" style="color:#B42318; margin-top:4px;">${pct >= 85 ? 'Ya casi está lleno: conviene pasar a un plan de pago pronto.' : 'Pasó del 60 %: ve planificando el cambio a un plan de pago.'}</div>` : ''}`;
+  empresas.forEach(e => {
+    const el = document.getElementById('usoEmp_' + e.id);
+    if (!el) return;
+    const b = Number(e.bytes) || 0;
+    const kb = e.registros ? b / e.registros / 1024 : 0;
+    el.innerHTML = `💾 <b>${fmtTamano(b)}</b> de espacio${e.registros ? ` · ${fmtNum(e.registros, 0)} registros diarios` : ''}`;
+    el.title = e.registros ? `${fmtNum(e.registros, 0)} registros diarios · unos ${fmtNum(kb, 1)} KB por registro con todo lo que lleva` : 'Sin registros diarios todavía';
+  });
 }
 
 async function crearEmpresa(){

@@ -677,3 +677,13 @@ body.tarea-secciones #botonesAccionTactil{ display: none !important; }
 #tareaSecciones .secciones-tactil{ text-align: left; }
 #tactilNumAves{ white-space: nowrap; }
 @media (max-width: 480px){ .etiqueta-aves-repro{ display: none; } }
+
+/* ---------- Espacio usado (superadmin) ---------- */
+.uso-espacio{ background: var(--card, #fff); border: 1px solid var(--borde, #E6E1D8); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+.uso-espacio .cab{ display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.barra-uso{ height: 10px; border-radius: 6px; background: #EEE9E0; overflow: hidden; margin-bottom: 6px; }
+.barra-uso > div{ height: 100%; border-radius: 6px; background: #2E9E5B; transition: width .4s; }
+.barra-uso.medio > div{ background: #E8A317; }
+.barra-uso.alto > div{ background: #D92D20; }
+.tarjeta-empresa .uso-emp:empty{ display: none; }
+.tarjeta-empresa .uso-emp{ grid-column: 1 / -1; }
