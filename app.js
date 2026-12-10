@@ -742,6 +742,7 @@ function mostrarTab(id, el){
   if (id === 'inventario') cargarInventario();
   // Dentro de un lote, en el celular se oculta la barra superior (ahorra espacio)
   document.body.classList.toggle('en-lote', id === 'registros');
+  if (rolActual === 'galponero') actualizarSelectorGranja();
   // Fuera de un lote, el encabezado no muestra datos de lote
   if (id !== 'registros') { const info = document.getElementById('infoLote'); if (info) info.innerHTML = ''; }
   
@@ -862,7 +863,10 @@ function actualizarSelectorGranja(){
     return;
   }
   if (rolActual === 'galponero' || granjas.length <= 1){
-    cont.innerHTML = `<h2>${esc(granjaActual.nombre)}</h2>`;
+    // Galponero con galpones en varias granjas: en la lista dice "Mis galpones"; dentro del lote, la granja de ese lote
+    const variasGranjas = rolActual === 'galponero' && new Set(galpones.map(x => String(x.granjaId))).size > 1;
+    const enLote = document.body.classList.contains('en-lote');
+    cont.innerHTML = `<h2>${esc(variasGranjas && !enLote ? 'Mis galpones' : granjaActual.nombre)}</h2>`;
   } else {
     cont.innerHTML = `<div style="position:relative; display:inline-block;">
       <select id="selectorGranja" onchange="seleccionarGranja(this.value)"
@@ -899,7 +903,22 @@ function renderGridGalpones(){
     return;
   }
 
-  visibles.forEach(galpon => {
+  // Galponero con galpones en varias granjas: se agrupan con el nombre de cada granja
+  const idsGranjas = [...new Set(visibles.map(x => String(x.granjaId)))];
+  const agrupar = rolActual === 'galponero' && idsGranjas.length > 1;
+  const ordenGranja = id => { const i = granjas.findIndex(x => String(x.id) === id); return i < 0 ? 999 : i; };
+  const ordenados = agrupar ? visibles.slice().sort((a, b) => ordenGranja(String(a.granjaId)) - ordenGranja(String(b.granjaId))) : visibles;
+  let granjaPrevia = null;
+
+  ordenados.forEach(galpon => {
+    if (agrupar && String(galpon.granjaId) !== granjaPrevia){
+      granjaPrevia = String(galpon.granjaId);
+      const gr = granjas.find(x => String(x.id) === granjaPrevia);
+      const titulo = document.createElement('div');
+      titulo.className = 'titulo-grupo-granja';
+      titulo.textContent = gr ? gr.nombre : 'Granja';
+      grid.appendChild(titulo);
+    }
     const lote = loteVigente(galpon.id);
     const div = document.createElement('div');
     div.className = 'card-galpon';
@@ -1111,6 +1130,11 @@ async function seleccionarLote(id){
   if (g.finalizado){
     if (esStaff()) verDetalleLoteCerrado(id);
     return;
+  }
+  // El galponero puede tener galpones en varias granjas: la granja activa es la del lote que abre
+  if (rolActual === 'galponero' && galpon){
+    const granjaDelLote = granjas.find(x => String(x.id) === String(galpon.granjaId));
+    if (granjaDelLote && granjaDelLote !== granjaActual){ granjaActual = granjaDelLote; actualizarSelectorGranja(); }
   }
   // Traemos los datos reales de la nube antes de mostrar la pantalla
   await cargarRegistrosDelLote(id);

@@ -668,3 +668,7 @@ body.modo-galponero .acciones-tactil{
 .campos-limites{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
 .campos-limites label{ display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--texto-secundario); }
 .campos-limites input{ width: 100%; min-width: 0; padding: 8px; }
+/* Galponero con galpones en varias granjas: título de cada granja en la lista */
+.titulo-grupo-granja{ grid-column: 1 / -1; font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--azul-profundo); margin: 6px 0 -2px; padding-bottom: 6px; border-bottom: 1px solid var(--borde); }
+.titulo-grupo-granja:first-child{ margin-top: 0; }
