@@ -4543,6 +4543,26 @@ function disponibleEnBodega(bodegaId, productoId){
   return kg;
 }
 
+// Aves vivas de un lote hasta una fecha (incluida)
+function saldoAvesHasta(g, fecha){
+  let muertas = 0, salidas = 0, mh = 0, mm = 0;
+  Object.entries(registrosSimple[g.id] || {}).forEach(([k, e]) => {
+    if (fecha && k > fecha) return;
+    muertas += e.mort || 0; salidas += e.salida || 0; mh += e.mortH || 0; mm += e.mortM || 0;
+  });
+  const total = Math.max(0, (g.numInicial || 0) - muertas - salidas);
+  const r = { total, muertas, salidas, porSexo: false };
+  if ((g.numInicialH || 0) > 0 && (g.numInicialM || 0) > 0){
+    let h = Math.max(0, g.numInicialH - mh), m = Math.max(0, g.numInicialM - mm);
+    if (salidas > 0 && h + m > 0){   // las salidas no dicen el sexo: se reparten en proporción
+      const h2 = Math.round(total * h / (h + m));
+      m = total - h2; h = h2; r.aprox = true;
+    }
+    Object.assign(r, { porSexo: true, h, m });
+  }
+  return r;
+}
+
 function textoDisponible(p, kg){
   if (!p || p.categoria === 'alimento'){
     const kgSaco = p && num(p.kg_por_saco) > 0 ? num(p.kg_por_saco) : 40;
@@ -5511,17 +5531,18 @@ function actualizarFechaTactil() {
   document.getElementById('nombreGranjaTactil').textContent = granjaActual ? granjaActual.nombre : '';
   document.getElementById('tactilGalponNombre').textContent = galpon ? galpon.nombre : '';
   document.getElementById('tactilLoteNum').textContent = g.numero;
-  // Reproductoras: hembras y machos vivos; los demás, el número de aves inicial
+  // Saldo de aves vivas hasta el día que se está viendo (inicial − mortalidad − salidas).
+  // Con hembras y machos (reproductoras o engorde mixto) se muestran por separado.
   const lblAves = document.getElementById('tactilNumAvesLabel');
-  if (g.tipo === 'reproductora'){
-    let h = g.numInicialH || 0, m = g.numInicialM || 0;
-    Object.values(registrosSimple[g.id] || {}).forEach(e => { h -= e.mortH || 0; m -= e.mortM || 0; });
+  const saldo = saldoAvesHasta(g, fechaTactilActual);
+  if (saldo.porSexo){
     if (lblAves){ lblAves.textContent = 'Aves:'; lblAves.classList.add('etiqueta-aves-repro'); }
-    document.getElementById('tactilNumAves').textContent = `${Math.max(h, 0).toLocaleString('es')} H · ${Math.max(m, 0).toLocaleString('es')} M`;
+    document.getElementById('tactilNumAves').textContent = `${saldo.aprox ? '≈ ' : ''}${saldo.h.toLocaleString('es')} H · ${saldo.m.toLocaleString('es')} M`;
   } else {
-    if (lblAves){ lblAves.textContent = 'Nº aves:'; lblAves.classList.remove('etiqueta-aves-repro'); }
-    document.getElementById('tactilNumAves').textContent = g.numInicial.toLocaleString('es');
+    if (lblAves){ lblAves.textContent = 'Aves vivas:'; lblAves.classList.remove('etiqueta-aves-repro'); }
+    document.getElementById('tactilNumAves').textContent = saldo.total.toLocaleString('es');
   }
+  document.getElementById('tactilNumAves').title = `Iniciales: ${(g.numInicial || 0).toLocaleString('es')} · Mortalidad: ${saldo.muertas.toLocaleString('es')}${saldo.salidas ? ' · Salidas: ' + saldo.salidas.toLocaleString('es') : ''}`;
   document.getElementById('tactilRaza').textContent = g.raza;
   document.getElementById('tactilTipo').textContent = etiquetaTipo(g);
   
