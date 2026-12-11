@@ -819,6 +819,18 @@
         <!-- Contenedor dinámico para los botones de galpones (se llena solo si hay más de 1) -->
         <div class="tabs-tactil" id="tabsGalponesTactil" style="margin-top: 10px;"></div>
 
+        <!-- Barra compacta: aparece fija arriba al bajar, con lo esencial del lote y las pestañas -->
+        <div id="barraCompactaTactil" class="barra-compacta-tactil" aria-hidden="true">
+          <div class="bct-fila1"><b id="bctLote">—</b><b id="bctAves" class="bct-aves">—</b></div>
+          <div class="bct-fila2">
+            <button type="button" onclick="cambiarDiaTactil(-1)" aria-label="Día anterior">◀</button>
+            <span id="bctFecha">—</span>
+            <button type="button" onclick="cambiarDiaTactil(1)" aria-label="Día siguiente">▶</button>
+            <span class="bct-raza" id="bctRaza"></span>
+          </div>
+          <div id="bctTabs"></div>
+        </div>
+        <div id="anclaTabsTactil"></div>
         <!-- Pestañas de Tareas (Se generan dinámicamente con JS) -->
         <div class="tabs-tactil sub-tabs" id="tabsTareasTactil"></div>
 

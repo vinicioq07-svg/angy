@@ -5545,6 +5545,7 @@ function actualizarFechaTactil() {
   document.getElementById('tactilNumAves').title = `Iniciales: ${(g.numInicial || 0).toLocaleString('es')} · Mortalidad: ${saldo.muertas.toLocaleString('es')}${saldo.salidas ? ' · Salidas: ' + saldo.salidas.toLocaleString('es') : ''}`;
   document.getElementById('tactilRaza').textContent = g.raza;
   document.getElementById('tactilTipo').textContent = etiquetaTipo(g);
+  actualizarBarraCompactaTactil(g, galpon, saldo);
   
   // Datos existentes de este día
   const entradas = registrosSimple[g.id] || {};
@@ -9508,4 +9509,57 @@ function renderGuiasPropias(){
 function verGuiaPropia(nombre){
   mostrarSeccionConfig('produccion');
   toggleFormNuevaRaza(nombre);
+}
+
+
+// ============================================================
+//  BARRA COMPACTA DEL GALPONERO
+//  Al bajar en el registro, lo esencial del lote y las pestañas quedan fijos arriba.
+// ============================================================
+var _bct = { listo: false, activa: false, raf: null };
+
+function actualizarBarraCompactaTactil(g, galpon, saldo){
+  const fijar = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+  fijar('bctLote', `${galpon ? galpon.nombre : 'Galpón'} · Lote ${g.numero}`);
+  fijar('bctAves', saldo.porSexo ? `${saldo.aprox ? '≈ ' : ''}${saldo.h.toLocaleString('es')} H · ${saldo.m.toLocaleString('es')} M` : `${saldo.total.toLocaleString('es')} aves`);
+  const f = new Date(fechaTactilActual + 'T00:00:00');
+  const corta = f.toLocaleDateString('es-EC', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\.$/, '').replace(/\./g, '');
+  fijar('bctFecha', corta.charAt(0).toUpperCase() + corta.slice(1));
+  fijar('bctRaza', g.raza ? '· ' + g.raza : '');
+  if (!_bct.listo){
+    _bct.listo = true;
+    const revisar = () => { if (!_bct.raf) _bct.raf = requestAnimationFrame(() => { _bct.raf = null; revisarBarraCompactaTactil(); }); };
+    document.addEventListener('scroll', revisar, true);
+    window.addEventListener('resize', revisar);
+  }
+  revisarBarraCompactaTactil();
+}
+
+function revisarBarraCompactaTactil(){
+  const vista = document.getElementById('vistaGalponeroTactil');
+  const barra = document.getElementById('barraCompactaTactil');
+  const ancla = document.getElementById('anclaTabsTactil');
+  const tabs = document.getElementById('tabsTareasTactil');
+  if (!vista || !barra || !ancla || !tabs) return;
+  const visible = vista.offsetParent !== null && vista.style.display !== 'none';
+  const debe = visible && ancla.getBoundingClientRect().top < 8;
+  if (debe){
+    const r = vista.getBoundingClientRect();
+    barra.style.left = r.left + 'px';
+    barra.style.width = r.width + 'px';
+  }
+  if (debe === _bct.activa) return;
+  _bct.activa = debe;
+  if (debe){
+    // Las pestañas pasan a la barra; un hueco del mismo alto evita que el contenido salte
+    ancla.style.height = tabs.offsetHeight + 'px';
+    document.getElementById('bctTabs').appendChild(tabs);
+    vista.classList.add('compacta');
+    barra.setAttribute('aria-hidden', 'false');
+  } else {
+    ancla.style.height = '0px';
+    ancla.after(tabs);
+    vista.classList.remove('compacta');
+    barra.setAttribute('aria-hidden', 'true');
+  }
 }
