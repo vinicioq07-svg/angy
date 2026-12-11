@@ -785,6 +785,7 @@
           <button data-pestana="economia" class="btn-secundario" onclick="mostrarPestanaLote('economia')">💲 Economía</button>
           <button data-pestana="incubacion" class="btn-secundario" id="btnPestanaIncubacion" onclick="mostrarPestanaLote('incubacion')">🥚 Incubación</button>
           <button data-pestana="secciones" class="btn-secundario" id="btnPestanaSecciones" style="display:none;" onclick="mostrarPestanaLote('secciones')">⚖️ Secciones</button>
+          <button data-pestana="recepcion" class="btn-secundario" onclick="mostrarPestanaLote('recepcion')">🐣 Recepción</button>
         </div>
       </div>
 
@@ -1046,6 +1047,14 @@
         <div id="incubacionKpis" class="kpis"></div>
         <div id="incubacionForm"></div>
         <div id="incubacionLista"></div>
+      </div>
+      </div>
+
+      <div class="pestana-lote" data-pestana="recepcion" style="display:none;">
+      <div class="panel" id="panelRecepcion">
+        <h3>Recepción del lote</h3>
+        <div class="sub">Cómo llegó el pollito: procedencia, conteo, peso, temperatura y calidad. Es lo que más pesa en la primera semana.</div>
+        <div id="contenidoRecepcion"><div class="sub">Cargando…</div></div>
       </div>
       </div>
 

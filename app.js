@@ -3488,6 +3488,9 @@ function copilotoLote(g, hist){
   // 6b. Control de la mortalidad (solo administrador y supervisor)
   if (esStaff()) mensajesControlMortalidad(g).forEach(m => add(m.nivel, m.texto));
 
+  // 6b2. Recepción del pollito y primera semana
+  mensajesRecepcion(g).forEach(m => add(m.nivel, m.texto));
+
   // 6c. Tendencia de la granja: los últimos lotes frente a los mejores (guía propia)
   if (esStaff()){ const t = tendenciaGuiaPropia(g); if (t) add('atencion', t); }
 
@@ -3636,7 +3639,7 @@ async function renderCopilotoLote(){
       : '';
   };
   pintar(null);                       // primero con lo que ya hay
-  const [hist] = await Promise.all([cargarHistoricoGalpon(g), cargarControlMortalidad(g)]);
+  const [hist] = await Promise.all([cargarHistoricoGalpon(g), cargarControlMortalidad(g), cargarRecepcion(g)]);
   pintar(hist);                       // luego con la comparación del galpón y las verificaciones
   renderControlMortalidad();
 }
@@ -3657,7 +3660,7 @@ function renderParaHoyGalponero(){
         <button type="button" class="btn-secundario" style="padding:6px 12px; min-height:auto; font-size:13px;" onclick="activarAvisos()">Activar</button>
         <button type="button" class="cerrar-recordatorio" aria-label="Ocultar por hoy" onclick="ocultarRecordatorioAvisos()">✕</button>
       </div>` : '';
-  cont.innerHTML = recordatorio + htmlAyerYSugerido(g, true) + (agenda.length
+  cont.innerHTML = recordatorio + htmlTarjetaRecepcionGalponero(g) + htmlAyerYSugerido(g, true) + (agenda.length
     ? `<div class="rol-nota" style="margin:0 0 12px; background:var(--amarillo-suave); border-color:var(--amarillo);">
         <b>📋 Para hoy</b>${agenda.map(a => `<div style="margin-top:4px;">• <b>${esc(a.cuando)}:</b> ${esc(a.texto)}</div>`).join('')}
       </div>`
@@ -7619,6 +7622,7 @@ function mostrarPestanaLote(pestana){
   const btnSec = document.getElementById('btnPestanaSecciones');
   if (btnSec) btnSec.style.display = loteUsaSecciones(loteActual) ? '' : 'none';
   if (pestana === 'secciones') setTimeout(() => loteActual && dibujarGraficaSecciones(loteActual), 0);
+  if (pestana === 'recepcion' && loteActual) abrirPestanaRecepcion(loteActual);
   envolturas.forEach(x => { x.style.display = x.dataset.pestana === pestana ? 'block' : 'none'; });
   document.querySelectorAll('#selectorLote button').forEach(b => b.classList.toggle('btn-secundario', b.dataset.pestana !== pestana));
   mostrarBotonActivo('selectorLote');
@@ -8472,7 +8476,7 @@ const TABLAS_RESPALDO = [
   ['ventas_lote', 'Ventas'], ['liquidaciones', 'Liquidaciones'], ['incubaciones', 'Incubaciones'], ['secciones_lote', 'Secciones'],
   ['pesajes_seccion', 'Pesajes por sección'], ['traspasos_seccion', 'Traspasos entre secciones'], ['usuarios', 'Usuarios'],
   ['usuario_galpones', 'Usuarios por galpón'], ['usuario_granjas', 'Usuarios por granja'], ['config_avisos', 'Config. de avisos'],
-  ['verificaciones_mortalidad', 'Verificaciones de mortalidad'], ['fotos_mortalidad', 'Fotos de mortalidad (lista)'],
+  ['recepciones_lote', 'Recepción de lotes'], ['verificaciones_mortalidad', 'Verificaciones de mortalidad'], ['fotos_mortalidad', 'Fotos de mortalidad (lista)'],
   ['bitacora', 'Bitácora']
 ];
 const ORDEN_RESPALDO = { existencias: 'bodega_id', config_avisos: 'tipo' };
@@ -9641,4 +9645,319 @@ function revisarBarraCompactaTactil(){
     vista.classList.remove('compacta');
     barra.setAttribute('aria-hidden', 'true');
   }
+}
+
+
+// ============================================================
+//  RECEPCIÓN DEL POLLITO BB
+//  Ficha de llegada del lote, evaluación con referencias comunes de la
+//  industria y comparación de procedencias con la mortalidad de la 1.ª semana.
+// ============================================================
+var _recep = { disponible: true, porLote: {}, cargando: {} };
+var CALIDAD_RECEPCION = [
+  ['ombligo', 'Ombligo', 'Bien cicatrizado y seco'],
+  ['hidratacion', 'Hidratación', 'Patas y tarsos lisos, no secos ni arrugados'],
+  ['actividad', 'Actividad', 'Alertas, se paran rápido al voltearlas'],
+  ['plumon', 'Plumón', 'Seco, limpio y esponjoso'],
+  ['patas', 'Patas y pico', 'Sin deformidades ni lesiones']
+];
+// Referencias comunes (varían según la raza y la edad de las reproductoras)
+var REF_RECEPCION = { pesoMin: 36, cloacaMin: 39.4, cloacaMax: 40.5, bucheMin: 95, perdidasMax: 0.5, mort1Max: 1, reproJoven: 30 };
+
+async function cargarRecepcion(g, forzar){
+  if (!g || !_recep.disponible || !supabaseClient) return null;
+  if (!forzar && Object.prototype.hasOwnProperty.call(_recep.porLote, g.id)) return _recep.porLote[g.id];
+  if (_recep.cargando[g.id]) return _recep.cargando[g.id];
+  _recep.cargando[g.id] = (async () => {
+    const { data, error } = await supabaseClient.from('recepciones_lote').select('*').eq('lote_id', g.id).maybeSingle();
+    delete _recep.cargando[g.id];
+    if (error){
+      if (/does not exist|schema cache|Could not find|relation/i.test(error.message || '')) _recep.disponible = false;
+      return null;
+    }
+    _recep.porLote[g.id] = data || null;
+    return data || null;
+  })();
+  return _recep.cargando[g.id];
+}
+
+function resumenRecepcion(r){
+  if (!r) return null;
+  const fact = num(r.aves_facturadas), perdidas = num(r.muertas_caja) + num(r.descartes);
+  return {
+    vivasAptas: fact ? fact - perdidas : null,
+    pctPerdidas: fact ? 100 * perdidas / fact : null,
+    buche: r.buche_revisadas ? 100 * num(r.buche_llenas) / num(r.buche_revisadas) : null
+  };
+}
+
+// Mortalidad de los primeros 7 días (%) con los registros cargados
+function mortalidadPrimeraSemana(g, entradas){
+  const ini = g.numInicial || 0;
+  const dias = diasDeVida(g, entradas || registrosSimple[g.id] || {});
+  if (!ini || !dias.length) return null;
+  const primeros = dias.filter(d => d.dia - edadIngresoDias(g) <= 7);
+  const llego7 = dias[dias.length - 1].dia - edadIngresoDias(g) >= 7;
+  return { pct: 100 * primeros.reduce((s, d) => s + (d.mort || 0), 0) / ini, completa: llego7 };
+}
+
+// Señales de la recepción: cada una con su referencia
+function evaluarRecepcion(r){
+  const res = resumenRecepcion(r), out = [];
+  if (!r) return out;
+  if (r.peso_promedio_g != null && num(r.peso_promedio_g) < REF_RECEPCION.pesoMin)
+    out.push(`Peso de llegada bajo: ${fmtNum(r.peso_promedio_g, 1)} g (referencia ${REF_RECEPCION.pesoMin} g o más)${r.edad_reproductoras_sem && r.edad_reproductoras_sem < REF_RECEPCION.reproJoven ? ', de reproductoras jóvenes' : ''}. Necesitan más calor y alimento a la mano los primeros días.`);
+  if (r.temp_cloacal_c != null && (num(r.temp_cloacal_c) < REF_RECEPCION.cloacaMin || num(r.temp_cloacal_c) > REF_RECEPCION.cloacaMax))
+    out.push(`Temperatura cloacal de ${fmtNum(r.temp_cloacal_c, 1)} °C (lo normal es ${fmtNum(REF_RECEPCION.cloacaMin, 1)} a ${fmtNum(REF_RECEPCION.cloacaMax, 1)} °C): ${num(r.temp_cloacal_c) < REF_RECEPCION.cloacaMin ? 'pollito frío, sube la temperatura de la cama y del ambiente' : 'pollito con calor, revisa ventilación y criadoras'}.`);
+  if (res.pctPerdidas != null && res.pctPerdidas > REF_RECEPCION.perdidasMax)
+    out.push(`Llegaron ${fmtNum(num(r.muertas_caja) + num(r.descartes), 0)} aves muertas o de descarte (${fmtNum(res.pctPerdidas, 2)} %, referencia hasta ${fmtNum(REF_RECEPCION.perdidasMax, 1)} %). Conviene reclamarlo a la procedencia con la guía de remisión.`);
+  if (res.buche != null && res.buche < REF_RECEPCION.bucheMin)
+    out.push(`Solo ${fmtNum(res.buche, 0)} % de buches llenos a las 24 h (meta ${REF_RECEPCION.bucheMin} % o más): revisa que lleguen al agua y al alimento, la altura de bebederos y la temperatura.`);
+  const malos = CALIDAD_RECEPCION.filter(([k]) => (r.calidad || {})[k] === 'malo').map(([, t]) => t.toLowerCase());
+  if (malos.length) out.push(`Calidad de llegada mala en: ${malos.join(', ')}.`);
+  if (r.horas_transporte != null && num(r.horas_transporte) > 8)
+    out.push(`El viaje duró ${fmtNum(r.horas_transporte, 1)} horas: vigila deshidratación los primeros días.`);
+  return out;
+}
+
+function mensajesRecepcion(g){
+  const msgs = [];
+  if (!_recep.disponible || !g || !esFechaCalculable(g.fechaIngreso)) return msgs;
+  const diaLote = diaDeVida(g, hoyISO()) - edadIngresoDias(g);
+  if (diaLote > 21 || !Object.prototype.hasOwnProperty.call(_recep.porLote, g.id)) return msgs;
+  const r = _recep.porLote[g.id];
+  if (!r){
+    if (diaLote <= 10) msgs.push({ nivel: 'atencion', texto: 'Falta la ficha de recepción del lote (procedencia, peso de llegada, temperatura, calidad). Llénala en la pestaña 🐣 Recepción: ayuda a explicar la primera semana y a comparar proveedores.' });
+    return msgs;
+  }
+  evaluarRecepcion(r).forEach(t => msgs.push({ nivel: 'atencion', texto: 'Recepción: ' + t }));
+  const m1 = mortalidadPrimeraSemana(g);
+  if (m1 && m1.completa){
+    msgs.push(m1.pct > REF_RECEPCION.mort1Max
+      ? { nivel: 'alerta', texto: `Mortalidad de la primera semana: ${fmtNum(m1.pct, 2)} % (referencia menos de ${REF_RECEPCION.mort1Max} %)${r.procedencia ? ', pollito de ' + r.procedencia : ''}. Revisa la ficha de recepción para reclamar o para el próximo pedido.` }
+      : { nivel: 'ok', texto: `Primera semana cerrada con ${fmtNum(m1.pct, 2)} % de mortalidad: buena recepción.` });
+  }
+  return msgs;
+}
+
+// ---------- Tarjeta para el galponero (primeros días del lote) ----------
+function htmlTarjetaRecepcionGalponero(g){
+  if (!_recep.disponible || !g || !esFechaCalculable(g.fechaIngreso)) return '';
+  const diaLote = diaDeVida(g, hoyISO()) - edadIngresoDias(g);
+  if (diaLote > 3 || diaLote < 1) return '';
+  if (!Object.prototype.hasOwnProperty.call(_recep.porLote, g.id)){
+    cargarRecepcion(g).then(() => { if (loteActual === g) renderParaHoyGalponero(); });
+    return '';
+  }
+  const r = _recep.porLote[g.id];
+  const faltaBuche = r && r.buche_revisadas == null;
+  if (r && !faltaBuche) return '';
+  return `<div class="rol-nota tarjeta-recepcion" style="margin:0 0 12px; text-align:left;">
+    <b>🐣 ${r ? 'Falta la prueba de buche (24 horas)' : 'Recepción del pollito'}</b>
+    <div style="margin:4px 0 8px;">${r ? 'Palpa el buche de 50 a 100 pollitos y anota cuántos lo tienen lleno y blando.' : 'Anota cómo llegó el lote: conteo, peso, temperatura y calidad.'}</div>
+    <button type="button" onclick="abrirFormRecepcion(${JSON.stringify(g.id)})">${r ? 'Anotar prueba de buche' : 'Llenar ficha de recepción'}</button>
+  </div>`;
+}
+
+// ---------- Pestaña del lote (administrador y supervisor) ----------
+async function abrirPestanaRecepcion(g){
+  const cont = document.getElementById('contenidoRecepcion');
+  if (!cont) return;
+  cont.innerHTML = '<div class="sub">Cargando…</div>';
+  const r = await cargarRecepcion(g, true);
+  if (loteActual !== g) return;
+  if (!_recep.disponible){
+    cont.innerHTML = '<div class="sub">Para usar la ficha de recepción, ejecuta en Supabase <b>sql/29_recepcion_pollito.sql</b>.</div>';
+    return;
+  }
+  const idJs = JSON.stringify(g.id);
+  if (!r){
+    cont.innerHTML = `<div class="rol-nota" style="text-align:left;">Este lote todavía no tiene ficha de recepción.
+      <div style="margin-top:8px;"><button type="button" onclick="abrirFormRecepcion(${idJs})">🐣 Llenar ficha de recepción</button></div></div>
+      <div id="comparaProcedencias" style="margin-top:14px;"></div>`;
+    renderComparacionProcedencias(g);
+    return;
+  }
+  const res = resumenRecepcion(r);
+  const ev = evaluarRecepcion(r);
+  const m1 = mortalidadPrimeraSemana(g);
+  const dato = (etq, val, mal) => `<div class="dato-recepcion ${mal ? 'mal' : ''}"><span>${etq}</span><b>${val}</b></div>`;
+  const calidad = CALIDAD_RECEPCION.map(([k, t]) => {
+    const v = (r.calidad || {})[k];
+    return `<span class="chip-calidad ${v || 'sin'}">${t}: ${v ? v.charAt(0).toUpperCase() + v.slice(1) : '—'}</span>`;
+  }).join('');
+  cont.innerHTML = `
+    <div class="grid-recepcion">
+      ${dato('Procedencia', esc(r.procedencia || '—'))}
+      ${dato('Llegada', r.fecha_llegada ? `${fechaCorta(r.fecha_llegada)}${r.hora_llegada ? ' · ' + String(r.hora_llegada).slice(0, 5) : ''}` : '—')}
+      ${dato('Reproductoras', r.edad_reproductoras_sem ? `${r.edad_reproductoras_sem} semanas${r.lote_reproductoras ? ' · lote ' + esc(r.lote_reproductoras) : ''}` : esc(r.lote_reproductoras || '—'), r.edad_reproductoras_sem && r.edad_reproductoras_sem < REF_RECEPCION.reproJoven)}
+      ${dato('Transporte', r.horas_transporte != null ? fmtNum(r.horas_transporte, 1) + ' h' : '—', num(r.horas_transporte) > 8)}
+      ${dato('Facturadas', r.aves_facturadas != null ? fmtNum(r.aves_facturadas, 0) : '—')}
+      ${dato('Muertas en caja / descartes', `${fmtNum(num(r.muertas_caja), 0)} / ${fmtNum(num(r.descartes), 0)}${res.pctPerdidas != null ? ` (${fmtNum(res.pctPerdidas, 2)} %)` : ''}`, res.pctPerdidas > REF_RECEPCION.perdidasMax)}
+      ${dato('Peso de llegada', r.peso_promedio_g != null ? `${fmtNum(r.peso_promedio_g, 1)} g${r.aves_pesadas ? ` (${r.aves_pesadas} aves)` : ''}` : '—', r.peso_promedio_g != null && num(r.peso_promedio_g) < REF_RECEPCION.pesoMin)}
+      ${dato('Temp. cloacal / galpón', `${r.temp_cloacal_c != null ? fmtNum(r.temp_cloacal_c, 1) + ' °C' : '—'} / ${r.temp_galpon_c != null ? fmtNum(r.temp_galpon_c, 1) + ' °C' : '—'}`, r.temp_cloacal_c != null && (num(r.temp_cloacal_c) < REF_RECEPCION.cloacaMin || num(r.temp_cloacal_c) > REF_RECEPCION.cloacaMax))}
+      ${dato('Buche lleno a las 24 h', res.buche != null ? `${fmtNum(res.buche, 0)} % (${r.buche_llenas} de ${r.buche_revisadas})` : 'Pendiente', res.buche != null && res.buche < REF_RECEPCION.bucheMin)}
+      ${dato('Mortalidad 1.ª semana', m1 ? `${fmtNum(m1.pct, 2)} %${m1.completa ? '' : ' (en curso)'}` : '—', m1 && m1.pct > REF_RECEPCION.mort1Max)}
+    </div>
+    <div class="fila-chips-calidad">${calidad}</div>
+    ${r.vacunas_incubadora ? `<div class="sub" style="margin-top:8px;">Vacunas de incubadora: ${esc(r.vacunas_incubadora)}</div>` : ''}
+    ${r.nota ? `<div class="sub" style="margin-top:4px;">Nota: ${esc(r.nota)}</div>` : ''}
+    ${ev.length ? `<div class="rol-nota" style="margin-top:12px; text-align:left; background:var(--amarillo-suave); border-color:var(--amarillo);">${ev.map(t => `<div>• ${esc(t)}</div>`).join('')}</div>`
+      : '<div class="sub" style="margin-top:12px; color:var(--verde);">✔ La recepción está dentro de las referencias.</div>'}
+    ${r.registrado_por ? `<div class="sub" style="margin-top:8px;">Registrada por ${esc(r.registrado_por)}${r.actualizado_por ? ` · última corrección: ${esc(r.actualizado_por)}` : ''}</div>` : ''}
+    <div style="margin-top:10px;"><button type="button" class="btn-secundario" onclick="abrirFormRecepcion(${idJs})">✏️ Corregir o completar</button></div>
+    <div id="comparaProcedencias" style="margin-top:16px;"></div>`;
+  renderComparacionProcedencias(g);
+}
+
+// Lotes de la empresa agrupados por procedencia: peso de llegada, pérdidas y mortalidad de la 1.ª semana
+async function renderComparacionProcedencias(g){
+  const cont = document.getElementById('comparaProcedencias');
+  if (!cont) return;
+  const { data: recs, error } = await supabaseClient.from('recepciones_lote').select('lote_id, procedencia, peso_promedio_g, aves_facturadas, muertas_caja, descartes, edad_reproductoras_sem');
+  if (error || !recs || recs.length < 2){ cont.innerHTML = recs && recs.length < 2 ? '<div class="sub">Cuando tengas fichas de varios lotes, aquí se comparan las procedencias.</div>' : ''; return; }
+  const ids = recs.map(r => r.lote_id);
+  const { data: regs } = await supabaseClient.from('registros_diarios').select('lote_id, fecha, mortalidad_h, mortalidad_m, salida_venta, solo_ventas').in('lote_id', ids);
+  const porLote = {};
+  (regs || []).forEach(x => { (porLote[x.lote_id] = porLote[x.lote_id] || {})[x.fecha] = { mort: (x.mortalidad_h || 0) + (x.mortalidad_m || 0), salida: x.salida_venta || 0, soloVentas: x.solo_ventas }; });
+  const grupos = {};
+  recs.forEach(r => {
+    const l = lotes.find(x => String(x.id) === String(r.lote_id));
+    if (!l) return;
+    const clave = (r.procedencia || 'Sin procedencia').trim();
+    const gr = grupos[clave] = grupos[clave] || { lotes: 0, peso: [], perd: [], m1: [] };
+    gr.lotes++;
+    if (r.peso_promedio_g != null) gr.peso.push(num(r.peso_promedio_g));
+    const res = resumenRecepcion(r);
+    if (res.pctPerdidas != null) gr.perd.push(res.pctPerdidas);
+    const m1 = mortalidadPrimeraSemana(l, porLote[r.lote_id] || {});
+    if (m1 && m1.completa) gr.m1.push(m1.pct);
+  });
+  const filas = Object.entries(grupos).sort((a, b) => (promedio(a[1].m1) ?? 99) - (promedio(b[1].m1) ?? 99));
+  const f = (v, d, suf) => v == null ? '—' : fmtNum(v, d) + (suf || '');
+  cont.innerHTML = `<div class="seccion-titulo">Procedencias comparadas</div>
+    <div class="tabla-scroll"><table>
+      <tr><th>Procedencia</th><th>Lotes</th><th>Peso de llegada</th><th>Muertas y descartes</th><th>Mortalidad 1.ª semana</th></tr>
+      ${filas.map(([n, x]) => `<tr><td>${esc(n)}</td><td>${x.lotes}</td><td>${f(promedio(x.peso), 1, ' g')}</td><td>${f(promedio(x.perd), 2, ' %')}</td>
+        <td style="${promedio(x.m1) > REF_RECEPCION.mort1Max ? 'color:var(--rojo); font-weight:600;' : ''}">${f(promedio(x.m1), 2, ' %')}${x.m1.length < x.lotes ? ` <span class="sub">(${x.m1.length} con semana completa)</span>` : ''}</td></tr>`).join('')}
+    </table></div>`;
+}
+
+// ---------- Formulario ----------
+function abrirFormRecepcion(loteId){
+  const g = lotes.find(l => String(l.id) === String(loteId));
+  if (!g) return;
+  const r = _recep.porLote[g.id] || {};
+  const v = (x, d) => x == null ? (d == null ? '' : d) : esc(String(x));
+  const procedencias = [...new Set(Object.values(_recep.porLote).filter(Boolean).map(x => x.procedencia).filter(Boolean))];
+  const cal = r.calidad || {};
+  document.getElementById('modalTitulo').textContent = `🐣 Recepción · ${(galponDeLote(g) || {}).nombre || ''} lote ${g.numero}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="form-recepcion">
+      <div class="seccion-titulo">Llegada</div>
+      <div class="fila-campos">
+        <div class="campo"><label>Fecha</label><input type="date" id="rcFecha" value="${v(r.fecha_llegada, esFechaCalculable(g.fechaIngreso) ? g.fechaIngreso : hoyISO())}" max="${hoyISO()}"></div>
+        <div class="campo"><label>Hora</label><input type="time" id="rcHora" value="${v(r.hora_llegada ? String(r.hora_llegada).slice(0, 5) : null)}"></div>
+        <div class="campo"><label>Horas de viaje</label><input type="number" id="rcViaje" step="0.5" min="0" inputmode="decimal" value="${v(r.horas_transporte)}" placeholder="Ej: 3"></div>
+      </div>
+      <div class="fila-campos">
+        <div class="campo" style="flex:2;"><label>Procedencia (incubadora o proveedor)</label><input type="text" id="rcProcedencia" list="rcListaProcedencias" maxlength="120" value="${v(r.procedencia)}" placeholder="Ej: Incubadora Anhalzer">
+          <datalist id="rcListaProcedencias">${procedencias.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+        <div class="campo"><label>Edad de reproductoras (sem)</label><input type="number" id="rcEdadRepro" min="18" max="80" inputmode="numeric" value="${v(r.edad_reproductoras_sem)}" placeholder="Ej: 38"></div>
+        <div class="campo"><label>Lote de reproductoras</label><input type="text" id="rcLoteRepro" maxlength="60" value="${v(r.lote_reproductoras)}" placeholder="Opcional"></div>
+      </div>
+      <div class="seccion-titulo">Conteo al recibir</div>
+      <div class="fila-campos">
+        <div class="campo"><label>Aves facturadas</label><input type="number" id="rcFacturadas" min="0" inputmode="numeric" value="${v(r.aves_facturadas, g.numInicial || '')}" oninput="actualizarResumenFormRecepcion()"></div>
+        <div class="campo"><label>Muertas en caja</label><input type="number" id="rcMuertas" min="0" inputmode="numeric" value="${v(r.muertas_caja, 0)}" oninput="actualizarResumenFormRecepcion()"></div>
+        <div class="campo"><label>Descartes (débiles, cojos, ombligo)</label><input type="number" id="rcDescartes" min="0" inputmode="numeric" value="${v(r.descartes, 0)}" oninput="actualizarResumenFormRecepcion()"></div>
+      </div>
+      <div class="sub" id="rcResumenConteo"></div>
+      <div class="seccion-titulo">Peso y temperatura</div>
+      <div class="fila-campos">
+        <div class="campo"><label>Aves pesadas</label><input type="number" id="rcPesadas" min="0" inputmode="numeric" value="${v(r.aves_pesadas)}" placeholder="Ej: 100"></div>
+        <div class="campo"><label>Peso promedio (g)</label><input type="number" id="rcPeso" step="0.1" min="20" max="80" inputmode="decimal" value="${v(r.peso_promedio_g)}" placeholder="Ej: 40"></div>
+        <div class="campo"><label>Temp. cloacal (°C)</label><input type="number" id="rcCloaca" step="0.1" min="35" max="43" inputmode="decimal" value="${v(r.temp_cloacal_c)}" placeholder="39,4 a 40,5"></div>
+        <div class="campo"><label>Temp. del galpón (°C)</label><input type="number" id="rcTempGalpon" step="0.1" min="10" max="45" inputmode="decimal" value="${v(r.temp_galpon_c)}" placeholder="Ej: 32"></div>
+      </div>
+      <div class="seccion-titulo">Calidad del pollito</div>
+      <div class="lista-calidad">${CALIDAD_RECEPCION.map(([k, t, ayuda]) => `
+        <div class="fila-calidad"><div><b>${t}</b><div class="sub" style="margin:0;">${ayuda}</div></div>
+          <div class="segmentado" data-calidad="${k}">${['bueno', 'regular', 'malo'].map(o => `<button type="button" class="${cal[k] === o ? 'activo ' + o : ''}" onclick="elegirCalidadRecepcion(this, '${o}')">${o.charAt(0).toUpperCase() + o.slice(1)}</button>`).join('')}</div></div>`).join('')}
+      </div>
+      <div class="seccion-titulo">Prueba de buche (a las 24 horas)</div>
+      <div class="fila-campos">
+        <div class="campo"><label>Pollitos revisados</label><input type="number" id="rcBucheRev" min="0" inputmode="numeric" value="${v(r.buche_revisadas)}" placeholder="Ej: 100" oninput="actualizarResumenFormRecepcion()"></div>
+        <div class="campo"><label>Con buche lleno y blando</label><input type="number" id="rcBucheLlenas" min="0" inputmode="numeric" value="${v(r.buche_llenas)}" oninput="actualizarResumenFormRecepcion()"></div>
+      </div>
+      <div class="sub" id="rcResumenBuche"></div>
+      <div class="seccion-titulo">Otros</div>
+      <div class="campo"><label>Vacunas aplicadas en la incubadora</label><input type="text" id="rcVacunas" maxlength="200" value="${v(r.vacunas_incubadora)}" placeholder="Ej: Marek, Newcastle + Bronquitis spray"></div>
+      <div class="campo"><label>Nota</label><textarea id="rcNota" maxlength="500" rows="2" placeholder="Cajas mojadas, retraso del camión, observaciones…">${v(r.nota)}</textarea></div>
+      <div class="botones-fila" style="justify-content:flex-end; margin-top:10px;">
+        <button type="button" class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+        <button type="button" id="rcGuardar" onclick="guardarRecepcion(${JSON.stringify(g.id)})">Guardar ficha</button>
+      </div>
+    </div>`;
+  document.getElementById('modalEdicion').classList.add('active');
+  actualizarResumenFormRecepcion();
+}
+
+function elegirCalidadRecepcion(btn, valor){
+  const grupo = btn.parentElement;
+  const yaEstaba = btn.classList.contains('activo');
+  grupo.querySelectorAll('button').forEach(b => b.className = '');
+  if (!yaEstaba) btn.className = 'activo ' + valor;
+}
+
+function actualizarResumenFormRecepcion(){
+  const n = id => { const x = parseFloat((document.getElementById(id) || {}).value); return isNaN(x) ? null : x; };
+  const fact = n('rcFacturadas'), perd = (n('rcMuertas') || 0) + (n('rcDescartes') || 0);
+  const c = document.getElementById('rcResumenConteo');
+  if (c) c.innerHTML = fact ? `Aves vivas aptas: <b>${fmtNum(fact - perd, 0)}</b> · pérdidas ${fmtNum(100 * perd / fact, 2)} %${100 * perd / fact > REF_RECEPCION.perdidasMax ? ' <b style="color:var(--rojo);">(alto: conviene reclamar)</b>' : ''}` : '';
+  const rev = n('rcBucheRev'), ll = n('rcBucheLlenas');
+  const b = document.getElementById('rcResumenBuche');
+  if (b) b.innerHTML = rev ? `Buche lleno: <b>${fmtNum(100 * (ll || 0) / rev, 0)} %</b> (meta ${REF_RECEPCION.bucheMin} % o más)` : 'Palpa el buche de 50 a 100 pollitos repartidos por el galpón; puedes llenarlo mañana.';
+}
+
+async function guardarRecepcion(loteId){
+  const g = lotes.find(l => String(l.id) === String(loteId));
+  if (!g) return;
+  const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const numero = (id, entero) => { const t = val(id); if (t === '') return null; const x = entero ? parseInt(t) : parseFloat(t.replace(',', '.')); return isNaN(x) ? null : x; };
+  const calidad = {};
+  document.querySelectorAll('.segmentado[data-calidad]').forEach(s => {
+    const a = s.querySelector('button.activo');
+    if (a) calidad[s.dataset.calidad] = a.classList.contains('bueno') ? 'bueno' : a.classList.contains('regular') ? 'regular' : 'malo';
+  });
+  const fila = {
+    lote_id: g.id, fecha_llegada: val('rcFecha') || null, hora_llegada: val('rcHora') || null,
+    procedencia: val('rcProcedencia') || null, lote_reproductoras: val('rcLoteRepro') || null,
+    edad_reproductoras_sem: numero('rcEdadRepro', true), horas_transporte: numero('rcViaje'),
+    aves_facturadas: numero('rcFacturadas', true), muertas_caja: numero('rcMuertas', true), descartes: numero('rcDescartes', true),
+    aves_pesadas: numero('rcPesadas', true), peso_promedio_g: numero('rcPeso'),
+    temp_cloacal_c: numero('rcCloaca'), temp_galpon_c: numero('rcTempGalpon'),
+    buche_revisadas: numero('rcBucheRev', true), buche_llenas: numero('rcBucheLlenas', true),
+    calidad, vacunas_incubadora: val('rcVacunas') || null, nota: val('rcNota') || null
+  };
+  if (fila.buche_llenas != null && fila.buche_revisadas != null && fila.buche_llenas > fila.buche_revisadas){
+    mostrarToast('Los pollitos con buche lleno no pueden ser más que los revisados.', 'advertencia'); return;
+  }
+  if (fila.aves_facturadas != null && (num(fila.muertas_caja) + num(fila.descartes)) > fila.aves_facturadas){
+    mostrarToast('Las muertas y descartes no pueden ser más que las aves facturadas.', 'advertencia'); return;
+  }
+  const btn = document.getElementById('rcGuardar');
+  if (btn) btn.disabled = true;
+  const { data, error } = await supabaseClient.from('recepciones_lote').upsert([fila], { onConflict: 'lote_id' }).select().maybeSingle();
+  if (btn) btn.disabled = false;
+  if (error){
+    mostrarToast(/recepciones_lote|schema cache|does not exist/i.test(error.message || '') ? 'Para guardar la recepción, ejecuta en Supabase sql/29_recepcion_pollito.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error', 7000);
+    return;
+  }
+  _recep.porLote[g.id] = data || { ...fila };
+  cerrarModal();
+  const ev = evaluarRecepcion(_recep.porLote[g.id]);
+  mostrarToast(ev.length ? `Ficha guardada. Ojo: ${ev.length} punto(s) a revisar.` : 'Ficha de recepción guardada.', ev.length ? 'advertencia' : 'exito', 6000);
+  if (rolActual === 'galponero') renderParaHoyGalponero();
+  else if (loteActual === g){ abrirPestanaRecepcion(g); renderCopilotoLote(); }
 }
