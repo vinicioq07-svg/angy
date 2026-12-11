@@ -24,7 +24,23 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" onerror="window._chartError = true;"></script>
 </head>
-<body>
+<body class="cargando-app">
+<!-- ================= PANTALLA DE CARGA (se ve mientras la app revisa la sesión y baja los datos) ================= -->
+<div id="pantallaCarga" class="pantalla-carga" role="status" aria-live="polite">
+  <div class="carga-centro">
+    <div class="carga-logo">
+      <div class="logo-animado picoteando"><img src="logo-cuerpo.png" alt="Angy"><img class="cabeza" src="logo-cabeza.png" alt=""></div>
+    </div>
+    <div class="carga-marca">Angy</div>
+    <div class="carga-saludo" id="saludoCarga">Gestión avícola</div>
+    <div class="carga-barra"><div id="progresoCarga"></div></div>
+    <div class="carga-mensaje" id="mensajeCarga">Conectando…</div>
+    <div class="carga-nota" id="notaCarga"></div>
+  </div>
+  <div class="carga-pie">Gestión avícola inteligente</div>
+</div>
+<div id="barraRed" class="barra-red"></div>
+
 <!-- ================= PANTALLA DE LOGIN ================= -->
 <div id="pantallaLogin" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: var(--azul-muy-claro); width: 100vw; position: fixed; top: 0; left: 0; z-index: 9999;">
   

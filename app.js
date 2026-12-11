@@ -21,6 +21,31 @@ let _vistaSemanaActual = {};
 let _chartError = window._chartError || typeof Chart === 'undefined';
 
 const diasSemana = ['Sáb 06','Dom 07','Lun 08','Mar 09','Mié 10','Jue 11','Vie 12'];
+// Barra fina de actividad: aparece arriba cuando una consulta a la nube tarda (señal lenta)
+(function(){
+  if (typeof window.fetch !== 'function') return;
+  const original = window.fetch.bind(window);
+  let activas = 0, timer = null;
+  const actualizar = () => {
+    const barra = document.getElementById('barraRed');
+    if (!barra) return;
+    if (activas > 0 && !timer && !barra.classList.contains('visible')){
+      timer = setTimeout(() => { timer = null; if (activas > 0 && !document.body.classList.contains('cargando-app')) barra.classList.add('visible'); }, 350);
+    } else if (activas === 0){
+      clearTimeout(timer); timer = null;
+      barra.classList.remove('visible');
+    }
+  };
+  window.fetch = function(recurso, opciones){
+    const url = String((recurso && recurso.url) || recurso || '');
+    const cuenta = /supabase\.co|\/api\//.test(url);
+    if (cuenta){ activas++; actualizar(); }
+    const p = original(recurso, opciones);
+    if (cuenta) p.then(() => {}, () => {}).finally(() => { activas = Math.max(0, activas - 1); actualizar(); });
+    return p;
+  };
+})();
+
 // INICIALIZACIÓN DE SUPABASE
 const SUPABASE_URL = 'https://mwvswuddpqbjzpzceacf.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_oF-OhoAeyQPpV3r785lGjQ_ynzhqNZA';
@@ -6334,7 +6359,6 @@ async function iniciarSesion() {
     }
 
     guardarRolEnCache(email, perfil);
-    mostrarToast(`¡Bienvenido, ${perfil.nombre}!`, 'exito');
     await completarLogin(perfil.rol, email);
 
   } catch (err) {
@@ -6357,16 +6381,81 @@ function animarLogoLogin(activo){
   if (logo) logo.classList.toggle('picoteando', !!activo);
 }
 
-// Mientras se cargan los datos, la pantalla de acceso muestra "Cargando..." en lugar del formulario
-function mostrarCargandoLogin(cargando){
+// ---------- Pantalla de carga (splash) ----------
+// Se ve desde que abre la app: mientras revisa la sesión y mientras baja los datos de la nube.
+var _splash = { pct: 0, meta: 0, timer: null, inicio: 0 };
+function saludoDelDia(){
+  const h = new Date().getHours();
+  return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';
+}
+function mostrarSplash(nombre){
+  const sp = document.getElementById('pantallaCarga');
+  if (!sp) return;
+  document.body.classList.add('cargando-app');
+  sp.classList.remove('saliendo', 'oculta');
+  const saludo = document.getElementById('saludoCarga');
+  if (saludo) saludo.textContent = nombre ? `${saludoDelDia()}, ${String(nombre).split(' ')[0]}` : 'Gestión avícola';
+  if (!_splash.timer){
+    _splash.inicio = Date.now();
+    _splash.timer = setInterval(() => {
+      // La barra avanza sola hacia la siguiente meta (nunca se ve detenida) sin llegar a ella
+      const tope = Math.max(_splash.meta, 8) - 1;
+      if (_splash.pct < tope) _splash.pct += Math.max(0.15, (tope - _splash.pct) * 0.06);
+      const b = document.getElementById('progresoCarga');
+      if (b) b.style.width = Math.min(100, _splash.pct) + '%';
+      const seg = (Date.now() - _splash.inicio) / 1000;
+      const nota = document.getElementById('notaCarga');
+      if (nota) nota.textContent = seg > 15 ? 'Sigue cargando… depende de la señal, no cierres la app.' : seg > 6 ? 'La señal está lenta, seguimos cargando…' : '';
+    }, 120);
+  }
+}
+function pasoCarga(pct, mensaje){
+  if (!document.body.classList.contains('cargando-app')) return;
+  _splash.meta = Math.max(_splash.meta, pct);
+  if (_splash.pct < pct - 25) _splash.pct = pct - 25;
+  const m = document.getElementById('mensajeCarga');
+  if (m && mensaje) m.textContent = mensaje;
+}
+// Cierra el splash: completa la barra y entra a la app con una transición suave
+function ocultarSplash(entrar){
+  const sp = document.getElementById('pantallaCarga');
+  clearInterval(_splash.timer); _splash.timer = null;
+  const terminar = () => {
+    _splash.pct = 0; _splash.meta = 0;
+    document.body.classList.remove('cargando-app');
+    if (sp){ sp.classList.add('oculta'); sp.classList.remove('saliendo'); }
+    const b = document.getElementById('progresoCarga'); if (b) b.style.width = '0%';
+    const m = document.getElementById('mensajeCarga'); if (m) m.textContent = 'Conectando…';
+    const n = document.getElementById('notaCarga'); if (n) n.textContent = '';
+  };
+  if (!sp || sp.classList.contains('oculta')){ terminar(); return Promise.resolve(); }
+  return new Promise(res => {
+    if (entrar){
+      const b = document.getElementById('progresoCarga'); if (b) b.style.width = '100%';
+      const m = document.getElementById('mensajeCarga'); if (m) m.textContent = '¡Listo!';
+    }
+    setTimeout(() => {
+      sp.classList.add('saliendo');
+      if (entrar){ document.body.classList.add('app-entrando'); setTimeout(() => document.body.classList.remove('app-entrando'), 700); }
+      setTimeout(() => { terminar(); res(); }, 380);
+    }, entrar ? 260 : 0);
+  });
+}
+
+// Mientras se cargan los datos se ve el splash; si algo falla, vuelve el formulario de acceso
+function mostrarCargandoLogin(cargando, nombre){
   document.getElementById('pantallaLogin').style.display = 'flex';
-  document.getElementById('formLogin').style.display = cargando ? 'none' : 'block';
-  document.getElementById('cargandoLogin').style.display = cargando ? 'block' : 'none';
-  animarLogoLogin(cargando);
+  document.getElementById('formLogin').style.display = 'block';
+  document.getElementById('cargandoLogin').style.display = 'none';
+  if (cargando) mostrarSplash(nombre);
+  else ocultarSplash(false);
+  animarLogoLogin(false);
 }
 
 async function completarLogin(rol, email) {
-  mostrarCargandoLogin(true);
+  const cacheP = leerRolDeCache(email);
+  mostrarCargandoLogin(true, cacheP && cacheP.nombre);
+  pasoCarga(10, 'Conectando con tu empresa…');
 
   rolActual = rol;
   usuarioActualEmail = email;
@@ -6384,6 +6473,7 @@ async function completarLogin(rol, email) {
 
   // Cargamos los datos y aplicamos los permisos ANTES de mostrar nada
   await cargarDatosDesdeNube();
+  pasoCarga(92, 'Preparando tu panel…');
   aplicarRol(); 
   
   if (rolActual === 'galponero') {
@@ -6394,8 +6484,9 @@ async function completarLogin(rol, email) {
   }
 
   // Recién ahora, con todo listo para su rol, se muestra la app
-  mostrarCargandoLogin(false);
   document.getElementById('pantallaLogin').style.display = 'none';
+  animarLogoLogin(false);
+  ocultarSplash(true);   // se desvanece mientras la app ya termina de prepararse
 
   sincronizarPendientes();
   enlazarAvisosAlEntrar();
@@ -6439,17 +6530,20 @@ function aplicarRazasDesdeBD(){
 
 async function cargarDatosDesdeNube() {
   try {
+    pasoCarga(22, 'Cargando tus granjas…');
     const { data: dbGranjas, error: errG } = await supabaseClient.from('granjas').select('*');
     if (errG) throw errG;
 
     const { data: dbGalpones, error: errGal } = await supabaseClient.from('galpones').select('*');
     if (errGal) throw errGal;
 
+    pasoCarga(38, 'Revisando tus lotes…');
     const { data: dbLotes, error: errL } = await supabaseClient
       .from('lotes')
       .select('*, razas(nombre, tipo_crianza)');
     if (errL) throw errL;
 
+    pasoCarga(50, 'Preparando productos y guías…');
     const { data: dbProductos, error: errP } = await supabaseClient.from('productos').select('*');
     if (errP) throw errP;
 
@@ -6522,11 +6616,13 @@ async function cargarDatosDesdeNube() {
     }
 
     // Inventario (si ya existe en la base)
+    pasoCarga(64, 'Revisando la bodega…');
     await cargarExistencias();
 
     // Registros de los lotes vigentes (para alertas y tendencias del dashboard)
     const idsVigentes = lotes.filter(l => !l.finalizado).map(l => l.id);
     if (idsVigentes.length) {
+      pasoCarga(80, 'Leyendo los registros diarios…');
       const { data: dbRegistros, error: errReg } = await supabaseClient
         .from('registros_diarios').select(SELECT_REGISTRO).in('lote_id', idsVigentes);
       if (errReg) throw errReg;
@@ -8805,6 +8901,7 @@ function emailDeSesionGuardada(){
 
 async function verificarSesionActiva() {
   document.getElementById('pantallaLogin').style.display = 'flex';
+  mostrarSplash();
 
   let session = null;
   try {
@@ -8812,7 +8909,10 @@ async function verificarSesionActiva() {
     session = data ? data.session : null;
   } catch (e) { console.warn('No se pudo leer la sesión guardada', e); }
 
-  if (session && session.user) mostrarCargandoLogin(true);
+  if (session && session.user){
+    const c = leerRolDeCache(String(session.user.email || '').toLowerCase());
+    mostrarCargandoLogin(true, c && c.nombre);
+  }
   // Sin internet, Supabase no puede renovar una sesión vencida: se usa el correo
   // de la sesión guardada en el equipo (se renueva sola al volver la conexión)
   let emailSesion = session && session.user ? session.user.email : null;
