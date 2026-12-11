@@ -533,7 +533,7 @@ function mismoProducto(a, b){
 }
 
 function calcularEstadoManejo(lote){
-  const guia = guiasRaza[lote.raza];
+  const guia = guiaDe(lote);
   if (!guia || !guia.manejo || !guia.manejo.length || !esFechaCalculable(lote.fechaIngreso)) return [];
 
   const ingreso = new Date(lote.fechaIngreso + 'T00:00:00');
@@ -568,7 +568,7 @@ function calcularEstadoManejo(lote){
 }
 
 function obtenerMedicinasPendientesParaDia(lote, numDia) {
-  const guia = guiasRaza[lote.raza];
+  const guia = guiaDe(lote);
   if (!guia || !guia.manejo || !guia.manejo.length || !esFechaCalculable(lote.fechaIngreso)) return [];
   
   const ingreso = new Date(lote.fechaIngreso + 'T00:00:00');
@@ -588,7 +588,7 @@ function obtenerMedicinasPendientesParaDia(lote, numDia) {
 
 function evaluarAlertasLote(g, mortalidadSerie){
   const alertas = [];
-  const guia = guiasRaza[g.raza];
+  const guia = guiaDe(g);
   // Cada dato se compara con la guía de la semana en que se registró (no con la semana de hoy)
   const clavesLote = Object.keys(registrosSimple[g.id] || {}).sort();
   const semanaDe = fecha => Math.max(1, Math.ceil(diaDeVida(g, fecha) / 7));
@@ -1270,7 +1270,7 @@ function galponesDisponibles(){
 function actualizarSelectRazas(){
   const tipo = document.getElementById('nlTipo').value;
   const select = document.getElementById('nlRaza');
-  const razasDelTipo = Object.keys(guiasRaza).filter(nombre => guiasRaza[nombre].tipo === tipo);
+  const razasDelTipo = Object.keys(guiasRaza).filter(nombre => guiasRaza[nombre].tipo === tipo && !esGuiaPropia(nombre));
   select.innerHTML = razasDelTipo.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('')
     + `<option value="__otra__">Otra raza...</option>`;
   document.getElementById('nlRazaOtra').style.display = 'none';
@@ -2072,7 +2072,7 @@ function agregarMedicinaModal() {
   if (_diaEditando !== null) {
     const g = loteActual;
     const esPonedora = g.tipo === 'ponedora';
-    const guia = guiasRaza[g.raza];
+    const guia = guiaDe(g);
     const semanaNum = semanaDeGalpon(g);
     const pesoEsperado = guia && guia.semanas[semanaNum] ? guia.semanas[semanaNum].pesoEsperadoG : null;
     const badgePeso = pesoEsperado ? `<span class="badge-peso-referencia">Guía: ${pesoEsperado}g</span>` : '';
@@ -2088,7 +2088,7 @@ function eliminarMedicinaModal(idx) {
   if (_diaEditando !== null) {
     const g = loteActual;
     const esPonedora = g.tipo === 'ponedora';
-    const guia = guiasRaza[g.raza];
+    const guia = guiaDe(g);
     const semanaNum = semanaDeGalpon(g);
     const pesoEsperado = guia && guia.semanas[semanaNum] ? guia.semanas[semanaNum].pesoEsperadoG : null;
     const badgePeso = pesoEsperado ? `<span class="badge-peso-referencia">Guía: ${pesoEsperado}g</span>` : '';
@@ -2185,7 +2185,7 @@ function renderRegistroAdmin(g, previo){
   const mixto = sexoDeLote(g) === 'mixto';
   const postura = g.tipo === 'ponedora' || g.tipo === 'reproductora';
   const det = (previo && previo.huevosDetalle) || {};
-  const filaGuia = guiasRaza[g.raza] && guiasRaza[g.raza].semanas ? guiasRaza[g.raza].semanas[Math.ceil((r.numDia + edadIngresoDias(g)) / 7)] : null;
+  const filaGuia = guiaDe(g) && guiaDe(g).semanas ? guiaDe(g).semanas[Math.ceil((r.numDia + edadIngresoDias(g)) / 7)] : null;
 
   // Valores de huevos: con detalle por tamaño, o el comercial en G si es un registro antiguo
   const huevo = { fertil: v(previo && previo.huevoFertil, ''), extra: v(previo && previo.huevoExtra, ''), roto: v(previo && previo.huevoRoto, ''),
@@ -2272,7 +2272,7 @@ function htmlGuiaAlimentoDia(g, r, fila, aves){
     return `Programa del día ${r.numDia + edadIngresoDias(g)}: ${fmtNum(prog.alimentoG, 0)} g/ave${prog.aguaMl ? `, agua ${fmtNum(prog.aguaMl, 0)} ml/ave` : ''} ≈ <b>${fmtNum(prog.alimentoG * aves.t / 1000, 0)} kg</b>${prog.fase ? ` · fase ${esc(prog.fase)}` : ''}`;
   }
   const sem = Math.ceil((r.numDia + edadIngresoDias(g)) / 7);
-  const semanas = guiasRaza[g.raza].semanas;
+  const semanas = guiaDe(g).semanas;
   const prev = sem > 1 && semanas[sem - 1] ? num(semanas[sem - 1].consumoAcumG) : 0;
   const gDia = (num(fila.consumoAcumG) - prev) / 7;
   return gDia > 0 ? `Guía de la semana: ${fmtNum(gDia, 0)} g/ave/día ≈ <b>${fmtNum(gDia * aves.t / 1000, 0)} kg</b>` : '';
@@ -2653,7 +2653,7 @@ function renderListaRazas(){
       const nombreEscapado = nombre.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
       const comun = razaEsComun(nombre);
       return `<div class="card-galpon" style="margin-bottom:10px;">
-        <h4>${esc(nombre)}${comun ? ' <span class="pill-comun" title="Catálogo común de Angy: lo mantiene el superadmin">Catálogo común</span>' : ''}</h4>
+        <h4>${esc(nombre)}${comun ? ' <span class="pill-comun" title="Catálogo común de Angy: lo mantiene el superadmin">Catálogo común</span>' : ''}${esGuiaPropia(nombre) ? ' <span class="pill-propia" title="Calculada con los mejores lotes de la granja">Guía propia</span>' : ''}</h4>
         <div class="sub"><span class="pill ${esc(r.tipo)}">${esc(nombresTipo[r.tipo] || r.tipo)}</span></div>
         <div class="sub">${numSemanas} semana(s) de guía · ${numManejo} aplicación(es) de manejo</div>
         <button class="btn-secundario" onclick="toggleFormNuevaRaza('${nombreEscapado}')">${comun && !esSuperadmin ? '👁 Ver' : '✏️ Editar'}</button>
@@ -2819,6 +2819,7 @@ async function guardarNuevaRaza(){
 
   if (editable && _razaEnEdicion && _razaEnEdicion !== nombre) delete guiasRaza[_razaEnEdicion];
   guiasRaza[nombre] = { tipo, semanas: semanasData, manejo: manejoData };
+  invalidarGuias();
   
   document.getElementById('panelNuevaRaza').style.display = 'none';
   _razaEnEdicion = null;
@@ -3364,7 +3365,7 @@ function copilotoLote(g, hist){
   const add = (nivel, texto) => msgs.push({ nivel, texto });
   const entradas = registrosSimple[g.id] || {};
   const hoy = hoyISO();
-  const guia = guiasRaza[g.raza];
+  const guia = guiaDe(g);
 
   // 1. Días sin registrar
   if (esFechaCalculable(g.fechaIngreso)){
@@ -3462,6 +3463,9 @@ function copilotoLote(g, hist){
   // 6b. Control de la mortalidad (solo administrador y supervisor)
   if (esStaff()) mensajesControlMortalidad(g).forEach(m => add(m.nivel, m.texto));
 
+  // 6c. Tendencia de la granja: los últimos lotes frente a los mejores (guía propia)
+  if (esStaff()){ const t = tendenciaGuiaPropia(g); if (t) add('atencion', t); }
+
   // 7. Secciones del levante: uniformidad, guía, traspasos y CV a las 20 semanas
   mensajesSeccionesCopiloto(g).forEach(m => add(m.nivel, m.texto));
 
@@ -3491,7 +3495,7 @@ function mensajesControlMortalidad(g){
   const dias = diasDeVida(g, registrosSimple[g.id] || {});
   if (dias.length < 7 || !g.numInicial) return msgs;
   const ultimo = dias[dias.length - 1];
-  const guia = guiasRaza[g.raza];
+  const guia = guiaDe(g);
 
   // a) Engorde: el alimento lo comen las aves que de verdad están. Si cada ave "viva" come
   //    bastante más que la guía y en ese tiempo hubo mortalidad, puede haber más aves que las registradas.
@@ -4031,7 +4035,7 @@ async function cargarIncubaciones(){
 
 // Nacimiento esperado según la guía: promedio (ponderado por huevos) de la semana de edad de cada carga
 function guiaNacimiento(g, cargas){
-  const sem = guiasRaza[g.raza] && guiasRaza[g.raza].semanas;
+  const sem = guiaDe(g) && guiaDe(g).semanas;
   if (!sem || !esFechaCalculable(g.fechaIngreso)) return null;
   let h = 0, s = 0;
   cargas.forEach(c => {
@@ -5056,13 +5060,20 @@ function crearChartDetalle(canvasId, tipo, labels, datasets, tituloEjeY, onBarCl
   return chart;
 }
 
+// Leyenda de la guía: con guía propia se muestran la propia y, si la granja lo eligió, la de la casa
+function leyendaGuia(colorGuia, labelGuia){
+  const g = window._galponDetalleActual, gu = g && guiaDe(g);
+  if (!gu || !gu.propia) return `<span><span class="dot" style="background:${colorGuia}"></span>${labelGuia}</span>`;
+  return `<span><span class="dot" style="background:#6D4C41"></span>Guía propia</span>`
+    + (gu.modo === 'ambas' ? `<span><span class="dot" style="background:#BDBDBD"></span>Guía de la casa</span>` : '');
+}
 function panelGrafica(id, titulo, sub, colorReal, labelReal, colorGuia, labelGuia){
   return `<div class="panel" id="panel-${id}">
     <h3>${titulo}</h3>
     <div class="sub">${sub}</div>
     <div class="legend">
       <span><span class="dot" style="background:${colorReal}"></span>${labelReal}</span>
-      ${colorGuia ? `<span><span class="dot" style="background:${colorGuia}"></span>${labelGuia}</span>` : ''}
+      ${colorGuia ? leyendaGuia(colorGuia, labelGuia) : ''}
     </div>
     <div class="chart-wrap"><canvas id="${id}"></canvas></div>
   </div>`;
@@ -5251,9 +5262,38 @@ function iniciarVistaSemanal(series, avesIniciales){
   renderVistaSemanalGeneral(); 
 }
 
+// Serie semanal de una guía para las gráficas del lote (mortalidad, consumo, peso, temperatura, postura)
+function serieGuiaSemanal(guia, id, numSemanas, off, avesIniciales){
+  const guiaSerie = [];
+  const filaIngreso = off ? guia.semanas[off] : null;
+  let previoAcum = 0;
+  if (filaIngreso && id === 'chartD1' && filaIngreso.mortAcumPct != null) previoAcum = (filaIngreso.mortAcumPct / 100) * avesIniciales;
+  if (filaIngreso && id === 'chartD2' && filaIngreso.consumoAcumG != null) previoAcum = filaIngreso.consumoAcumG;
+  for (let i = 0; i < numSemanas; i++){
+    const filaGuia = guia.semanas[i + 1 + off];
+    if (id === 'chartD1' && filaGuia && filaGuia.mortAcumPct != null){
+      const acumAves = (filaGuia.mortAcumPct / 100) * avesIniciales;
+      guiaSerie.push(Math.round(acumAves - previoAcum));
+      previoAcum = acumAves;
+    } else if (id === 'chartD2' && filaGuia && filaGuia.consumoAcumG != null){
+      guiaSerie.push(Math.round((filaGuia.consumoAcumG - previoAcum) / 7));
+      previoAcum = filaGuia.consumoAcumG;
+    } else if (id === 'chartD4' && filaGuia && filaGuia.pesoEsperadoG != null){
+      guiaSerie.push(filaGuia.pesoEsperadoG);
+    } else if (id === 'chartD5' && filaGuia && filaGuia.tempIdealC != null){
+      guiaSerie.push(filaGuia.tempIdealC);
+    } else if (id === 'chartD3' && filaGuia && filaGuia.produccionPct != null){
+      guiaSerie.push(filaGuia.produccionPct);
+    } else {
+      guiaSerie.push(null);
+    }
+  }
+  return guiaSerie;
+}
+
 function obtenerGuiaActual(){ 
   const g = window._galponDetalleActual; 
-  return (g && guiasRaza[g.raza]) ? guiasRaza[g.raza] : null; 
+  return (g && guiaDe(g)) ? guiaDe(g) : null; 
 }
 
 function renderVistaSemanalGeneral(){
@@ -5278,43 +5318,17 @@ function renderVistaSemanalGeneral(){
     const datasets = [{ label, data:agregada, backgroundColor:color }];
     
     if (guia && (id === 'chartD1' || id === 'chartD2' || id === 'chartD3' || id === 'chartD4' || id === 'chartD5')){
-      const guiaSerie = [];
-      // Acumulados de la guía hasta la edad de ingreso (para restar desde ahí)
-      const filaIngreso = off ? guia.semanas[off] : null;
-      let previoAcum = 0;
-      if (filaIngreso && id === 'chartD1' && filaIngreso.mortAcumPct != null) previoAcum = (filaIngreso.mortAcumPct / 100) * avesIniciales;
-      if (filaIngreso && id === 'chartD2' && filaIngreso.consumoAcumG != null) previoAcum = filaIngreso.consumoAcumG;
-      for (let i = 0; i < numSemanas; i++){
-        const filaGuia = guia.semanas[i+1+off];
-        if (id === 'chartD1' && filaGuia && filaGuia.mortAcumPct != null){
-          const acumAves = (filaGuia.mortAcumPct / 100) * avesIniciales;
-          guiaSerie.push(Math.round(acumAves - previoAcum));
-          previoAcum = acumAves;
-        } else if (id === 'chartD2' && filaGuia && filaGuia.consumoAcumG != null){
-          guiaSerie.push(Math.round((filaGuia.consumoAcumG - previoAcum) / 7));
-          previoAcum = filaGuia.consumoAcumG;
-        } else if (id === 'chartD4' && filaGuia && filaGuia.pesoEsperadoG != null){
-          guiaSerie.push(filaGuia.pesoEsperadoG);
-        } else if (id === 'chartD5' && filaGuia && filaGuia.tempIdealC != null){
-          guiaSerie.push(filaGuia.tempIdealC);
-        } else if (id === 'chartD3' && filaGuia && filaGuia.produccionPct != null){
-          guiaSerie.push(filaGuia.produccionPct);
-        } else { 
-          guiaSerie.push(null); 
-        }
-      }
-      if (guiaSerie.some(v => v !== null)){
-        datasets.push({ 
-          label:'Guía ('+window._galponDetalleActual.raza+')', 
-          data:guiaSerie, 
-          type:'line',
-          borderColor:'#9E9E9E', 
-          backgroundColor:'#9E9E9E', 
-          borderWidth:2, 
-          borderDash:[6,4], 
-          pointRadius:3, 
-          tension:0.25 
-        });
+      const gActual = window._galponDetalleActual;
+      const lineaGuia = (gu, etiqueta, colorLinea, ancho) => {
+        const serieG = serieGuiaSemanal(gu, id, numSemanas, off, avesIniciales);
+        if (serieG.some(v => v !== null)) datasets.push({ label: etiqueta, data: serieG, type: 'line', borderColor: colorLinea, backgroundColor: colorLinea,
+          borderWidth: ancho, borderDash: [6, 4], pointRadius: 3, tension: 0.25 });
+      };
+      if (guia.propia){
+        lineaGuia(guia, 'Guía propia (' + ((granjaDeLote(gActual) || {}).nombre || 'granja') + ')', '#6D4C41', 2.5);
+        if (guia.modo === 'ambas' && guiasRaza[gActual.raza]) lineaGuia(guiasRaza[gActual.raza], 'Guía de la casa (' + gActual.raza + ')', '#BDBDBD', 1.5);
+      } else {
+        lineaGuia(guia, 'Guía (' + gActual.raza + ')', '#9E9E9E', 2);
       }
     }
     const propia = window._curvaPropia && window._curvaPropia[id];
@@ -6408,6 +6422,7 @@ async function cerrarSesion() {
 // ============================================================
 // Mezcla las razas guardadas en la base con las guías que trae la app
 function aplicarRazasDesdeBD(){
+  invalidarGuias();
   razasDB.forEach(r => {
     const previa = guiasRaza[r.nombre];
     guiasRaza[r.nombre] = {
@@ -6701,7 +6716,7 @@ function resumenSemanalLote(g){
   const entradas = registrosSimple[g.id] || {};
   const dias = diasDeVida(g, entradas);
   const conHuevos = g.tipo === 'ponedora' || g.tipo === 'reproductora';
-  const guia = guiasRaza[g.raza] && guiasRaza[g.raza].semanas ? guiasRaza[g.raza].semanas : {};
+  const guia = guiaDe(g) && guiaDe(g).semanas ? guiaDe(g).semanas : {};
   // Hembras vivas por día (para el % de postura)
   let hembras = g.tipo === 'reproductora' ? (g.numInicialH || 0) : (g.numInicial || 0);
   const hembrasAntes = {};
@@ -7177,6 +7192,7 @@ function mostrarSeccionConfig(seccion){
   if (seccion === 'respaldo') renderRespaldo();
   if (seccion === 'empresas') renderEmpresas();
   if (seccion === 'empresa') renderGranjasConfig();
+  if (seccion === 'produccion') renderGuiasPropias();
 }
 
 // ============================================================
@@ -7251,7 +7267,7 @@ function kgSacoDe(entradas, conDatos){
 // Programa diario de la guía (si la raza lo tiene): alimento y agua por ave para cada día de vida,
 // más la densidad y la fase de alimento de la semana
 function guiaDelDia(g, dia){
-  const semanas = guiasRaza[g.raza] && guiasRaza[g.raza].semanas;
+  const semanas = guiaDe(g) && guiaDe(g).semanas;
   if (!semanas || !(dia >= 1)) return null;
   const sem = Math.ceil(dia / 7), f = semanas[sem];
   if (!f) return null;
@@ -7275,7 +7291,7 @@ function infoAlimentoHoy(g){
   // Guía de la raza: g/ave/día de la semana de vida actual
   const dia = diaDeVida(g, hoy);
   const sem = Math.max(1, Math.ceil(dia / 7));
-  const semanas = guiasRaza[g.raza] && guiasRaza[g.raza].semanas;
+  const semanas = guiaDe(g) && guiaDe(g).semanas;
   // Promedio diario de cada semana según la guía; se interpola día a día (centro de la semana = día 7s-3)
   const promSemana = s => {
     if (!semanas || !semanas[s] || semanas[s].consumoAcumG == null) return null;
@@ -7495,7 +7511,7 @@ function avesVivasLote(g){
   return Object.values(ents).reduce((v, e) => v - (e.mort || 0) - (e.salida || 0), g.numInicial || 0);
 }
 function pesoObjetivoLote(g, fecha){
-  const guia = guiasRaza[g.raza];
+  const guia = guiaDe(g);
   if (!guia || !guia.semanas || !esFechaCalculable(g.fechaIngreso)) return null;
   const fila = guia.semanas[Math.ceil(diaDeVida(g, fecha || hoyISO()) / 7)];
   return fila && Number(fila.pesoEsperadoG) > 0 ? Number(fila.pesoEsperadoG) : null;
@@ -7743,7 +7759,7 @@ function renderSecciones(){
 function htmlTarjetaSeccion(g, s){
   const p = ultimoPesajeDe(g, s.id);
   const aj = Number(s.ajuste_alimento_g) || 0;
-  const filaG = guiasRaza[g.raza] && guiasRaza[g.raza].semanas && esFechaCalculable(g.fechaIngreso) ? guiasRaza[g.raza].semanas[Math.ceil(diaDeVida(g, hoyISO()) / 7)] : null;
+  const filaG = guiaDe(g) && guiaDe(g).semanas && esFechaCalculable(g.fechaIngreso) ? guiaDe(g).semanas[Math.ceil(diaDeVida(g, hoyISO()) / 7)] : null;
   const aGuia = filaG && Number(filaG.alimentoHembraG) > 0 ? Number(filaG.alimentoHembraG) : null;
   let pesaje = '<div class="sub" style="margin:4px 0 0;">Sin pesajes todavía</div>';
   if (p){
@@ -7895,7 +7911,7 @@ function dibujarGraficaSecciones(g){
   const canvas = document.getElementById('chartSecciones');
   const d = datosSecciones(g);
   if (!canvas || !d || typeof Chart === 'undefined') return;
-  const guia = guiasRaza[g.raza] && guiasRaza[g.raza].semanas ? guiasRaza[g.raza].semanas : {};
+  const guia = guiaDe(g) && guiaDe(g).semanas ? guiaDe(g).semanas : {};
   const rondas = rondasDePesaje(g);
   const ultimoDia = Math.max(diaDeVida(g, hoyISO()), ...rondas.map(r => r.dia));
   const semanaFin = Math.max(24, Math.ceil(ultimoDia / 7) + 2);   // el levante completo (hasta la semana 24)
@@ -9068,4 +9084,306 @@ async function subirFotoMortalidad(input){
   if (error){ mostrarToast('No se pudo guardar la foto: ' + mensajeError(error), 'error'); actualizarEstadoFotoMort(); return; }
   mostrarToast(enElMomento ? 'Foto guardada.' : 'Foto guardada. Ojo: no parece tomada en este momento; usa la cámara.', enElMomento ? 'exito' : 'advertencia', 6000);
   actualizarEstadoFotoMort();
+}
+
+
+// ============================================================
+//  GUÍA PROPIA DE CADA GRANJA
+//  Se calcula con los MEJORES lotes cerrados de la granja (misma raza y tipo).
+//  Cada granja elige qué guía manda: la de la casa, ambas o solo la propia.
+// ============================================================
+var MIN_LOTES_GUIA_PROPIA = 3;
+var _cacheGuias = {};
+function invalidarGuias(){ Object.keys(_cacheGuias).forEach(k => delete _cacheGuias[k]); }
+
+function granjaDeLote(g){
+  const gp = g && galpones.find(x => String(x.id) === String(g.galponId));
+  return gp ? granjas.find(x => String(x.id) === String(gp.granjaId)) || null : null;
+}
+function filaGuiaPropia(granjaId, razaCasa){
+  return razasDB.find(r => r.guia_base && r.guia_base === razaCasa && String(r.granja_id) === String(granjaId)) || null;
+}
+function esGuiaPropia(nombre){ return razasDB.some(r => r.nombre === nombre && r.guia_base); }
+
+// La guía que usa un lote según lo que eligió su granja. Con la guía propia, lo que ella no trae
+// (temperatura, densidad, plan sanitario…) se completa con la de la casa; en reproductoras el
+// alimento siempre sigue el programa de restricción de la casa.
+function guiaDe(g){
+  if (!g) return null;
+  const casa = guiasRaza[g.raza] || null;
+  const gr = granjaDeLote(g);
+  const modo = (gr && gr.modo_guia) || 'casa';
+  if (modo === 'casa') return casa;
+  const fila = filaGuiaPropia(gr.id, g.raza);
+  const propia = fila && guiasRaza[fila.nombre];
+  if (!propia) return casa;
+  const clave = fila.nombre + '|' + modo + '|' + g.tipo;
+  if (_cacheGuias[clave]) return _cacheGuias[clave];
+  const semanas = {};
+  new Set([...Object.keys(casa ? casa.semanas : {}), ...Object.keys(propia.semanas || {})]).forEach(w => {
+    const c = (casa && casa.semanas[w]) || {}, pr = propia.semanas[w] || {};
+    const f = { ...c };
+    Object.keys(pr).forEach(k => { if (pr[k] != null) f[k] = pr[k]; });
+    if (g.tipo === 'reproductora'){
+      ['alimentoHembraG', 'alimentoMachoG'].forEach(k => { if (c[k] != null) f[k] = c[k]; else delete f[k]; });
+    }
+    semanas[w] = f;
+  });
+  return (_cacheGuias[clave] = {
+    tipo: (casa || propia).tipo, semanas,
+    manejo: casa && casa.manejo && casa.manejo.length ? casa.manejo : (propia.manejo || []),
+    propia: fila.nombre, modo
+  });
+}
+
+// Puntaje para ordenar los lotes: IEP en engorde; postura × viabilidad en ponedoras y reproductoras
+function evaluarLoteHistorico(l, dias){
+  const ini = l.numInicial || 0;
+  if (!dias.length || !ini) return null;
+  const primero = dias[0].dia, ultimo = dias[dias.length - 1].dia;
+  const completo = dias.length >= 14 && dias.length >= 0.8 * (ultimo - primero + 1);
+  const mort = dias.reduce((s, d) => s + (d.mort || 0), 0);
+  const viab = 100 * (ini - mort) / ini;
+  let puntaje = null, medida = '';
+  if (l.tipo === 'engorde'){
+    let peso = null;
+    dias.forEach(d => { if (d.peso) peso = num(d.peso); });
+    const kg = dias.reduce((s, d) => s + num(d.cons), 0);
+    if (peso && kg > 0 && ini - mort > 0){
+      const conv = kg / ((ini - mort) * peso / 1000);
+      puntaje = viab * (peso / 1000) / (ultimo * conv) * 100;
+      medida = 'IEP';
+    } else { puntaje = viab; medida = 'viabilidad %'; }
+  } else {
+    let machos = l.numInicialM || 0;
+    const hd = [];
+    dias.forEach(d => {
+      const hembras = d.saldoAntes - Math.max(0, machos);
+      machos -= d.mortM || 0;
+      const huevos = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
+      if (d.dia >= 140 && hembras > 0) hd.push(100 * huevos / hembras);
+    });
+    if (hd.length >= 14){ puntaje = promedio(hd) * viab / 100; medida = 'postura × viabilidad'; }
+    else { puntaje = viab; medida = 'viabilidad %'; }
+  }
+  return { completo, puntaje, medida, viab, edad: ultimo };
+}
+
+async function datosLotesCerrados(granjaId, razaCasa){
+  const idsGalpones = galpones.filter(x => String(x.granjaId) === String(granjaId)).map(x => String(x.id));
+  const cerrados = lotes.filter(l => l.finalizado && l.raza === razaCasa && idsGalpones.includes(String(l.galponId)) && l.numInicial && esFechaCalculable(l.fechaIngreso));
+  if (!cerrados.length) return [];
+  const datos = [];
+  for (let i = 0; i < cerrados.length; i += 40){
+    const parte = cerrados.slice(i, i + 40);
+    const { data, error } = await supabaseClient.from('registros_diarios').select(SELECT_REGISTRO).in('lote_id', parte.map(l => l.id));
+    if (error) throw error;
+    parte.forEach(l => {
+      const entradas = {};
+      (data || []).filter(r => String(r.lote_id) === String(l.id)).forEach(r => { entradas[r.fecha] = mapearRegistro(r); });
+      const dias = diasDeVida(l, entradas);
+      const ev = evaluarLoteHistorico(l, dias);
+      if (ev) datos.push({ lote: l, dias, ...ev });
+    });
+  }
+  return datos;
+}
+
+// Promedia semana a semana (y día a día) los lotes elegidos
+function construirGuiaDesdeLotes(elegidos, tipo){
+  const porDia = {};   // dia -> { g: [], ml: [] }
+  const semanas = {};
+  const empuja = (obj, k, v) => { (obj[k] = obj[k] || []).push(v); };
+  const acumW = {};    // w -> { peso: [], mort: [], hd: [] }
+  elegidos.forEach(({ lote, dias }) => {
+    const ini = lote.numInicial, desdeInicio = !edadIngresoDias(lote);
+    let mortAcum = 0, machos = lote.numInicialM || 0;
+    const ultimo = dias[dias.length - 1].dia;
+    const porW = {};
+    dias.forEach(d => {
+      const w = Math.ceil(d.dia / 7);
+      const pw = porW[w] = porW[w] || { peso: [], hd: [] };
+      if (d.saldoAntes > 0){
+        const x = porDia[d.dia] = porDia[d.dia] || { g: [], ml: [] };
+        if (num(d.cons) > 0) x.g.push(num(d.cons) * 1000 / d.saldoAntes);
+        if (num(d.agua) > 0) x.ml.push(num(d.agua) * 1000 / d.saldoAntes);
+      }
+      if (d.peso) pw.peso.push(num(d.peso));
+      if (tipo !== 'engorde'){
+        const hembras = d.saldoAntes - Math.max(0, machos);
+        machos -= d.mortM || 0;
+        const huevos = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
+        if (hembras > 0 && huevos > 0) pw.hd.push(100 * huevos / hembras);
+      }
+    });
+    // mortalidad acumulada al final de cada semana completa
+    if (desdeInicio){
+      for (let w = 1; 7 * w <= ultimo; w++){
+        mortAcum = dias.filter(d => d.dia <= 7 * w).reduce((s, d) => s + (d.mort || 0), 0);
+        empuja(acumW[w] = acumW[w] || {}, 'mort', 100 * mortAcum / ini);
+      }
+    }
+    Object.entries(porW).forEach(([w, v]) => {
+      const a = acumW[w] = acumW[w] || {};
+      if (v.peso.length) empuja(a, 'peso', promedio(v.peso));
+      if (v.hd.length >= 4) empuja(a, 'hd', promedio(v.hd));
+    });
+  });
+  const dias = Object.keys(porDia).map(Number);
+  const maxW = Math.max(0, ...Object.keys(acumW).map(Number), ...dias.map(d => Math.ceil(d / 7)));
+  let acumG = 0, acumOk = true;
+  for (let w = 1; w <= maxW; w++){
+    const f = {};
+    const a = acumW[w] || {};
+    if (a.peso) f.pesoEsperadoG = Math.round(promedio(a.peso));
+    if (a.mort) f.mortAcumPct = Math.round(promedio(a.mort) * 100) / 100;
+    if (a.hd) f.produccionPct = Math.round(promedio(a.hd) * 10) / 10;
+    if (tipo !== 'reproductora'){
+      const gDia = [], mlDia = [];
+      for (let i = 1; i <= 7; i++){
+        const x = porDia[7 * (w - 1) + i];
+        const gp = x && x.g.length ? promedio(x.g) : null;
+        gDia.push(gp != null ? Math.round(gp) : null);
+        mlDia.push(x && x.ml.length ? Math.round(promedio(x.ml)) : null);
+        if (gp == null) acumOk = false; else acumG += gp;
+      }
+      if (gDia.some(v => v != null)) f.alimentoDiaG = gDia;
+      if (mlDia.some(v => v != null)) f.aguaDiaMl = mlDia;
+      if (acumOk) f.consumoAcumG = Math.round(acumG);
+    }
+    if (Object.keys(f).length) semanas[w] = f;
+  }
+  return semanas;
+}
+
+async function generarGuiaPropia(granjaId, razaCasa){
+  if (rolActual !== 'admin') return;
+  const gr = granjas.find(x => String(x.id) === String(granjaId));
+  if (!gr) return;
+  const existente = filaGuiaPropia(granjaId, razaCasa);
+  if (existente && !confirm('Se volverá a calcular la guía propia con los lotes cerrados de hoy. Si la corregiste a mano, esos cambios se reemplazan. ¿Continuar?')) return;
+  mostrarToast('Calculando la guía propia…', 'info', 2500);
+  let datos;
+  try { datos = await datosLotesCerrados(granjaId, razaCasa); }
+  catch (e){ mostrarToast('No se pudieron leer los lotes: ' + mensajeError(e), 'error'); return; }
+  const validos = datos.filter(d => d.completo && d.puntaje != null);
+  if (validos.length < MIN_LOTES_GUIA_PROPIA){
+    mostrarToast(`Hacen falta al menos ${MIN_LOTES_GUIA_PROPIA} lotes cerrados con datos completos de ${razaCasa} en esta granja (hay ${validos.length}).`, 'advertencia', 7000);
+    return;
+  }
+  // El mejor tercio, y nunca menos de 2 lotes: un solo lote puede ser suerte
+  const ordenados = [...validos].sort((a, b) => b.puntaje - a.puntaje);
+  const elegidos = ordenados.slice(0, Math.max(2, Math.ceil(validos.length / 3)));
+  const tipo = (guiasRaza[razaCasa] && guiasRaza[razaCasa].tipo) || elegidos[0].lote.tipo;
+  const semanas = construirGuiaDesdeLotes(elegidos, tipo);
+  if (!Object.keys(semanas).length){ mostrarToast('Los lotes no tienen datos suficientes para armar la guía.', 'advertencia'); return; }
+  const resumen = d => ({ id: d.lote.id, numero: d.lote.numero, galpon: (galponDeLote(d.lote) || {}).nombre || '', ingreso: d.lote.fechaIngreso, puntaje: Math.round(d.puntaje * 10) / 10 });
+  const lotesBase = { medida: elegidos[0].medida, usados: elegidos.map(resumen), todos: [...validos].sort((a, b) => String(a.lote.fechaIngreso).localeCompare(String(b.lote.fechaIngreso))).map(resumen) };
+  const fila = { guia_semanas: semanas, lotes_base: lotesBase, generada_en: new Date().toISOString() };
+  const nombre = existente ? existente.nombre : `${razaCasa} · ${gr.nombre}`;
+  const { error } = existente
+    ? await supabaseClient.from('razas').update(fila).eq('id', existente.id)
+    : await supabaseClient.from('razas').insert([{ ...fila, nombre, tipo_crianza: tipo, plan_manejo: [], granja_id: gr.id, guia_base: razaCasa }]);
+  if (error){
+    mostrarToast(/guia_base|granja_id|lotes_base|column/i.test(error.message || '') ? 'Para la guía propia, ejecuta en Supabase sql/28_guia_propia.sql.' : 'No se pudo guardar la guía propia: ' + mensajeError(error), 'error', 7000);
+    return;
+  }
+  await recargarRazas();
+  if ((gr.modo_guia || 'casa') === 'casa') await cambiarModoGuia(gr.id, 'ambas', true);
+  mostrarToast(`Guía propia "${nombre}" lista: ${elegidos.length} mejores lotes de ${validos.length}.`, 'exito', 6000);
+  renderGuiasPropias();
+}
+
+async function recargarRazas(){
+  const { data, error } = await supabaseClient.from('razas').select('*');
+  if (error) return;
+  razasDB = data || [];
+  aplicarRazasDesdeBD();
+  invalidarGuias();
+  if (typeof renderListaRazas === 'function') renderListaRazas();
+  try { guardarCacheLocal(); } catch (e) {}
+}
+
+async function cambiarModoGuia(granjaId, modo, silencioso){
+  if (rolActual !== 'admin') return;
+  const gr = granjas.find(x => String(x.id) === String(granjaId));
+  if (!gr) return;
+  const { error } = await supabaseClient.from('granjas').update({ modo_guia: modo }).eq('id', gr.id);
+  if (error){
+    mostrarToast(/modo_guia|column/i.test(error.message || '') ? 'Para elegir la guía, ejecuta en Supabase sql/28_guia_propia.sql.' : 'No se pudo cambiar: ' + mensajeError(error), 'error', 7000);
+    renderGuiasPropias();
+    return;
+  }
+  gr.modo_guia = modo;
+  invalidarGuias();
+  try { guardarCacheLocal(); } catch (e) {}
+  if (!silencioso) mostrarToast({ casa: 'Esta granja usa la guía de la casa comercial.', ambas: 'La guía propia manda; la de la casa queda como referencia en las gráficas.', propia: 'Esta granja usa solo su guía propia.' }[modo], 'exito', 5000);
+  renderGuiasPropias();
+}
+
+// Los últimos lotes cerrados frente a los mejores: avisa si la granja va perdiendo eficiencia
+function tendenciaGuiaPropia(g){
+  const gr = granjaDeLote(g);
+  const fila = gr && filaGuiaPropia(gr.id, g.raza);
+  const lb = fila && fila.lotes_base;
+  if (!lb || !lb.usados || !lb.todos || lb.todos.length < 4) return null;
+  const mejores = promedio(lb.usados.map(x => x.puntaje));
+  const ultimos = promedio(lb.todos.slice(-3).map(x => x.puntaje));
+  if (!(mejores > 0) || ultimos == null) return null;
+  const caida = 100 * (mejores - ultimos) / mejores;
+  if (caida < 7) return null;
+  return `Tus 3 últimos lotes cerrados de ${g.raza} en esta granja rinden ${fmtNum(caida, 0)} % menos (${lb.medida}) que tus mejores lotes. Revisa qué cambió: pollito, alimento, densidad, ventilación o manejo.`;
+}
+
+function renderGuiasPropias(){
+  const cont = document.getElementById('contenidoGuiasPropias');
+  if (!cont) return;
+  const panel = document.getElementById('panelGuiasPropias');
+  if (panel) panel.style.display = rolActual === 'admin' ? '' : 'none';
+  if (rolActual !== 'admin') return;
+  if (!granjas.length){ cont.innerHTML = '<div class="sub">Todavía no hay granjas.</div>'; return; }
+  cont.innerHTML = granjas.map(gr => {
+    const idsGalpones = galpones.filter(x => String(x.granjaId) === String(gr.id)).map(x => String(x.id));
+    const delaGranja = lotes.filter(l => idsGalpones.includes(String(l.galponId)) && l.raza && l.raza !== '—');
+    const razas = [...new Set(delaGranja.map(l => l.raza))].filter(r => !esGuiaPropia(r));
+    const modo = gr.modo_guia || 'casa';
+    const hayPropia = razas.some(r => filaGuiaPropia(gr.id, r));
+    const filas = razas.map(r => {
+      const cerrados = delaGranja.filter(l => l.raza === r && l.finalizado).length;
+      const fila = filaGuiaPropia(gr.id, r);
+      const raz = JSON.stringify(r).replace(/"/g, '&quot;'), gid = JSON.stringify(gr.id).replace(/"/g, '&quot;');
+      let estado, botones = '';
+      if (fila){
+        const lb = fila.lotes_base || {};
+        const usados = (lb.usados || []).map(x => `${esc(x.galpon)} lote ${esc(String(x.numero))}`).join(', ');
+        estado = `Generada el ${fila.generada_en ? fechaCorta(String(fila.generada_en).slice(0, 10)) : '—'} con los <b>${(lb.usados || []).length} mejores</b> de ${(lb.todos || []).length} lotes (${esc(lb.medida || '')}): ${usados}.`;
+        const nom = JSON.stringify(fila.nombre).replace(/"/g, '&quot;');
+        botones = `<button type="button" class="btn-secundario btn-chico" onclick="verGuiaPropia(${nom})">Ver / corregir</button>
+          <button type="button" class="btn-secundario btn-chico" onclick="generarGuiaPropia(${gid}, ${raz})" ${cerrados >= MIN_LOTES_GUIA_PROPIA ? '' : 'disabled'}>Volver a calcular</button>`;
+      } else if (cerrados >= MIN_LOTES_GUIA_PROPIA){
+        estado = `${cerrados} lotes cerrados: ya se puede calcular.`;
+        botones = `<button type="button" class="btn-chico" onclick="generarGuiaPropia(${gid}, ${raz})">Generar guía propia</button>`;
+      } else {
+        estado = `${cerrados} de ${MIN_LOTES_GUIA_PROPIA} lotes cerrados necesarios. Mientras tanto se usa la guía de la casa.`;
+      }
+      return `<div class="fila-guia-propia"><div><b>${esc(r)}</b><div class="sub" style="margin:2px 0 0;">${estado}</div></div><div class="botones-guia-propia">${botones}</div></div>`;
+    }).join('');
+    const gid = JSON.stringify(gr.id).replace(/"/g, '&quot;');
+    return `<div class="tarjeta-guia-propia">
+      <div class="cab-guia-propia"><b>${esc(gr.nombre)}</b>
+        <label>Guía que manda
+          <select onchange="cambiarModoGuia(${gid}, this.value)">
+            <option value="casa" ${modo === 'casa' ? 'selected' : ''}>Solo la de la casa comercial</option>
+            <option value="ambas" ${modo === 'ambas' ? 'selected' : ''} ${hayPropia ? '' : 'disabled'}>La propia, con la de la casa como referencia (recomendado)</option>
+            <option value="propia" ${modo === 'propia' ? 'selected' : ''} ${hayPropia ? '' : 'disabled'}>Solo la propia</option>
+          </select></label>
+      </div>
+      ${filas || '<div class="sub">Esta granja todavía no tiene lotes.</div>'}
+    </div>`;
+  }).join('') + `<div class="sub" style="margin-top:8px;">La guía propia se calcula con el mejor tercio de tus lotes cerrados (al menos 2), ordenados por IEP en engorde y por postura × viabilidad en ponedoras y reproductoras. Lo que no trae (temperatura, densidad, plan sanitario) se toma de la guía de la casa, y en reproductoras el alimento sigue el programa de la casa.</div>`;
+}
+
+function verGuiaPropia(nombre){
+  mostrarSeccionConfig('produccion');
+  toggleFormNuevaRaza(nombre);
 }
