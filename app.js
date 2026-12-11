@@ -9474,10 +9474,11 @@ function renderGuiasPropias(){
         <label>Guía que manda
           <select onchange="cambiarModoGuia(${gid}, this.value)">
             <option value="casa" ${modo === 'casa' ? 'selected' : ''}>Solo la de la casa comercial</option>
-            <option value="ambas" ${modo === 'ambas' ? 'selected' : ''} ${hayPropia ? '' : 'disabled'}>La propia, con la de la casa como referencia (recomendado)</option>
-            <option value="propia" ${modo === 'propia' ? 'selected' : ''} ${hayPropia ? '' : 'disabled'}>Solo la propia</option>
+            <option value="ambas" ${modo === 'ambas' ? 'selected' : ''} ${hayPropia ? '' : 'disabled'}>La propia, con la de la casa como referencia (recomendado)${hayPropia ? '' : ' — aún no disponible'}</option>
+            <option value="propia" ${modo === 'propia' ? 'selected' : ''} ${hayPropia ? '' : 'disabled'}>Solo la propia${hayPropia ? '' : ' — aún no disponible'}</option>
           </select></label>
       </div>
+      ${hayPropia ? '' : '<div class="sub" style="margin:-2px 0 6px;">Las otras opciones se habilitan cuando esta granja tenga su primera guía propia (con 3 lotes cerrados de una raza).</div>'}
       ${filas || '<div class="sub">Esta granja todavía no tiene lotes.</div>'}
     </div>`;
   }).join('') + `<div class="sub" style="margin-top:8px;">La guía propia se calcula con el mejor tercio de tus lotes cerrados (al menos 2), ordenados por IEP en engorde y por postura × viabilidad en ponedoras y reproductoras. Lo que no trae (temperatura, densidad, plan sanitario) se toma de la guía de la casa, y en reproductoras el alimento sigue el programa de la casa.</div>`;
