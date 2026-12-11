@@ -3891,6 +3891,7 @@ function renderEconomiaLote(){
         <td>${puedeBorrar ? `<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="eliminarCosto(${c.id})">Quitar</button>` : ''}</td>
       </tr>`).join('')}
     </table></div>` : '<div class="sub">Todavía no hay otros costos. Agrega cama, gas, luz, mano de obra, etc.</div>'}`;
+  tarjetizarTablas(document.getElementById('economiaDetalle'));
 }
 
 function abrirFormEconomia(tipo){
@@ -4371,7 +4372,7 @@ function diasDeAlcance(bodegaId, productoId, kg){
     dias++;
   }
   // Los días ya pasados sin registrar no cuentan como "alcanza para"
-  const atrasados = Math.max(0, diasEntre(r.ultima, fechaISO(hoy)) - 1);
+  const atrasados = productoId == null ? 0 : Math.max(0, diasEntre(r.ultima, fechaISO(hoy)) - 1);   // un balanceado sin uso no se gastó esos días
   return { dias: Math.max(0, dias - atrasados), conGuia: true, factor };
 }
 
@@ -4430,6 +4431,7 @@ function renderInventario(){
       </table></div>`;
   }).join('');
   cont.innerHTML = bodegas.length ? html : '<div class="sub">Esta granja no tiene bodegas. Créala más abajo, en "Bodegas".</div>';
+  tarjetizarTablas(cont);
 
   // Indicadores
   const inicioMes = new Date(); inicioMes.setDate(1); inicioMes.setHours(0,0,0,0);
@@ -4493,6 +4495,7 @@ function renderMovimientos(){
       </tr>`;
     }).join('')}
   </table></div>`;
+  tarjetizarTablas(cont);
 }
 
 async function anularMovimiento(grupo){
@@ -5082,6 +5085,7 @@ function renderRanking(){
 }
 
 function renderDashboardResumen(){
+  renderHoy();
   cargarEconomiaGranja();
   if (rolActual === 'admin'){ if (empresaDB) renderAvisoRespaldo(); else cargarEmpresa().then(renderAvisoRespaldo).catch(() => renderAvisoRespaldo()); }
   // Validación para evitar errores si no hay granja cargada
@@ -7449,6 +7453,7 @@ async function cargarEconomiaGranja(){
     </tr>`).join('')}
   </table></div>
   <div class="sub" style="margin-top:6px;">En un lote en curso el resultado suele ser negativo hasta que se vende: es lo invertido que falta recuperar.</div>` : '<div class="sub">No hay lotes en curso en esta granja.</div>';
+  tarjetizarTablas(document.getElementById('economiaGranjaDetalle'));
 }
 
 // ============================================================
@@ -9960,4 +9965,133 @@ async function guardarRecepcion(loteId){
   mostrarToast(ev.length ? `Ficha guardada. Ojo: ${ev.length} punto(s) a revisar.` : 'Ficha de recepción guardada.', ev.length ? 'advertencia' : 'exito', 6000);
   if (rolActual === 'galponero') renderParaHoyGalponero();
   else if (loteActual === g){ abrirPestanaRecepcion(g); renderCopilotoLote(); }
+}
+
+
+// ============================================================
+//  TABLAS COMO TARJETAS EN EL CELULAR
+//  Cada celda recibe el nombre de su columna; en pantallas angostas
+//  la fila se ve como una tarjeta "Columna: valor" (ver tema.css).
+// ============================================================
+function tarjetizarTablas(cont){
+  if (!cont) return;
+  cont.querySelectorAll('table').forEach(t => {
+    const cab = t.querySelector('tr');
+    const ths = cab ? [...cab.children].filter(c => c.tagName === 'TH') : [];
+    if (!ths.length) return;
+    const nombres = ths.map(th => th.textContent.trim());
+    t.classList.add('tabla-tarjetas');
+    cab.classList.add('fila-cabecera');
+    [...t.querySelectorAll('tr')].forEach(tr => {
+      if (tr === cab) return;
+      [...tr.children].forEach((td, i) => { if (td.tagName === 'TD') td.setAttribute('data-label', nombres[i] || ''); });
+    });
+  });
+}
+
+// ============================================================
+//  RESUMEN "HOY" (administrador y supervisor)
+//  Lo que pasó hoy en todos los galpones visibles: registros, mortalidad,
+//  alimento, tareas de manejo y lo que requiere atención.
+// ============================================================
+function renderHoy(){
+  const panel = document.getElementById('panelHoy');
+  if (!panel) return;
+  if (!esStaff()){ panel.style.display = 'none'; return; }
+  const vigentes = galpones.map(gp => loteVigente(gp.id)).filter(Boolean);
+  if (!vigentes.length){ panel.style.display = 'none'; return; }
+  panel.style.display = '';
+  const hoy = hoyISO();
+  const d = new Date(); d.setDate(d.getDate() - 1);
+  const ayer = fechaISO(d);
+  const varias = new Set(vigentes.map(g => String((galponDeLote(g) || {}).granjaId))).size > 1;
+  const nombre = g => {
+    const gp = galponDeLote(g);
+    const gr = gp && granjas.find(x => String(x.id) === String(gp.granjaId));
+    return `${gp ? gp.nombre : 'Galpón'}${varias && gr ? ' · ' + gr.nombre : ''}`;
+  };
+  const regDe = (g, f) => { const e = (registrosSimple[g.id] || {})[f]; return e && !e.soloVentas ? e : null; };
+  const huevosDe = e => (e.huevoComercial || 0) + (e.huevoFertil || 0) + (e.huevoExtra || 0) + (e.huevoRoto || 0);
+
+  let conRegistro = 0, mortHoy = 0, mortAyer = 0, kgHoy = 0, huevosHoy = 0, huevosAyer = 0, hayPostura = false;
+  const pendientes = [], tareas = [], atencion = [];
+  vigentes.forEach(g => {
+    const eh = regDe(g, hoy), ea = regDe(g, ayer);
+    if (g.tipo !== 'engorde') hayPostura = true;
+    if (eh){
+      conRegistro++;
+      mortHoy += eh.mort || 0; kgHoy += num(eh.cons); huevosHoy += huevosDe(eh);
+    } else {
+      pendientes.push({ g, texto: ea ? 'Aún sin registro de hoy' : 'Sin registro de hoy ni de ayer', nivel: ea ? 'atencion' : 'alerta' });
+    }
+    if (ea){ mortAyer += ea.mort || 0; huevosAyer += huevosDe(ea); }
+    agendaLote(g).filter(a => a.cuando === 'Hoy' || a.cuando.startsWith('Atrasada')).forEach(a => tareas.push({ g, texto: a.texto, cuando: a.cuando, nivel: a.cuando === 'Hoy' ? 'atencion' : 'alerta' }));
+    // Pico de mortalidad de hoy frente a la semana anterior
+    if (eh && (eh.mort || 0) >= 3){
+      const prev = [];
+      for (let i = 1; i <= 7; i++){ const x = new Date(); x.setDate(x.getDate() - i); const e = regDe(g, fechaISO(x)); if (e) prev.push(e.mort || 0); }
+      const p = promedio(prev);
+      if (p != null && eh.mort >= Math.max(3, p * 2)) atencion.push({ g, nivel: 'alerta', texto: `Mortalidad de hoy: ${eh.mort} aves, más del doble de su promedio (${fmtNum(p, 1)}/día)` });
+    }
+    // Lo más importante del Copiloto (sin repetir días sin registrar)
+    copilotoLote(g, null).filter(m => m.nivel === 'alerta' && !/^Faltan registrar/.test(m.texto)).slice(0, 2)
+      .forEach(m => atencion.push({ g, nivel: 'alerta', texto: m.texto, pestana: 'copiloto' }));
+  });
+  // Inventario: productos en negativo o por acabarse
+  let reponer = 0;
+  try {
+    (existenciasDB || []).forEach(e => {
+      const b = (bodegasDB || []).find(x => String(x.id) === String(e.bodega_id));
+      if (!b || b.activa === false) return;
+      const kg = num(e.cantidad_kg);
+      if (kg < -0.001){ reponer++; return; }
+      if (kg > 0 && (movimientosDB || []).length){
+        const est = diasDeAlcance(b.id, e.producto_id, kg);
+        if (est && est.dias < 5) reponer++;
+      }
+    });
+  } catch (e) {}
+  if (reponer) atencion.push({ inventario: true, nivel: 'atencion', texto: `${reponer} producto(s) en bodega por acabarse o en negativo` });
+
+  const total = vigentes.length;
+  const fechaLarga = new Date().toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long' });
+  const delta = (a, b, menosEsMejor) => {
+    if (!conRegistro || b == null) return '';
+    const dif = a - b;
+    if (!dif) return '<div class="delta" style="color:var(--texto-secundario);">igual que ayer</div>';
+    const bueno = menosEsMejor ? dif < 0 : dif > 0;
+    return `<div class="delta" style="color:${bueno ? 'var(--verde)' : 'var(--rojo)'};">${dif > 0 ? '▲' : '▼'} ${fmtNum(Math.abs(dif), 0)} vs. ayer</div>`;
+  };
+  const item = x => {
+    const acc = x.inventario ? `mostrarTab('inventario', document.querySelector('[data-tab=&quot;inventario&quot;]'))` : `irALoteDesdeHoy(${JSON.stringify(x.g.id)}, ${JSON.stringify(x.pestana || 'registros')})`;
+    return `<button type="button" class="item-hoy" onclick="${acc}">
+      <span class="punto-semaforo ${PUNTO_NIVEL[x.nivel] || 'punto-amarillo'}"></span>
+      <span class="item-hoy-texto">${x.g ? `<b>${esc(nombre(x.g))}</b>` : '<b>Inventario</b>'}${x.cuando && x.cuando !== 'Hoy' ? ` <span class="pill-atrasada">${esc(x.cuando)}</span>` : ''}<br>${esc(x.texto)}</span>
+      <span class="item-hoy-flecha">›</span></button>`;
+  };
+  const columna = (titulo, lista, vacio) => `<div class="columna-hoy">
+      <div class="titulo-columna-hoy">${titulo}${lista.length ? ` <span class="contador-hoy">${lista.length}</span>` : ''}</div>
+      ${lista.length ? lista.slice(0, 6).map(item).join('') + (lista.length > 6 ? `<div class="sub" style="margin:4px 0 0;">y ${lista.length - 6} más…</div>` : '') : `<div class="vacio-hoy">✓ ${vacio}</div>`}
+    </div>`;
+  panel.innerHTML = `
+    <div class="cab-hoy">
+      <div><h3 style="margin:0;">Hoy</h3><div class="sub" style="margin:2px 0 0;">${fechaLarga.charAt(0).toUpperCase() + fechaLarga.slice(1)} · ${total} lote(s) en curso</div></div>
+    </div>
+    <div class="kpis kpis-hoy">
+      <div class="kpi"><div class="label">Registros de hoy</div><div class="valor">${conRegistro} / ${total}</div>
+        <div class="barra-hoy"><div style="width:${Math.round(100 * conRegistro / total)}%"></div></div></div>
+      <div class="kpi"><div class="label">Mortalidad de hoy</div><div class="valor">${conRegistro ? fmtNum(mortHoy, 0) + ' aves' : '—'}</div>${delta(mortHoy, conRegistro ? mortAyer : null, true)}</div>
+      <div class="kpi"><div class="label">Alimento de hoy</div><div class="valor">${conRegistro ? fmtNum(kgHoy, 0) + ' kg' : '—'}</div></div>
+      ${hayPostura ? `<div class="kpi"><div class="label">Huevos de hoy</div><div class="valor">${conRegistro ? fmtNum(huevosHoy, 0) : '—'}</div>${delta(huevosHoy, conRegistro ? huevosAyer : null, false)}</div>` : ''}
+    </div>
+    <div class="grid-hoy">
+      ${columna('Registros pendientes', pendientes, 'Todos los galpones registraron hoy')}
+      ${columna('Tareas de manejo', tareas, 'Sin vacunas ni tareas para hoy')}
+      ${columna('Requiere atención', atencion, 'Nada urgente por ahora')}
+    </div>`;
+}
+
+async function irALoteDesdeHoy(id, pestana){
+  await seleccionarLote(id);
+  if (pestana && pestana !== 'registros' && esStaff()) mostrarPestanaLote(pestana);
 }
