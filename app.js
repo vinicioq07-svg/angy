@@ -4291,14 +4291,82 @@ async function cargarInventario(){
   renderInventario();
 }
 
-// Consumo promedio diario de los últimos 7 días (kg/día) de un producto en una bodega
-function consumoDiario(bodegaId, productoId){
+// Consumo promedio diario reciente (kg/día) de un producto en una bodega.
+// Se divide para los días que de verdad hubo registro (desde el primer consumo de la ventana),
+// no siempre para 7: un lote que recién empieza no se "diluye" en días sin aves.
+function consumoReciente(bodegaId, productoId){
   const desde = new Date(); desde.setHours(0,0,0,0); desde.setDate(desde.getDate() - 7);
-  const total = movimientosDB
-    .filter(m => m.tipo === 'consumo' && String(m.bodega_id) === String(bodegaId) && String(m.producto_id) === String(productoId)
-      && new Date(m.fecha + 'T00:00:00') >= desde)
-    .reduce((s, m) => s - num(m.cantidad_kg), 0);
-  return total / 7;
+  const movs = movimientosDB.filter(m => m.tipo === 'consumo' && String(m.bodega_id) === String(bodegaId) && String(m.producto_id) === String(productoId)
+    && new Date(m.fecha + 'T00:00:00') >= desde && num(m.cantidad_kg) < 0);
+  if (!movs.length) return null;
+  const fechas = movs.map(m => m.fecha).sort();
+  const primera = fechas[0], ultima = fechas[fechas.length - 1];
+  const dias = Math.max(1, diasEntre(primera, ultima) + 1);
+  const total = movs.reduce((s, m) => s - num(m.cantidad_kg), 0);
+  return { total, dias, primera, ultima, kgDia: total / dias, lotes: [...new Set(movs.map(m => m.lote_id).filter(x => x != null))] };
+}
+function consumoDiario(bodegaId, productoId){
+  const r = consumoReciente(bodegaId, productoId);
+  return r ? r.kgDia : 0;
+}
+
+// Gramos por ave y día que pide la guía del lote para un día de vida
+function gramosGuiaDia(g, dia){
+  const prog = guiaDelDia(g, dia);
+  if (prog && prog.alimentoG) return prog.alimentoG;
+  const gu = guiaDe(g);
+  if (!gu || !gu.semanas) return null;
+  const semanas = Object.keys(gu.semanas).map(Number).filter(w => w > 0).sort((a, b) => a - b);
+  if (!semanas.length) return null;
+  const w = Math.min(Math.max(1, Math.ceil(dia / 7)), semanas[semanas.length - 1]);
+  const f = gu.semanas[w];
+  if (!f) return null;
+  if (Number(f.alimentoHembraG) > 0) return Number(f.alimentoHembraG);
+  if (f.consumoAcumG != null){
+    const prev = w > 1 && gu.semanas[w - 1] && gu.semanas[w - 1].consumoAcumG != null ? num(gu.semanas[w - 1].consumoAcumG) : 0;
+    const gDia = (num(f.consumoAcumG) - prev) / 7;
+    return gDia > 0 ? gDia : null;
+  }
+  return null;
+}
+
+// ¿Para cuántos días alcanza el stock? Con aves en crecimiento, el consumo sube cada día:
+// se proyecta día a día con la guía de los lotes que comen ese producto, ajustada a lo que
+// de verdad están comiendo. Sin guía, se usa el promedio real.
+function diasDeAlcance(bodegaId, productoId, kg){
+  const r = consumoReciente(bodegaId, productoId);
+  if (!r || !(r.kgDia > 0) || !(kg > 0)) return null;
+  const prod = productoPorId(productoId);
+  if (!prod || prod.categoria !== 'alimento') return { dias: kg / r.kgDia, conGuia: false };   // medicinas: promedio real
+  const lotesUsan = r.lotes.map(id => lotes.find(l => String(l.id) === String(id))).filter(l => l && !l.finalizado && esFechaCalculable(l.fechaIngreso));
+  const necesidad = (fecha, factor) => lotesUsan.reduce((s, g) => {
+    const gr = gramosGuiaDia(g, diaDeVida(g, fecha));
+    const vivas = saldoAvesHasta(g, fecha).total;
+    return gr && vivas > 0 ? s + gr * vivas / 1000 * factor : s;
+  }, 0);
+  // Cuánto pedía la guía en los días con registro, para saber si comen más o menos que ella
+  let guiaPeriodo = 0;
+  for (let i = 0; i < r.dias; i++){
+    const d = new Date(r.primera + 'T00:00:00'); d.setDate(d.getDate() + i);
+    guiaPeriodo += necesidad(fechaISO(d), 1);
+  }
+  if (!lotesUsan.length || !(guiaPeriodo > 0)) return { dias: kg / r.kgDia, conGuia: false };
+  // Se respeta el nivel real de consumo; de la guía solo se toma cómo va subiendo día a día
+  const factor = Math.min(2, Math.max(0.25, r.total / guiaPeriodo));
+  let resto = kg, dias = 0;
+  const d = new Date(r.ultima + 'T00:00:00');
+  const hoy = new Date(hoyISO() + 'T00:00:00');
+  // Desde el día siguiente al último consumo registrado (los días sin registrar también consumen)
+  while (dias < 365){
+    d.setDate(d.getDate() + 1);
+    const pide = necesidad(fechaISO(d), factor) || r.kgDia;
+    if (resto <= pide){ dias += resto / pide; break; }
+    resto -= pide;
+    dias++;
+  }
+  // Los días ya pasados sin registrar no cuentan como "alcanza para"
+  const atrasados = Math.max(0, diasEntre(r.ultima, fechaISO(hoy)) - 1);
+  return { dias: Math.max(0, dias - atrasados), conGuia: true, factor };
 }
 
 function renderInventario(){
@@ -4330,10 +4398,12 @@ function renderInventario(){
             alcance = '<span class="badge-alerta" style="margin:0;">Stock negativo: falta registrar compras</span>';
             stockBajo++;
           } else if (diario > 0){
-            const dias = kg / diario;
+            const est = diasDeAlcance(b.id, e.producto_id, kg) || { dias: kg / diario };
+            const dias = est.dias;
+            const ayuda = est.conGuia ? 'Proyectado día a día con la guía del lote (el consumo sube mientras las aves crecen), ajustado a lo que están comiendo' : 'Según el consumo promedio de los días registrados';
             alcance = dias < 5
-              ? `<span class="badge-alerta" style="margin:0;">⚠ ${fmtNum(dias)} días</span>`
-              : `${fmtNum(dias, 0)} días`;
+              ? `<span class="badge-alerta" style="margin:0;" title="${ayuda}">⚠ ${fmtNum(dias)} días</span>`
+              : `<span title="${ayuda}">${fmtNum(dias, 0)} días</span>`;
             if (dias < 5) stockBajo++;
           }
           return `<tr>
