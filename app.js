@@ -4294,9 +4294,12 @@ async function cargarInventario(){
 // Consumo promedio diario reciente (kg/día) de un producto en una bodega.
 // Se divide para los días que de verdad hubo registro (desde el primer consumo de la ventana),
 // no siempre para 7: un lote que recién empieza no se "diluye" en días sin aves.
+// productoId = null: todo el alimento de la bodega (para un balanceado que todavía no se usa)
 function consumoReciente(bodegaId, productoId){
   const desde = new Date(); desde.setHours(0,0,0,0); desde.setDate(desde.getDate() - 7);
-  const movs = movimientosDB.filter(m => m.tipo === 'consumo' && String(m.bodega_id) === String(bodegaId) && String(m.producto_id) === String(productoId)
+  const esDelGrupo = m => productoId != null ? String(m.producto_id) === String(productoId)
+    : ((productoPorId(m.producto_id) || {}).categoria === 'alimento');
+  const movs = movimientosDB.filter(m => m.tipo === 'consumo' && String(m.bodega_id) === String(bodegaId) && esDelGrupo(m)
     && new Date(m.fecha + 'T00:00:00') >= desde && num(m.cantidad_kg) < 0);
   if (!movs.length) return null;
   const fechas = movs.map(m => m.fecha).sort();
@@ -4336,7 +4339,7 @@ function gramosGuiaDia(g, dia){
 function diasDeAlcance(bodegaId, productoId, kg){
   const r = consumoReciente(bodegaId, productoId);
   if (!r || !(r.kgDia > 0) || !(kg > 0)) return null;
-  const prod = productoPorId(productoId);
+  const prod = productoId != null ? productoPorId(productoId) : { categoria: 'alimento' };
   if (!prod || prod.categoria !== 'alimento') return { dias: kg / r.kgDia, conGuia: false };   // medicinas: promedio real
   const lotesUsan = r.lotes.map(id => lotes.find(l => String(l.id) === String(id))).filter(l => l && !l.finalizado && esFechaCalculable(l.fechaIngreso));
   const necesidad = (fecha, factor) => lotesUsan.reduce((s, g) => {
@@ -4397,6 +4400,12 @@ function renderInventario(){
           if (kg < 0){
             alcance = '<span class="badge-alerta" style="margin:0;">Stock negativo: falta registrar compras</span>';
             stockBajo++;
+          } else if (!(diario > 0) && esAlimento && kg > 0){
+            // Balanceado que todavía no se usa: cuánto duraría al ritmo actual de las aves de esta bodega
+            const est = diasDeAlcance(b.id, null, kg);
+            alcance = est
+              ? `<span class="sub" style="margin:0;" title="Este balanceado aún no se consume. Es lo que duraría si las aves de esta bodega empezaran a comerlo hoy, con su consumo actual y cómo sube según la guía.">Aún sin uso<br>≈ ${fmtNum(est.dias, est.dias < 10 ? 1 : 0)} días al ritmo actual</span>`
+              : '<span class="sub" style="margin:0;">Aún sin uso</span>';
           } else if (diario > 0){
             const est = diasDeAlcance(b.id, e.producto_id, kg) || { dias: kg / diario };
             const dias = est.dias;
