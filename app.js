@@ -4219,6 +4219,7 @@ const NOMBRES_MOVIMIENTO = {
   traslado_entrada: 'Traslado (entra)', ajuste: 'Ajuste por conteo', consumo: 'Consumo'
 };
 let _tipoMovimiento = null;
+let _grupoEditando = null;   // movimiento que se está corrigiendo (null = uno nuevo)
 
 function bodegasDeGranja(){
   if (!granjaActual) return bodegasDB;
@@ -4365,7 +4366,8 @@ function renderMovimientos(){
         lote ? `Lote ${lote.numero} · ${esc((galponDeLote(lote) || {}).nombre || '')}` : ''].filter(Boolean).join(' · ');
       let anular = '';
       if (rolActual === 'admin' && m.tipo !== 'consumo' && m.grupo && !gruposVistos.has(m.grupo)){
-        anular = `<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="anularMovimiento('${esc(m.grupo)}')">Anular</button>`;
+        const editable = ['compra', 'produccion', 'traslado_salida', 'traslado_entrada'].includes(m.tipo);
+        anular = `<div style="display:flex; gap:4px;">${editable ? `<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="editarMovimiento('${esc(m.grupo)}')">Editar</button>` : ''}<button class="btn-secundario" style="padding:3px 8px; min-height:auto; font-size:11px;" onclick="anularMovimiento('${esc(m.grupo)}')">Anular</button></div>`;
       }
       if (m.grupo) gruposVistos.add(m.grupo);
       return `<tr>
@@ -4391,6 +4393,61 @@ async function anularMovimiento(grupo){
   await cargarInventario();
 }
 
+// Corregir una compra, producción o traslado: abre el formulario con sus datos
+function editarMovimiento(grupo){
+  if (rolActual !== 'admin') return;
+  const filas = movimientosDB.filter(m => m.grupo === grupo && m.tipo !== 'consumo');
+  if (!filas.length){ mostrarToast('No se encontró el movimiento.', 'advertencia'); return; }
+  const esTraslado = filas.some(m => m.tipo.startsWith('traslado'));
+  const tipo = esTraslado ? 'traslado' : filas[0].tipo;
+  const lineasOrigen = esTraslado ? filas.filter(m => m.tipo === 'traslado_salida') : filas;
+  const salida = lineasOrigen[0];
+  const entrada = esTraslado ? filas.find(m => m.tipo === 'traslado_entrada') : null;
+  _grupoEditando = grupo;
+  abrirFormMovimiento(tipo);
+  const fijar = (id, v) => { const el = document.getElementById(id); if (!el || v == null) return; if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === String(v))) return; el.value = v; };
+  fijar('movFecha', salida.fecha);
+  fijar('movBodega', salida.bodega_id);
+  if (entrada) fijar('movDestino', entrada.bodega_id);
+  fijar('movProveedor', salida.proveedor_id);
+  fijar('movDocumento', salida.documento);
+  fijar('movObservacion', salida.observacion);
+  const cont = document.getElementById('lineasMovimiento');
+  cont.innerHTML = '';
+  lineasOrigen.forEach(m => {
+    agregarLineaMovimiento();
+    const linea = cont.lastElementChild;
+    const sel = linea && linea.querySelector('.mov-producto');
+    if (!sel) return;
+    if (![...sel.options].some(o => o.value === String(m.producto_id))){
+      const p = productoPorId(m.producto_id);
+      sel.insertAdjacentHTML('beforeend', `<option value="${m.producto_id}">${esc(p ? p.nombre : 'Producto')}</option>`);
+    }
+    sel.value = String(m.producto_id);
+    actualizarLineaMovimiento(sel);
+    const kg = Math.abs(num(m.cantidad_kg));
+    const selU = linea.querySelector('.mov-unidad');
+    let cantidad = kg, factor = 1;
+    if (m.sacos && num(m.kg_por_saco) > 0){
+      const p = productoPorId(m.producto_id);
+      const val = (!p || p.categoria === 'alimento' ? 's:' : 'p:') + num(m.kg_por_saco);
+      if (![...selU.options].some(o => o.value === val)){
+        selU.insertAdjacentHTML('afterbegin', `<option value="${val}">${val.startsWith('s:') ? `Sacos de ${fmtNum(num(m.kg_por_saco))} kg` : `Presentación de ${fmtNum(num(m.kg_por_saco))}`}</option>`);
+      }
+      selU.value = val;
+      cantidad = Math.abs(num(m.sacos));
+      factor = num(m.kg_por_saco);
+    } else {
+      const sinPresentacion = [...selU.options].find(o => o.value === 'kg' || o.value === 'u');
+      if (sinPresentacion) selU.value = sinPresentacion.value;
+    }
+    actualizarLineaMovimiento(selU);
+    linea.querySelector('.mov-cantidad').value = +cantidad.toFixed(4);
+    const precio = linea.querySelector('.mov-precio');
+    if (precio && m.costo_unitario != null) precio.value = +(num(m.costo_unitario) * factor).toFixed(4);
+  });
+}
+
 // ---------- Formulario de movimientos ----------
 const AYUDAS_MOVIMIENTO = {
   compra: 'Registra lo que llega del proveedor. El costo promedio se actualiza solo.',
@@ -4410,12 +4467,14 @@ function abrirFormMovimiento(tipo){
   if (!bodegasDeGranja().length){ mostrarToast('Crea primero una bodega para esta granja.', 'advertencia'); return; }
   _tipoMovimiento = tipo;
   const titulos = { compra: 'Registrar compra', produccion: 'Registrar producción propia', traslado: 'Traslado entre bodegas', ajuste: 'Ajuste por conteo físico' };
-  document.getElementById('tituloMovimiento').textContent = titulos[tipo];
+  document.getElementById('tituloMovimiento').textContent = _grupoEditando ? titulos[tipo].replace(/^Registrar /, 'Corregir ').replace(/^Traslado/, 'Corregir traslado') : titulos[tipo];
+  const btnG = document.getElementById('btnGuardarMovimiento');
+  if (btnG) btnG.textContent = _grupoEditando ? 'Guardar corrección' : 'Guardar';
   document.getElementById('ayudaMovimiento').textContent = AYUDAS_MOVIMIENTO[tipo];
   const central = bodegasDeGranja().find(b => b.galpon_id == null);
   let cab = `<div class="fila-campos">
       <div class="campo"><label>Fecha</label><input type="date" id="movFecha" value="${hoyISO()}" max="${hoyISO()}"></div>
-      <div class="campo"><label>${tipo === 'traslado' ? 'Bodega de origen' : 'Bodega'}</label><select id="movBodega">${opcionesBodegas(central ? central.id : null)}</select></div>`;
+      <div class="campo"><label>${tipo === 'traslado' ? 'Bodega de origen' : 'Bodega'}</label><select id="movBodega" ${tipo === 'traslado' ? 'onchange="cambioOrigenTraslado()"' : ''}>${opcionesBodegas(central ? central.id : null)}</select></div>`;
   if (tipo === 'traslado'){
     cab += `<div class="campo"><label>Bodega de destino</label><select id="movDestino">${opcionesBodegas(bodegasDeGranja().find(b => b.galpon_id != null)?.id)}</select></div>`;
   }
@@ -4440,14 +4499,62 @@ function abrirFormMovimiento(tipo){
 function cerrarFormMovimiento(){
   document.getElementById('panelMovimiento').style.display = 'none';
   _tipoMovimiento = null;
+  _grupoEditando = null;
+}
+
+// Lo que hay de un producto en una bodega (en kg o en su unidad). Si se está corrigiendo un traslado,
+// se suma lo que ese traslado ya había sacado de la bodega.
+function disponibleEnBodega(bodegaId, productoId){
+  const e = existenciasDB.find(x => String(x.bodega_id) === String(bodegaId) && String(x.producto_id) === String(productoId));
+  let kg = e ? num(e.cantidad_kg) : 0;
+  if (_grupoEditando){
+    movimientosDB.filter(m => m.grupo === _grupoEditando && m.tipo === 'traslado_salida' && String(m.bodega_id) === String(bodegaId) && String(m.producto_id) === String(productoId))
+      .forEach(m => { kg -= num(m.cantidad_kg); });
+  }
+  return kg;
+}
+
+function textoDisponible(p, kg){
+  if (!p || p.categoria === 'alimento'){
+    const kgSaco = p && num(p.kg_por_saco) > 0 ? num(p.kg_por_saco) : 40;
+    return `${fmtNum(kg / kgSaco, 1)} sacos`;
+  }
+  return textoCantidadProducto(p, kg);
+}
+
+// Al cambiar la bodega de origen de un traslado, las líneas muestran solo lo que hay en ella
+function cambioOrigenTraslado(){
+  const cont = document.getElementById('lineasMovimiento');
+  if (!cont) return;
+  const previas = [...cont.querySelectorAll('.linea-mov')].map(l => ({ prod: l.querySelector('.mov-producto').value, cant: l.querySelector('.mov-cantidad').value, uni: l.querySelector('.mov-unidad').value }));
+  cont.innerHTML = '';
+  (previas.length ? previas : [{}]).forEach(v => {
+    agregarLineaMovimiento();
+    const linea = cont.lastElementChild;
+    const sel = linea && linea.querySelector('.mov-producto');
+    if (!sel || !v.prod || ![...sel.options].some(o => o.value === v.prod)) return;
+    sel.value = v.prod;
+    actualizarLineaMovimiento(sel);
+    linea.querySelector('.mov-cantidad').value = v.cant || '';
+    if (v.uni && [...linea.querySelector('.mov-unidad').options].some(o => o.value === v.uni)) linea.querySelector('.mov-unidad').value = v.uni;
+  });
 }
 
 function agregarLineaMovimiento(){
   const cont = document.getElementById('lineasMovimiento');
   if (!cont) return;
   const tipo = _tipoMovimiento;
-  const productos = productosDisponibles.filter(p => p.categoria !== 'ave_bb')
+  let productos = productosDisponibles.filter(p => p.categoria !== 'ave_bb')
     .sort((a, b) => String(a.categoria).localeCompare(String(b.categoria)) || String(a.nombre).localeCompare(String(b.nombre)));
+  // Traslado: solo lo que hay en la bodega de origen, con su cantidad
+  const origen = tipo === 'traslado' ? document.getElementById('movBodega')?.value : null;
+  if (tipo === 'traslado'){
+    productos = productos.filter(p => disponibleEnBodega(origen, p.id) > 0.0001);
+    if (!productos.length){
+      if (!cont.querySelector('.sin-stock-traslado')) cont.insertAdjacentHTML('beforeend', '<div class="sub sin-stock-traslado">La bodega de origen no tiene productos en existencia para trasladar.</div>');
+      return;
+    }
+  }
   const etiquetaCantidad = tipo === 'ajuste' ? 'Cantidad real contada' : 'Cantidad';
   const etiquetaPrecio = tipo === 'ajuste' ? 'Costo por kg/unidad (solo si sube el stock, opcional)' : (tipo === 'produccion' ? 'Costo' : 'Precio');
   const div = document.createElement('div');
@@ -4457,7 +4564,7 @@ function agregarLineaMovimiento(){
     <div class="campo" style="min-width:180px;"><label>Producto</label>
       <select class="mov-producto" onchange="actualizarLineaMovimiento(this)">
         <option value="">Seleccione...</option>
-        ${productos.map(p => `<option value="${p.id}">${esc(p.nombre)}${p.categoria !== 'alimento' ? ' (' + esc(p.unidad_medida || p.categoria) + ')' : ''}</option>`).join('')}
+        ${productos.map(p => `<option value="${p.id}">${esc(p.nombre)}${tipo === 'traslado' ? ' — hay ' + esc(textoDisponible(p, disponibleEnBodega(origen, p.id))) : (p.categoria !== 'alimento' ? ' (' + esc(p.unidad_medida || p.categoria) + ')' : '')}</option>`).join('')}
       </select></div>
     <div class="campo" style="min-width:90px;"><label>${etiquetaCantidad}</label><input type="number" class="mov-cantidad" min="0" step="0.01"></div>
     <div class="campo" style="min-width:140px;"><label>Unidad</label><select class="mov-unidad" onchange="actualizarLineaMovimiento(this)"></select></div>
@@ -4537,6 +4644,14 @@ async function guardarMovimiento(){
         l.costo_kg = l.kg_por_saco ? precio / l.kg_por_saco : precio;
       }
     }
+    if (tipo === 'traslado'){
+      const hay = disponibleEnBodega(cabecera.bodega_id, productoId);
+      if (kg > hay + 0.001){
+        const p = productoPorId(productoId);
+        mostrarToast(`En la bodega de origen solo hay ${textoDisponible(p, Math.max(0, hay))} de ${p ? p.nombre : 'ese producto'}.`, 'advertencia', 6000);
+        return;
+      }
+    }
     lineas.push(l);
   }
   if (!lineas.length){ mostrarToast('Agrega al menos un producto.', 'advertencia'); return; }
@@ -4544,11 +4659,18 @@ async function guardarMovimiento(){
 
   const btn = document.getElementById('btnGuardarMovimiento');
   btn.disabled = true;
-  const { data, error } = await supabaseClient.rpc('registrar_movimientos', { p_cabecera: cabecera, p_lineas: lineas });
+  const editando = _grupoEditando;
+  const { data, error } = editando
+    ? await supabaseClient.rpc('editar_movimientos', { p_grupo: editando, p_cabecera: cabecera, p_lineas: lineas })
+    : await supabaseClient.rpc('registrar_movimientos', { p_cabecera: cabecera, p_lineas: lineas });
   btn.disabled = false;
-  if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error', 6000); return; }
+  if (error){
+    const falta = /editar_movimientos|Could not find the function/i.test(error.message || '');
+    mostrarToast(editando && falta ? 'Para corregir movimientos, ejecuta en Supabase sql/27_editar_movimientos.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error', 7000);
+    return;
+  }
   cerrarFormMovimiento();
-  mostrarToast(tipo === 'ajuste' && data && data.lineas === 0 ? 'El conteo coincide con el sistema: no hubo cambios.' : 'Movimiento registrado.', 'exito');
+  mostrarToast(editando ? 'Movimiento corregido. El stock y los costos se recalcularon.' : tipo === 'ajuste' && data && data.lineas === 0 ? 'El conteo coincide con el sistema: no hubo cambios.' : 'Movimiento registrado.', 'exito');
   await cargarInventario();
 }
 
@@ -4602,10 +4724,74 @@ async function cambiarEstadoBodega(id){
   const activar = b.activa === false;
   if (!activar){
     const ex = existenciasDB.filter(e => String(e.bodega_id) === String(id) && Math.abs(num(e.cantidad_kg)) > 0.0001);
-    if (ex.length && !confirm('Esta bodega todavía tiene stock. ¿Desactivarla de todos modos? (Conviene trasladar o ajustar primero.)')) return;
+    if (ex.length){ abrirCierreBodega(b, ex); return; }
   }
   const { error } = await supabaseClient.from('bodegas').update({ activa: activar }).eq('id', b.id);
   if (error){ mostrarToast('No se pudo actualizar: ' + mensajeError(error), 'error'); return; }
+  await cargarInventario();
+}
+
+// ---------- Desactivar una bodega que todavía tiene saldo ----------
+function abrirCierreBodega(b, ex){
+  const otras = bodegasDeGranja().filter(x => x.activa !== false && String(x.id) !== String(b.id));
+  const positivos = ex.filter(e => num(e.cantidad_kg) > 0), negativos = ex.filter(e => num(e.cantidad_kg) < 0);
+  const fila = e => {
+    const p = productoPorId(e.producto_id), kg = num(e.cantidad_kg);
+    return `<tr><td>${esc(p ? p.nombre : 'Producto')}</td><td style="white-space:nowrap; color:${kg < 0 ? 'var(--rojo)' : 'inherit'};"><b>${kg < 0 ? '−' : ''}${esc(textoDisponible(p, Math.abs(kg)))}</b></td>
+      <td class="sub" style="margin:0;">${kg < 0 ? 'Se consumió sin compra registrada' : 'En existencia'}</td></tr>`;
+  };
+  document.getElementById('modalTitulo').textContent = `Desactivar ${nombreBodega(b)}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="sub" style="margin-bottom:8px;">Esta bodega todavía tiene saldo:</div>
+    <div class="tabla-scroll"><table>${positivos.map(fila).join('')}${negativos.map(fila).join('')}</table></div>
+    ${negativos.length ? `<div class="sub" style="margin:8px 0;">El saldo negativo aparece cuando se descuenta un consumo antes de registrar la compra. Al pasarlo a otra bodega, se compensa cuando registres la compra en esa bodega.</div>` : ''}
+    ${otras.length ? `
+      <div class="campo" style="margin-top:10px;"><label>Pasar el saldo a</label>
+        <select id="cierreDestino">${otras.map(x => `<option value="${x.id}" ${x.galpon_id != null ? 'selected' : ''}>${esc(nombreBodega(x))}</option>`).join('')}</select></div>
+      <div class="sub" style="margin:4px 0 12px;">${[positivos.length ? 'Lo que hay se traslada a esa bodega' : '', negativos.length ? 'lo que falta (negativo) pasa a esa bodega para que la compra lo compense allí' : ''].filter(Boolean).join('; ')}. Luego se desactiva esta bodega.</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+        <button type="button" class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+        <button type="button" class="btn-secundario" onclick="desactivarBodegaSinMover('${esc(b.id)}')">Solo desactivar</button>
+        <button type="button" id="btnCierreBodega" onclick="trasladarYDesactivarBodega('${esc(b.id)}')">Pasar saldo y desactivar</button>
+      </div>`
+    : `<div class="rol-nota" style="margin-top:10px; text-align:left;">No hay otra bodega activa en esta granja para pasar el saldo. Si vas a usar la bodega de un galpón, créala primero en "Bodegas" y vuelve a tocar <b>Desactivar</b>.</div>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:10px;">
+        <button type="button" class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+        <button type="button" class="btn-secundario" onclick="desactivarBodegaSinMover('${esc(b.id)}')">Desactivar de todos modos</button>
+      </div>`}`;
+  document.getElementById('modalEdicion').classList.add('active');
+}
+
+async function desactivarBodegaSinMover(id){
+  if (rolActual !== 'admin') return;
+  if (!confirm('El saldo quedará en la bodega inactiva y no se verá en el inventario. ¿Continuar?')) return;
+  const b = bodegasDB.find(x => String(x.id) === String(id));
+  const { error } = await supabaseClient.from('bodegas').update({ activa: false }).eq('id', b ? b.id : id);
+  if (error){ mostrarToast('No se pudo actualizar: ' + mensajeError(error), 'error'); return; }
+  cerrarModal();
+  await cargarInventario();
+}
+
+async function trasladarYDesactivarBodega(id){
+  if (rolActual !== 'admin') return;
+  const destino = document.getElementById('cierreDestino').value;
+  const b = bodegasDB.find(x => String(x.id) === String(id));
+  const ex = existenciasDB.filter(e => String(e.bodega_id) === String(id) && Math.abs(num(e.cantidad_kg)) > 0.0001);
+  const btn = document.getElementById('btnCierreBodega');
+  if (btn) btn.disabled = true;
+  const obs = `Cierre de ${b ? nombreBodega(b) : 'bodega'}`;
+  const mover = async (origen, dest, filas) => filas.length ? supabaseClient.rpc('registrar_movimientos', {
+    p_cabecera: { tipo: 'traslado', fecha: hoyISO(), bodega_id: origen, bodega_destino_id: dest, observacion: obs },
+    p_lineas: filas.map(e => ({ producto_id: e.producto_id, cantidad_kg: +Math.abs(num(e.cantidad_kg)).toFixed(4) }))
+  }) : { error: null };
+  // Lo que hay sale hacia el destino; lo negativo se compensa trayendo esa cantidad desde el destino
+  let r = await mover(id, destino, ex.filter(e => num(e.cantidad_kg) > 0));
+  if (!r.error) r = await mover(destino, id, ex.filter(e => num(e.cantidad_kg) < 0));
+  if (!r.error) r = await supabaseClient.from('bodegas').update({ activa: false }).eq('id', b ? b.id : id);
+  if (btn) btn.disabled = false;
+  if (r.error){ mostrarToast('No se pudo completar: ' + mensajeError(r.error), 'error', 7000); await cargarInventario(); return; }
+  cerrarModal();
+  mostrarToast('Saldo trasladado y bodega desactivada.', 'exito');
   await cargarInventario();
 }
 
