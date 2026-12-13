@@ -796,6 +796,7 @@ function mostrarTab(id, el){
 }
 
 function volverAGalpones(){
+  autoguardarTactil();
   document.body.classList.remove('modo-galponero');
   // La línea de información del lote solo se muestra dentro de un lote
   const info = document.getElementById('infoLote');
@@ -992,7 +993,7 @@ function renderGridGalpones(){
             <div>Semana ${semanaDeGalpon(lote)}</div>
           </div>`;
       } else {
-        div.innerHTML = `<h4 class="cabecera-galpon">${esc(galpon.nombre)}
+        div.innerHTML = `<h4 class="cabecera-galpon">${esc(galpon.nombre)}${rolActual === 'admin' ? `<button type="button" class="btn-renombrar" title="Cambiar nombre" aria-label="Cambiar nombre del galpón" onclick="event.stopPropagation(); abrirRenombrarGalpon(${galpon.id})">✏️</button>` : ''}
             <button class="btn-secundario btn-historial" onclick="event.stopPropagation(); verHistorialGalpon(${galpon.id})">📊 Historial</button>
             <span class="flecha-galpon" aria-hidden="true">›</span></h4>
           ${badgeAlerta ? `<div style="margin:2px 0 6px;">${badgeAlerta}</div>` : ''}
@@ -1002,7 +1003,7 @@ function renderGridGalpones(){
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
       if (esStaff()) {
-        div.innerHTML = `<h4 class="cabecera-galpon">${esc(galpon.nombre)}
+        div.innerHTML = `<h4 class="cabecera-galpon">${esc(galpon.nombre)}${rolActual === 'admin' ? `<button type="button" class="btn-renombrar" title="Cambiar nombre" aria-label="Cambiar nombre del galpón" onclick="event.stopPropagation(); abrirRenombrarGalpon(${galpon.id})">✏️</button>` : ''}
             ${lotesDeGalpon(galpon.id).length ? `<button class="btn-secundario btn-historial" onclick="verHistorialGalpon(${galpon.id})">📊 Historial</button>` : ''}</h4>
           <div class="sub">Sin lote activo</div>
           ${htmlUltimoLote(galpon.id)}
@@ -1170,6 +1171,7 @@ async function cargarRegistrosDelLote(loteId) {
 async function seleccionarLote(id){
   const g = lotes.find(x => x.id === id);
   if (!g) return;
+  if (loteActual && loteActual !== g) autoguardarTactil();
   const galpon = galponDeLote(g);
 
   if (g.finalizado){
@@ -1315,7 +1317,7 @@ function toggleFormNuevoLote(galponId){
 
   if (_galponParaNuevoLote){
     const galpon = galpones.find(g => g.id === _galponParaNuevoLote);
-    const numeroSiguiente = lotesDeGalpon(galpon.id).length + 1;
+    const numeroSiguiente = siguienteNumeroLote(galpon.id);
     document.getElementById('tituloNuevoLote').textContent = `Iniciar lote ${numeroSiguiente} — ${galpon.nombre}`;
     campoSelect.style.display = 'none';
     campoNombre.style.display = 'block';
@@ -1333,6 +1335,7 @@ function toggleFormNuevoLote(galponId){
       select.innerHTML = disponibles.map(g => `<option value="${g.id}">${g.nombre}</option>`).join('');
     }
   }
+  actualizarNumeroNuevoLote();
 }
 
 // Muestra los campos según el tipo de crianza y el sexo del lote.
@@ -1403,7 +1406,7 @@ async function crearLote(){
   const precioAve = parseFloat(document.getElementById(esRepro ? 'nlPrecioAveRepro' : 'nlPrecioAve').value);
 
   // Número de lote: el siguiente al mayor que tenga ese galpón
-  const numeroLote = lotes.filter(l => l.galponId === galponId).reduce((max, l) => Math.max(max, l.numero || 0), 0) + 1;
+  const numeroLote = siguienteNumeroLote(galponId);
 
   try {
     // Busca la raza en Supabase (o la crea si es nueva)
@@ -2881,7 +2884,30 @@ function renderListaUsuarios(){
   const cont = document.getElementById('listaUsuarios');
   if (!cont) return;
   if (usuarios.length === 0){ cont.innerHTML = '<div class="sub">Todavía no hay usuarios.</div>'; return; }
-  cont.innerHTML = usuarios.map(u => {
+  // Filtros: granja, rol y texto
+  const selG = document.getElementById('filtroUsuarioGranja');
+  if (selG){
+    const actual = selG.value;
+    selG.innerHTML = '<option value="">Todas las granjas</option>' + granjas.map(gr => `<option value="${esc(gr.id)}">${esc(gr.nombre)}</option>`).join('');
+    if ([...selG.options].some(o => o.value === actual)) selG.value = actual;
+  }
+  const fGranja = selG ? selG.value : '';
+  const fRol = (document.getElementById('filtroUsuarioRol') || {}).value || '';
+  const fTexto = ((document.getElementById('filtroUsuarioTexto') || {}).value || '').trim().toLowerCase();
+  const granjasDeUsuario = u => u.rol === 'galponero'
+    ? [...new Set((u.galpones || []).map(id => (galpones.find(g => g.id === id) || {}).granjaId).filter(x => x != null).map(String))]
+    : u.rol === 'supervisor' && (u.granjas || []).length ? u.granjas.map(String) : null;   // null = todas
+  const orden = { admin: 0, supervisor: 1, galponero: 2 };
+  const lista = usuarios.filter(u => {
+    if (fRol && u.rol !== fRol) return false;
+    if (fGranja){ const gs = granjasDeUsuario(u); if (gs && !gs.includes(String(fGranja))) return false; }
+    if (fTexto && !(`${u.nombre || ''} ${u.email || ''}`.toLowerCase().includes(fTexto))) return false;
+    return true;
+  }).sort((a, b) => (orden[a.rol] ?? 9) - (orden[b.rol] ?? 9) || String(a.nombre).localeCompare(String(b.nombre)));
+  const contador = document.getElementById('contadorUsuarios');
+  if (contador) contador.textContent = lista.length === usuarios.length ? `${usuarios.length} usuario(s)` : `${lista.length} de ${usuarios.length} usuario(s)`;
+  if (!lista.length){ cont.innerHTML = '<div class="sub">Ningún usuario coincide con el filtro.</div>'; return; }
+  cont.innerHTML = '<div class="grid-usuarios">' + lista.map(u => {
     const susGalpones = (u.galpones || []).map(id => galpones.find(g => g.id === id)).filter(Boolean);
     const granjasIds = [...new Set(susGalpones.map(g => g.granjaId))];
     const granja = u.rol === 'galponero'
@@ -2896,7 +2922,7 @@ function renderListaUsuarios(){
       <div class="sub">${esc(u.email || '')}<br>Granja: ${esc(granja)}${u.rol === 'galponero' ? ' · Galpón: ' + esc(galponTxt) : ''}</div>
       <button class="btn-secundario" onclick="toggleFormNuevoUsuario('${esc(u.id)}')">✏️ Editar</button>
     </div>`;
-  }).join('');
+  }).join('') + '</div>';
 }
 
 let _usuarioEnEdicion = null;
@@ -3660,11 +3686,21 @@ function renderParaHoyGalponero(){
         <button type="button" class="btn-secundario" style="padding:6px 12px; min-height:auto; font-size:13px;" onclick="activarAvisos()">Activar</button>
         <button type="button" class="cerrar-recordatorio" aria-label="Ocultar por hoy" onclick="ocultarRecordatorioAvisos()">✕</button>
       </div>` : '';
-  cont.innerHTML = recordatorio + htmlTarjetaRecepcionGalponero(g) + htmlAyerYSugerido(g, true) + (agenda.length
-    ? `<div class="rol-nota" style="margin:0 0 12px; background:var(--amarillo-suave); border-color:var(--amarillo);">
-        <b>📋 Para hoy</b>${agenda.map(a => `<div style="margin-top:4px;">• <b>${esc(a.cuando)}:</b> ${esc(a.texto)}</div>`).join('')}
-      </div>`
-    : '');
+  cont.innerHTML = htmlAyerYSugerido(g, true) + htmlComoVaLote(g);
+  if (_comoVa.abierto) setTimeout(dibujarComoVaLote, 0);
+  // Los avisos van a la campana de arriba (más limpio)
+  const items = [];
+  if (recordatorio) items.push({ icono: '🔔', nivel: 'atencion', html: 'Activa los avisos para recibir cada mañana tus tareas.',
+    botones: `<button type="button" class="btn-chico" onclick="activarAvisos()">Activar</button><button type="button" class="btn-secundario btn-chico" onclick="ocultarRecordatorioAvisos()">Hoy no</button>` });
+  const recep = itemRecepcionGalponero(g);
+  if (recep) items.push(recep);
+  const faltan = diasSinRegistrarGalponero(g);
+  if (faltan.length) items.push({ icono: '📅', nivel: faltan.length >= 2 ? 'alerta' : 'atencion',
+    html: `Falta registrar ${faltan.length === 1 ? 'el día' : faltan.length + ' días'}: <b>${faltan.slice(0, 3).map(fechaCorta).join(', ')}</b>${faltan.length > 3 ? '…' : ''}`,
+    botones: `<button type="button" class="btn-chico" onclick="irADiaTactil('${faltan[0]}')">Registrar ${esc(fechaCorta(faltan[0]))}</button>` });
+  agenda.forEach(a => items.push({ icono: '📋', nivel: a.cuando.startsWith('Atrasada') ? 'alerta' : a.cuando === 'Hoy' ? 'atencion' : 'ok',
+    html: `<b>${esc(a.cuando)}:</b> ${esc(a.texto)}` }));
+  renderCampanaAvisos(items);
 }
 
 function ocultarRecordatorioAvisos(){
@@ -5543,10 +5579,12 @@ function inicializarVistaTactil() {
 
   // Mortalidad según el sexo del lote: hembras, machos o ambos
   const sexo = sexoDeLote(g);
-  const filaHembras = document.getElementById('tactilMortH').closest('.fila-tactil');
+  const filaHembras = document.getElementById('filaMortHembras');
   const filaMachos = document.getElementById('filaMortMachos');
+  const filaTotal = document.getElementById('filaMortTotal');
   if (filaHembras) filaHembras.style.display = sexo === 'machos' ? 'none' : 'flex';
   if (filaMachos) filaMachos.style.display = sexo === 'hembras' ? 'none' : 'flex';
+  if (filaTotal) filaTotal.style.display = sexo === 'mixto' ? 'flex' : 'none';
 
   // 2. Producción: ponedora = comercial G, M, P y roto; reproductora = fértil, comercial G y P, extra y roto
   const visiblesPorTipo = {
@@ -5596,6 +5634,7 @@ function cambiarDiaTactil(dias) {
     return;
   }
 
+  autoguardarTactil();
   fechaTactilActual = fechaISO(fechaActual);
   actualizarFechaTactil();
 }
@@ -5665,9 +5704,11 @@ function actualizarFechaTactil() {
   medicinasTactilesTemp = datos.medicinas ? datos.medicinas.map(m => ({ ...m })) : [];
   renderizarMedicinasTactiles();
 
-  // 🔒 Si el día ya se guardó, queda bloqueado para el galponero
-  const yaGuardado = !!entradas[fechaTactilActual] && !entradas[fechaTactilActual].soloVentas;
-  // "Ayer y alimento de hoy" y "Para hoy" solo cuando la fecha está disponible para registrar
+  // 🔒 Un día guardado se puede seguir completando HASTA QUE TERMINA ESE DÍA; después queda cerrado
+  const existe = !!entradas[fechaTactilActual] && !entradas[fechaTactilActual].soloVentas;
+  const esHoy = fechaTactilActual === hoyISO();
+  const yaGuardado = existe && !esHoy;
+  // "Ayer y alimento de hoy" y "Cómo va tu lote" solo cuando la fecha está disponible para registrar
   const paraHoy = document.getElementById('paraHoyTactil');
   if (paraHoy) paraHoy.style.display = yaGuardado ? 'none' : '';
   const zonaConsumo = document.getElementById('zonaIngresoConsumo');
@@ -5710,7 +5751,13 @@ function actualizarFechaTactil() {
 
   renderMuestraTactil(yaGuardado);
   actualizarTotalHuevos();
+  actualizarTotalMortalidad();
+  _snapTactil = snapshotTactil();
+  _claveSnapTactil = g.id + '|' + fechaTactilActual;
+  if (rolActual === 'galponero') iniciarAutoguardadoTactil();
   renderParaHoyGalponero();
+  renderSemanaTactil();
+  actualizarEstadoGuardadoTactil();
 }
 
 const FILAS_HUEVO = ['filaHuevoFertil', 'filaHuevoG', 'filaHuevoM', 'filaHuevoP', 'filaHuevoExtra', 'filaHuevoRoto'];
@@ -5985,9 +6032,13 @@ function registroLocalDesdeFormulario(datos){
   };
 }
 
-async function guardarTactil() {
+async function guardarTactil(opciones) {
+  const auto = !!(opciones && opciones.auto);
   const g = loteActual;
-  if (!g || _guardandoTactil) return;
+  if (!g || _guardandoTactil) return false;
+  const fecha = fechaTactilActual;            // se fija aquí: si cambia la fecha mientras guarda, no se confunde
+  const esHoy = fecha === hoyISO();
+  const avisoError = (t, tipo) => { if (!auto) mostrarToast(t, tipo || 'advertencia'); };
 
   const sexoLote = sexoDeLote(g);
   const mortH = sexoLote !== 'machos' ? (parseInt(document.getElementById('tactilMortH')?.value) || 0) : 0;
@@ -5999,45 +6050,47 @@ async function guardarTactil() {
   const muestra = calcularMuestra(pesosMuestraTemp);
 
   const hv = leerHuevosTactil(g.tipo);
-  if (hv.error) { mostrarToast(hv.error, 'advertencia'); return; }
+  if (hv.error) { avisoError(hv.error); return false; }
   const huevoComercial = hv.comercial, huevoFertil = hv.fertil, huevoExtra = hv.extra, huevoRoto = hv.roto, pesoHuevo = hv.pesoPromedio;
 
   if (hv.negativo || [mortH, mortM, huevoComercial, huevoFertil, huevoExtra, huevoRoto].some(n => n < 0) || (peso != null && peso < 0) || (agua != null && agua < 0)) {
-    mostrarToast('Los valores no pueden ser negativos.', 'advertencia');
-    return;
+    avisoError('Los valores no pueden ser negativos.');
+    return false;
   }
 
   // Validación de saldo (la base de datos también lo valida)
   const entradas = registrosSimple[g.id] || (registrosSimple[g.id] = {});
+  const existia = !!entradas[fecha] && !entradas[fecha].soloVentas;
   let saldoActual = g.numInicial;
-  Object.keys(entradas).filter(k => k !== fechaTactilActual).forEach(k => {
+  Object.keys(entradas).filter(k => k !== fecha).forEach(k => {
     saldoActual -= (entradas[k].mortH || 0) + (entradas[k].mortM || 0) + (entradas[k].salida || 0);
   });
   if ((mortH + mortM) > saldoActual) {
-    mostrarToast(`Error: El saldo es de ${saldoActual} aves.`, 'error');
-    return;
+    avisoError(`Error: El saldo es de ${saldoActual} aves.`, 'error');
+    return false;
   }
   // En lotes mixtos se valida cada sexo por separado
   if (sexoLote === 'mixto') {
     let saldoH = g.numInicialH, saldoM = g.numInicialM;
-    Object.keys(entradas).filter(k => k !== fechaTactilActual).forEach(k => {
+    Object.keys(entradas).filter(k => k !== fecha).forEach(k => {
       saldoH -= entradas[k].mortH || 0; saldoM -= entradas[k].mortM || 0;
     });
     if (mortH > saldoH || mortM > saldoM) {
-      mostrarToast(`Error: quedan ${saldoH} hembras y ${saldoM} machos.`, 'error');
-      return;
+      avisoError(`Error: quedan ${saldoH} hembras y ${saldoM} machos.`, 'error');
+      return false;
     }
   }
 
-  if (!confirm('¿Guardar el registro de este día? Una vez guardado ya no podrás modificarlo.')) return;
+  // Hoy se puede guardar las veces que haga falta; un día pasado queda cerrado al guardarlo
+  if (!auto && !esHoy && !confirm('¿Guardar el registro de este día? Como es un día pasado, una vez guardado ya no podrás modificarlo.')) return false;
   // Si ese día ya tenía ventas de aves, se conservan como salida
-  const salidaPrevia = (entradas[fechaTactilActual] && entradas[fechaTactilActual].salida) || 0;
+  const salidaPrevia = (entradas[fecha] && entradas[fecha].salida) || 0;
 
   const datos = {
     email: usuarioActualEmail,
     registro: {
       lote_id: g.id,
-      fecha: fechaTactilActual,
+      fecha: fecha,
       mortalidad_h: mortH,
       mortalidad_m: mortM,
       peso_promedio_g: muestra ? muestra.promedio : peso,
@@ -6057,40 +6110,53 @@ async function guardarTactil() {
   };
 
   _guardandoTactil = true;
+  const snapEnviado = (loteActual === g && fechaTactilActual === fecha) ? snapshotTactil() : null;
   const btnGuardar = document.querySelector('.btn-guardar-tactil');
-  if (btnGuardar) { btnGuardar.disabled = true; btnGuardar.textContent = 'Guardando...'; }
+  if (btnGuardar && !auto) { btnGuardar.disabled = true; btnGuardar.textContent = 'Guardando...'; }
+  let ok = false;
 
   try {
     await guardarDiaEnNube(datos.registro, datos.consumos, datos.medicinas);
-    entradas[fechaTactilActual] = { ...registroLocalDesdeFormulario(datos), salida: salidaPrevia };
+    entradas[fecha] = { ...registroLocalDesdeFormulario(datos), salida: salidaPrevia };
+    _ultimoGuardadoTactil[g.id + '|' + fecha] = { hora: new Date(), auto };
+    ok = true;
     try { await cargarExistencias(); } catch (e) { console.warn(e); }
     guardarCacheLocal();
-    mostrarToast('¡Guardado en la nube!', 'exito');
-    avisarRegistro(g.id, datos.registro.fecha);
+    if (!auto) mostrarToast(esHoy ? 'Guardado. Puedes seguir completándolo hasta la medianoche.' : '¡Guardado en la nube!', 'exito');
+    // Al supervisor se le avisa una sola vez por día (no en cada corrección)
+    if (!existia) avisarRegistro(g.id, datos.registro.fecha);
   } catch (err) {
     if (esErrorDeRed(err)) {
       // Sin internet: queda en el celular y se sube solo al volver la conexión
       const cola = JSON.parse(localStorage.getItem(COLA_PENDIENTES) || '[]')
-        .filter(item => !(item.registro && item.registro.lote_id === g.id && item.registro.fecha === fechaTactilActual));
+        .filter(item => !(item.registro && item.registro.lote_id === g.id && item.registro.fecha === fecha));
       cola.push(datos);
       localStorage.setItem(COLA_PENDIENTES, JSON.stringify(cola));
-      entradas[fechaTactilActual] = { ...registroLocalDesdeFormulario({ ...datos, pendiente: true }), salida: salidaPrevia };
+      entradas[fecha] = { ...registroLocalDesdeFormulario({ ...datos, pendiente: true }), salida: salidaPrevia };
+      _ultimoGuardadoTactil[g.id + '|' + fecha] = { hora: new Date(), auto, pendiente: true };
+      ok = true;
       guardarCacheLocal();
-      mostrarToast('Sin internet. Guardado en el celular; se subirá solo al volver la conexión.', 'advertencia', 6000);
+      if (!auto) mostrarToast('Sin internet. Guardado en el celular; se subirá solo al volver la conexión.', 'advertencia', 6000);
     } else {
       console.error(err);
-      mostrarToast('No se pudo guardar: ' + mensajeError(err), 'error', 6000);
+      if (!auto) mostrarToast('No se pudo guardar: ' + mensajeError(err), 'error', 6000);
       // Si alguien ya lo había guardado, traemos lo que hay en la nube
       if (String(err.message || '').includes('YA_GUARDADO')) await cargarRegistrosDelLote(g.id);
     }
   } finally {
     _guardandoTactil = false;
     if (btnGuardar) btnGuardar.disabled = false;
-    actualizarFechaTactil();
+    if (loteActual === g && fechaTactilActual === fecha){
+      // Si siguió escribiendo mientras se guardaba, no se pisa lo nuevo: solo se refresca el estado
+      if (ok && snapEnviado && snapshotTactil() !== snapEnviado){ _snapTactil = snapEnviado; actualizarEstadoGuardadoTactil(); renderSemanaTactil(); }
+      else actualizarFechaTactil();
+    }
   }
+  return ok;
 }
 
 function salirModoGalponero() {
+  autoguardarTactil();
   document.body.classList.remove('modo-galponero');
   document.getElementById('vistaGalponeroTactil').style.display = 'none';
   document.getElementById('semanasContainer').style.display = 'block';
@@ -6203,7 +6269,7 @@ async function guardarPreferenciasAvisos(){
 
 async function desactivarAvisosDesdePanel(hayObligatorio){
   const texto = hayObligatorio
-    ? 'Si desactivas los avisos, igual deberás revisar tus tareas en "Para hoy" dentro de la app; el supervisor seguirá viendo los días sin registrar. ¿Desactivar en este celular?'
+    ? 'Si desactivas los avisos, igual deberás revisar tus tareas en la campana 🔔 de la app; el supervisor seguirá viendo los días sin registrar. ¿Desactivar en este celular?'
     : '¿Desactivar los avisos en este celular?';
   if (!confirm(texto)) return;
   await desactivarAvisosEnEsteEquipo();
@@ -7356,6 +7422,9 @@ async function guardarEditarLote(){
   const numero = parseInt(valor('elNumero')) || 0;
   const fecha = valor('elFecha');
   if (numero <= 0){ mostrarToast('El número de lote debe ser mayor que cero.', 'advertencia'); return; }
+  if (lotes.some(x => x !== g && String(x.galponId) === String(g.galponId) && Number(x.numero) === numero)){
+    mostrarToast(`Ya existe el lote ${numero} en este galpón. Cada lote del galpón lleva un número distinto.`, 'advertencia', 6000); return;
+  }
   if (!fecha || fecha > hoyISO()){ mostrarToast('La fecha de ingreso no puede estar vacía ni ser futura.', 'advertencia'); return; }
   if (h + m <= 0){ mostrarToast('Ingresa el número de aves.', 'advertencia'); return; }
   if (sexo === 'mixto' && (h <= 0 || m <= 0)){ mostrarToast('En un lote mixto indica cuántas hembras y cuántos machos ingresaron.', 'advertencia'); return; }
@@ -10095,3 +10164,335 @@ async function irALoteDesdeHoy(id, pestana){
   await seleccionarLote(id);
   if (pestana && pestana !== 'registros' && esStaff()) mostrarPestanaLote(pestana);
 }
+
+// ============================================================
+//  GALPONERO: REGISTRO QUE SE COMPLETA DURANTE EL DÍA
+//  Puede guardar las veces que quiera mientras sea el mismo día; si deja
+//  cambios sin guardar, la app los guarda sola (cada minuto, al cambiar de
+//  día o de galpón y al salir de la app). Al terminar el día queda cerrado.
+// ============================================================
+var _snapTactil = null, _claveSnapTactil = null;
+var _ultimoGuardadoTactil = {};
+var CAMPOS_TACTIL = ['tactilMortH', 'tactilMortM', 'tactilPeso', 'tactilTemp', 'tactilHumedad', 'tactilAgua',
+  'tactilHuevoFertil', 'tactilHuevoG', 'tactilHuevoM', 'tactilHuevoP', 'tactilHuevoExtra', 'tactilHuevoRoto',
+  'tactilPesoFertil', 'tactilPesoG', 'tactilPesoM', 'tactilPesoP'];
+
+function snapshotTactil(){
+  const v = CAMPOS_TACTIL.map(id => { const el = document.getElementById(id); return el ? String(el.value) : ''; });
+  return JSON.stringify([v,
+    (consumosTactilesTemp || []).map(c => [c.producto_id, c.cantidad, c.sacos]),
+    (medicinasTactilesTemp || []).map(m => [m.producto_id, m.nombre, m.cantidad]),
+    pesosMuestraTemp || []]);
+}
+
+function vistaTactilVisible(){
+  const v = document.getElementById('vistaGalponeroTactil');
+  return !!(v && v.style.display !== 'none' && document.body.classList.contains('modo-galponero') !== false);
+}
+
+function hayCambiosTactil(){
+  const g = loteActual;
+  return !!(g && _snapTactil != null && _claveSnapTactil === g.id + '|' + fechaTactilActual && snapshotTactil() !== _snapTactil);
+}
+
+// Guarda solo, sin preguntar, si es el día de hoy y hay cambios (no bloquea: se lee el formulario al instante)
+function autoguardarTactil(){
+  if (rolActual !== 'galponero' || !loteActual || _guardandoTactil) return;
+  if (fechaTactilActual !== hoyISO() || !vistaTactilVisible() || !hayCambiosTactil()) return;
+  guardarTactil({ auto: true }).then(ok => { if (ok) actualizarEstadoGuardadoTactil(); });
+}
+
+// El guardado automático corre cada minuto solo mientras el galponero usa la app (no en pruebas automáticas)
+var _timerAutoguardado = null;
+function iniciarAutoguardadoTactil(){
+  if (_timerAutoguardado || /jsdom/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')) return;
+  _timerAutoguardado = setInterval(() => { if (hayCambiosTactil()) autoguardarTactil(); else actualizarEstadoGuardadoTactil(); }, 60000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autoguardarTactil(); });
+window.addEventListener('pagehide', () => autoguardarTactil());
+// Cualquier cambio en el formulario actualiza el aviso de "cambios sin guardar"
+document.addEventListener('input', e => { if (e.target && e.target.closest && e.target.closest('#vistaGalponeroTactil')) actualizarEstadoGuardadoTactil(); }, true);
+
+function actualizarEstadoGuardadoTactil(){
+  const el = document.getElementById('estadoGuardadoTactil');
+  const g = loteActual;
+  if (!el) return;
+  if (!g || !vistaTactilVisible()){ el.innerHTML = ''; return; }
+  const entradas = registrosSimple[g.id] || {};
+  const existe = !!entradas[fechaTactilActual] && !entradas[fechaTactilActual].soloVentas;
+  const esHoy = fechaTactilActual === hoyISO();
+  const ult = _ultimoGuardadoTactil[g.id + '|' + fechaTactilActual];
+  const hora = d => d.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' });
+  let html = '', clase = '';
+  if (existe && !esHoy){ html = '🔒 Día cerrado. Si hay algún error, avísale a tu supervisor.'; clase = 'cerrado'; }
+  else if (hayCambiosTactil()){ html = esHoy ? '✏️ Cambios sin guardar · se guardan solos en un momento' : '✏️ Cambios sin guardar'; clase = 'pendiente'; }
+  else if (existe && esHoy){
+    html = `✓ ${ult ? (ult.pendiente ? 'Guardado en el celular' : (ult.auto ? 'Guardado automático' : 'Guardado')) + ' a las ' + hora(ult.hora) : 'Guardado'} · puedes seguir completándolo hasta la medianoche`;
+    clase = 'ok';
+  }
+  else if (esHoy) html = 'Ve guardando durante el día; lo que no guardes se guarda solo.';
+  else html = 'Este día quedó sin registro. Al guardarlo ya no podrás cambiarlo.';
+  el.className = 'estado-guardado-tactil ' + clase;
+  el.innerHTML = html;
+}
+
+function actualizarTotalMortalidad(){
+  const t = document.getElementById('tactilMortTotal');
+  if (!t) return;
+  const v = id => { const el = document.getElementById(id); const fila = el && el.closest('.fila-tactil'); return el && (!fila || fila.style.display !== 'none') ? (parseInt(el.value) || 0) : 0; };
+  t.value = v('tactilMortH') + v('tactilMortM');
+}
+
+// ---------- Campana de avisos ----------
+function renderCampanaAvisos(items){
+  const badge = document.getElementById('badgeCampana');
+  const btn = document.getElementById('campanaTactil');
+  const burbuja = document.getElementById('burbujaAvisos');
+  if (!btn || !burbuja) return;
+  const n = items.length;
+  if (badge){ badge.hidden = !n; badge.textContent = n > 9 ? '9+' : String(n); }
+  btn.classList.toggle('con-avisos', n > 0);
+  btn.classList.toggle('urgente', items.some(i => i.nivel === 'alerta'));
+  burbuja.innerHTML = `<div class="burbuja-titulo">Avisos de hoy</div>` + (n
+    ? items.map(i => `<div class="item-aviso ${i.nivel || ''}"><span class="icono-aviso">${i.icono || '•'}</span>
+        <div class="texto-aviso">${i.html}${i.botones ? `<div class="botones-aviso">${i.botones}</div>` : ''}</div></div>`).join('')
+    : '<div class="vacio-hoy" style="padding:8px 4px;">✓ Todo al día. No tienes avisos.</div>');
+}
+
+function alternarBurbujaAvisos(ev){
+  if (ev) ev.stopPropagation();
+  const b = document.getElementById('burbujaAvisos');
+  if (!b) return;
+  b.hidden = !b.hidden;
+}
+document.addEventListener('click', e => {
+  const b = document.getElementById('burbujaAvisos');
+  if (b && !b.hidden && !e.target.closest('.campana-wrap')) b.hidden = true;
+});
+
+// Días pasados del lote sin registro (últimos 30 días)
+function diasSinRegistrarGalponero(g){
+  if (!g || !esFechaCalculable(g.fechaIngreso)) return [];
+  const entradas = registrosSimple[g.id] || {};
+  const faltan = [];
+  const hoy = hoyISO();
+  const desde = new Date(); desde.setDate(desde.getDate() - 30);
+  const inicio = new Date(g.fechaIngreso + 'T00:00:00');
+  for (let f = inicio > desde ? inicio : desde; fechaISO(f) < hoy; f.setDate(f.getDate() + 1)){
+    const k = fechaISO(f);
+    if (!entradas[k] || entradas[k].soloVentas) faltan.push(k);
+  }
+  return faltan;
+}
+
+function irADiaTactil(fecha){
+  const b = document.getElementById('burbujaAvisos'); if (b) b.hidden = true;
+  if (!loteActual || !fecha || fecha > hoyISO() || fecha < loteActual.fechaIngreso) return;
+  if (fecha !== fechaTactilActual) autoguardarTactil();
+  fechaTactilActual = fecha;
+  _semanaTactilVista = null;
+  actualizarFechaTactil();
+  const t = document.getElementById('tabsTareasTactil');
+  if (t && t.scrollIntoView) t.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function itemRecepcionGalponero(g){
+  if (!_recep.disponible || !g || !esFechaCalculable(g.fechaIngreso)) return null;
+  const diaLote = diaDeVida(g, hoyISO()) - edadIngresoDias(g);
+  if (diaLote > 3 || diaLote < 1) return null;
+  if (!Object.prototype.hasOwnProperty.call(_recep.porLote, g.id)){
+    cargarRecepcion(g).then(() => { if (loteActual === g) renderParaHoyGalponero(); });
+    return null;
+  }
+  const r = _recep.porLote[g.id];
+  if (r && r.buche_revisadas != null) return null;
+  return { icono: '🐣', nivel: 'atencion',
+    html: r ? '<b>Prueba de buche (24 h):</b> palpa el buche de 50 a 100 pollitos y anota cuántos lo tienen lleno y blando.'
+            : '<b>Recepción del pollito:</b> anota cómo llegó el lote (conteo, peso, temperatura y calidad).',
+    botones: `<button type="button" class="btn-chico" onclick="abrirFormRecepcion(${JSON.stringify(g.id)})">${r ? 'Anotar prueba de buche' : 'Llenar ficha'}</button>` };
+}
+
+// ---------- Vista de la semana del lote ----------
+var _semanaTactilVista = null;   // semana del lote que se muestra (null = la de la fecha elegida)
+
+function renderSemanaTactil(){
+  const cont = document.getElementById('semanaTactil');
+  const g = loteActual;
+  if (!cont) return;
+  if (!g || !esFechaCalculable(g.fechaIngreso)){ cont.innerHTML = ''; return; }
+  const entradas = registrosSimple[g.id] || {};
+  const hoy = hoyISO();
+  const idxDe = f => Math.floor(diasEntre(g.fechaIngreso, f) / 7);   // semana del lote, desde 0
+  const idxMax = idxDe(hoy);
+  let idx = _semanaTactilVista != null ? _semanaTactilVista : idxDe(fechaTactilActual);
+  idx = Math.max(0, Math.min(idx, idxMax));
+  const ini = new Date(g.fechaIngreso + 'T00:00:00'); ini.setDate(ini.getDate() + idx * 7);
+  const dias = [];
+  for (let i = 0; i < 7; i++){ const d = new Date(ini); d.setDate(d.getDate() + i); dias.push(fechaISO(d)); }
+  const semanaVida = Math.ceil(diaDeVida(g, dias[0]) / 7);
+  let mort = 0, kg = 0, sacos = 0, conSacos = true, registrados = 0, faltan = 0;
+  const celdas = dias.map(f => {
+    const e = entradas[f];
+    const reg = e && !e.soloVentas;
+    const futuro = f > hoy;
+    if (reg){
+      registrados++; mort += e.mort || 0;
+      (e.consumos || []).forEach(c => { kg += num(c.cantidad); if (c.sacos != null) sacos += num(c.sacos); else conSacos = false; });
+    } else if (!futuro && f < hoy) faltan++;
+    const estado = futuro ? 'futuro' : reg ? (e.pendiente ? 'pendiente' : 'ok') : f === hoy ? 'hoy' : 'falta';
+    const d = new Date(f + 'T00:00:00');
+    const nombre = d.toLocaleDateString('es-EC', { weekday: 'short' }).replace('.', '').slice(0, 3);
+    const icono = { ok: '✓', pendiente: '⏳', hoy: '•', falta: '!', futuro: '' }[estado];
+    const sub = reg ? `<span class="dia-mort" title="Mortalidad">${e.mort || 0}</span>` : estado === 'falta' ? '<span class="dia-falta">Falta</span>' : estado === 'hoy' ? '<span class="dia-hoy-txt">Hoy</span>' : '';
+    return `<button type="button" class="dia-semana ${estado}${f === fechaTactilActual ? ' elegido' : ''}" ${futuro ? 'disabled' : `onclick="irADiaTactil('${f}')"`}>
+      <span class="dia-nombre">${nombre}</span><span class="dia-num">${d.getDate()}</span>
+      <span class="dia-icono">${icono}</span>${sub}</button>`;
+  }).join('');
+  const resumen = registrados
+    ? `Mortalidad <b>${fmtNum(mort, 0)}</b> · Alimento <b>${conSacos && sacos ? fmtNum(sacos, 1) + ' sacos' : fmtNum(kg, 0) + ' kg'}</b>${faltan ? ` · <span style="color:var(--rojo);">${faltan} día(s) sin registro</span>` : ''}`
+    : faltan ? `<span style="color:var(--rojo);">${faltan} día(s) sin registro</span>` : 'Sin registros todavía';
+  cont.innerHTML = `
+    <div class="cab-semana-tactil">
+      <button type="button" class="flecha-semana" ${idx <= 0 ? 'disabled' : ''} onclick="moverSemanaTactil(-1)" aria-label="Semana anterior">◀</button>
+      <div><b>Semana ${semanaVida}</b> <span class="sub" style="margin:0;">${fechaCorta(dias[0])} – ${fechaCorta(dias[6])}</span></div>
+      <button type="button" class="flecha-semana" ${idx >= idxMax ? 'disabled' : ''} onclick="moverSemanaTactil(1)" aria-label="Semana siguiente">▶</button>
+    </div>
+    <div class="dias-semana-tactil">${celdas}</div>
+    <div class="resumen-semana-tactil">${resumen}</div>`;
+}
+
+function moverSemanaTactil(paso){
+  const g = loteActual;
+  if (!g) return;
+  const actual = _semanaTactilVista != null ? _semanaTactilVista : Math.floor(diasEntre(g.fechaIngreso, fechaTactilActual) / 7);
+  _semanaTactilVista = actual + paso;
+  renderSemanaTactil();
+}
+
+// ---------- "Cómo va tu lote": indicadores y gráfico breve ----------
+var _comoVa = { abierto: false, modo: null, chart: null };
+
+function seriesComoVaLote(g){
+  const dias = diasDeVida(g, registrosSimple[g.id] || {});
+  const guia = guiaDe(g);
+  const ini = g.numInicial || 0;
+  if (!dias.length || !ini) return null;
+  const sem = {};
+  let acum = 0;
+  dias.forEach(d => {
+    const w = Math.ceil(d.dia / 7);
+    const s = sem[w] = sem[w] || { pesos: [], hd: [], mortAcum: 0 };
+    acum += d.mort || 0;
+    s.mortAcum = 100 * acum / ini;
+    if (d.peso) s.pesos.push(num(d.peso));
+    if (g.tipo !== 'engorde' && d.saldoAntes > 0){
+      const huevos = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
+      if (huevos > 0) s.hd.push(100 * huevos / d.saldoAntes);
+    }
+  });
+  const semanas = Object.keys(sem).map(Number).sort((a, b) => a - b);
+  const gs = w => (guia && guia.semanas && guia.semanas[w]) || {};
+  return {
+    semanas,
+    mort: semanas.map(w => +sem[w].mortAcum.toFixed(2)), mortGuia: semanas.map(w => gs(w).mortAcumPct != null ? num(gs(w).mortAcumPct) : null),
+    peso: semanas.map(w => sem[w].pesos.length ? Math.round(promedio(sem[w].pesos)) : null), pesoGuia: semanas.map(w => gs(w).pesoEsperadoG != null ? num(gs(w).pesoEsperadoG) : null),
+    hd: semanas.map(w => sem[w].hd.length ? +promedio(sem[w].hd).toFixed(1) : null), hdGuia: semanas.map(w => gs(w).produccionPct != null ? num(gs(w).produccionPct) : null),
+    mortTotal: acum, ini
+  };
+}
+
+function htmlComoVaLote(g){
+  const s = seriesComoVaLote(g);
+  if (!s || s.semanas.length < 1) return '';
+  const ultima = s.semanas.length - 1;
+  const mortPct = s.mort[ultima], mortG = s.mortGuia[ultima];
+  let iPeso = -1; s.peso.forEach((v, i) => { if (v != null) iPeso = i; });
+  let iHd = -1; s.hd.forEach((v, i) => { if (v != null) iHd = i; });
+  const chip = (etq, val, ref, bueno) => `<div class="chip-como-va ${bueno == null ? '' : bueno ? 'bien' : 'mal'}"><span>${etq}</span><b>${val}</b>${ref ? `<small>${ref}</small>` : ''}</div>`;
+  const chips = [
+    chip('Mortalidad acumulada', fmtNum(mortPct, 2) + ' %', mortG != null ? `guía ${fmtNum(mortG, 2)} %` : `${fmtNum(s.mortTotal, 0)} aves`, mortG != null ? mortPct <= mortG * 1.1 : null),
+    iPeso >= 0 ? chip('Último peso', fmtNum(s.peso[iPeso], 0) + ' g', s.pesoGuia[iPeso] != null ? `guía ${fmtNum(s.pesoGuia[iPeso], 0)} g (${s.peso[iPeso] >= s.pesoGuia[iPeso] ? '+' : ''}${fmtNum(100 * (s.peso[iPeso] / s.pesoGuia[iPeso] - 1), 0)} %)` : `semana ${s.semanas[iPeso]}`, s.pesoGuia[iPeso] != null ? s.peso[iPeso] >= s.pesoGuia[iPeso] * 0.95 : null) : '',
+    iHd >= 0 ? chip('Postura', fmtNum(s.hd[iHd], 1) + ' %', s.hdGuia[iHd] != null ? `guía ${fmtNum(s.hdGuia[iHd], 1)} %` : `semana ${s.semanas[iHd]}`, s.hdGuia[iHd] != null ? s.hd[iHd] >= s.hdGuia[iHd] - 3 : null) : '',
+    chip('Aves vivas', fmtNum(s.ini - s.mortTotal, 0), `de ${fmtNum(s.ini, 0)}`, null)
+  ].join('');
+  const modos = [['mort', 'Mortalidad']];
+  if (s.peso.some(v => v != null)) modos.unshift(['peso', 'Peso']);
+  if (s.hd.some(v => v != null)) modos.unshift(['hd', 'Postura']);
+  if (!_comoVa.modo || !modos.some(m => m[0] === _comoVa.modo)) _comoVa.modo = modos[0][0];
+  const resumen = `Mortalidad ${fmtNum(mortPct, 1)} %${iPeso >= 0 ? ` · Peso ${fmtNum(s.peso[iPeso], 0)} g` : ''}${iHd >= 0 ? ` · Postura ${fmtNum(s.hd[iHd], 0)} %` : ''}`;
+  return `<details class="rol-nota plegable como-va" style="margin:0 0 12px; text-align:left;" ${_comoVa.abierto ? 'open' : ''} ontoggle="_comoVa.abierto = this.open; if (this.open) dibujarComoVaLote();">
+    <summary><b>📈 Cómo va tu lote</b><span class="solo-cerrado"> · ${resumen}</span><span class="flecha-plegable"></span></summary>
+    <div class="chips-como-va">${chips}</div>
+    ${modos.length > 1 ? `<div class="segmentado segmentado-como-va">${modos.map(([k, t]) => `<button type="button" class="${_comoVa.modo === k ? 'activo bueno' : ''}" onclick="_comoVa.modo='${k}'; renderParaHoyGalponero();">${t}</button>`).join('')}</div>` : ''}
+    <div class="grafica-como-va"><canvas id="chartComoVa"></canvas></div>
+  </details>`;
+}
+
+function dibujarComoVaLote(){
+  const g = loteActual, canvas = document.getElementById('chartComoVa');
+  if (!g || !canvas || typeof Chart === 'undefined') return;
+  const s = seriesComoVaLote(g);
+  if (!s) return;
+  const previo = Chart.getChart(canvas); if (previo) previo.destroy();
+  const conf = { peso: ['Peso de tus aves (g)', s.peso, s.pesoGuia, 'g'], mort: ['Mortalidad acumulada (%)', s.mort, s.mortGuia, '%'], hd: ['Postura (%)', s.hd, s.hdGuia, '%'] }[_comoVa.modo] || null;
+  if (!conf) return;
+  const [titulo, real, guia, u] = conf;
+  const datasets = [{ label: 'Tu lote', data: real, borderColor: '#1766C2', backgroundColor: '#1766C2', borderWidth: 2.5, pointRadius: 3, tension: 0.25, spanGaps: true }];
+  if (guia.some(v => v != null)) datasets.push({ label: 'Guía', data: guia, borderColor: '#9E9E9E', backgroundColor: '#9E9E9E', borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0, tension: 0.25, spanGaps: true });
+  _comoVa.chart = new Chart(canvas, {
+    type: 'line',
+    data: { labels: s.semanas.map(w => 'S' + w), datasets },
+    options: { responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } }, title: { display: true, text: titulo, font: { size: 12 } },
+        tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmtNum(c.parsed.y, u === '%' ? 2 : 0)} ${u}` } } },
+      scales: { x: { grid: { display: false }, ticks: { font: { size: 10 } } }, y: { grid: { color: '#EEF1F5' }, ticks: { font: { size: 10 } } } } }
+  });
+}
+
+// ---------- Galpones: cambiar el nombre (administrador) ----------
+function abrirRenombrarGalpon(id){
+  if (rolActual !== 'admin') return;
+  const gp = galpones.find(x => String(x.id) === String(id));
+  if (!gp) return;
+  document.getElementById('modalTitulo').textContent = 'Cambiar nombre del galpón';
+  document.getElementById('modalBody').innerHTML = `
+    <div class="campo"><label>Nombre</label><input type="text" id="nombreGalponNuevo" maxlength="60" value="${esc(gp.nombre)}" onkeydown="if(event.key==='Enter') guardarNombreGalpon(${JSON.stringify(gp.id)})"></div>
+    <div class="sub">Se cambia en toda la app; los lotes y registros no se tocan.</div>
+    <div class="botones-fila" style="justify-content:flex-end;">
+      <button type="button" class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+      <button type="button" onclick="guardarNombreGalpon(${JSON.stringify(gp.id)})">Guardar</button>
+    </div>`;
+  document.getElementById('modalEdicion').classList.add('active');
+  setTimeout(() => { const i = document.getElementById('nombreGalponNuevo'); if (i){ i.focus(); i.select(); } }, 50);
+}
+
+async function guardarNombreGalpon(id){
+  const gp = galpones.find(x => String(x.id) === String(id));
+  const nombre = (document.getElementById('nombreGalponNuevo').value || '').trim();
+  if (!gp) return;
+  if (!nombre){ mostrarToast('El nombre no puede quedar vacío.', 'advertencia'); return; }
+  if (galpones.some(x => x !== gp && String(x.granjaId) === String(gp.granjaId) && x.nombre.trim().toLowerCase() === nombre.toLowerCase())){
+    mostrarToast('Ya hay otro galpón con ese nombre en esta granja.', 'advertencia'); return;
+  }
+  const { error } = await supabaseClient.from('galpones').update({ nombre }).eq('id', gp.id);
+  if (error){ mostrarToast('No se pudo cambiar: ' + mensajeError(error), 'error'); return; }
+  gp.nombre = nombre;
+  try { guardarCacheLocal(); } catch (e) {}
+  cerrarModal();
+  renderGridGalpones();
+  if (typeof renderDashboardResumen === 'function') renderDashboardResumen();
+  mostrarToast('Nombre del galpón actualizado.', 'exito');
+}
+
+// ---------- Número del lote nuevo: automático por galpón ----------
+function siguienteNumeroLote(galponId){
+  return lotes.filter(l => String(l.galponId) === String(galponId)).reduce((max, l) => Math.max(max, Number(l.numero) || 0), 0) + 1;
+}
+function actualizarNumeroNuevoLote(){
+  const id = _galponParaNuevoLote || (document.getElementById('nlGalponId') || {}).value;
+  const el = document.getElementById('nlNumeroAuto');
+  if (el) el.value = id ? `Lote ${siguienteNumeroLote(id)} (automático)` : '—';
+}
+
+Object.assign(window, { guardarTactil, alternarBurbujaAvisos, irADiaTactil, moverSemanaTactil, dibujarComoVaLote, actualizarTotalMortalidad,
+  abrirRenombrarGalpon, guardarNombreGalpon, actualizarNumeroNuevoLote, renderListaUsuarios });

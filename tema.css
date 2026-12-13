@@ -877,3 +877,97 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
   .tabla-tarjetas td:empty{ display: none; }
   .tabla-scroll:has(.tabla-tarjetas){ overflow: visible; }
 }
+
+/* ============================================================
+   GALPONERO: campana de avisos, semana, mortalidad, estado de guardado
+   ============================================================ */
+.fila-titulo-tactil{ display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fila-titulo-tactil h2{ margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.campana-wrap{ position: relative; flex-shrink: 0; }
+.campana-tactil{ position: relative; width: 44px; height: 44px; min-height: auto; padding: 0; border-radius: 50%; background: #F1F4F8; border: 1px solid var(--borde);
+  font-size: 20px; line-height: 1; box-shadow: none; cursor: pointer; display: grid; place-items: center; color: var(--texto); }
+.campana-tactil.con-avisos{ background: #FFF6E0; border-color: #F3C25B; }
+.campana-tactil.urgente{ animation: campanaMueve 2.4s ease-in-out infinite; transform-origin: 50% 10%; }
+@keyframes campanaMueve{ 0%, 80%, 100%{ transform: rotate(0); } 84%{ transform: rotate(14deg); } 88%{ transform: rotate(-12deg); } 92%{ transform: rotate(8deg); } 96%{ transform: rotate(-4deg); } }
+.badge-campana{ position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #D92D20; color: #fff;
+  font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px #fff; }
+.burbuja-avisos{ position: absolute; right: 0; top: calc(100% + 10px); z-index: 960; width: min(340px, calc(100vw - 32px)); max-height: 70vh; overflow: auto;
+  background: #fff; border: 1px solid var(--borde); border-radius: 14px; box-shadow: 0 14px 34px rgba(16,24,40,.2); padding: 10px; animation: burbujaAbre .16s ease; }
+.burbuja-avisos::before{ content: ''; position: absolute; top: -7px; right: 15px; width: 12px; height: 12px; background: #fff; border-left: 1px solid var(--borde); border-top: 1px solid var(--borde); transform: rotate(45deg); }
+.burbuja-avisos[hidden]{ display: none; }
+@keyframes burbujaAbre{ from{ opacity: 0; transform: translateY(-4px); } to{ opacity: 1; transform: none; } }
+.burbuja-titulo{ font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--texto-secundario); padding: 2px 4px 8px; }
+.item-aviso{ display: flex; gap: 10px; padding: 9px 8px; border-radius: 10px; font-size: 14px; line-height: 1.35; color: var(--texto); }
+.item-aviso + .item-aviso{ border-top: 1px solid #F0F2F5; }
+.item-aviso.alerta{ background: #FEF3F2; }
+.item-aviso.atencion{ background: #FFFAEB; }
+.icono-aviso{ font-size: 18px; line-height: 1.2; flex-shrink: 0; }
+.texto-aviso{ flex: 1; min-width: 0; }
+.botones-aviso{ display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.btn-chico{ padding: 6px 12px !important; min-height: auto !important; font-size: 13px !important; }
+
+.semana-tactil{ margin-top: 12px; background: #F7F9FC; border: 1px solid var(--borde); border-radius: 14px; padding: 10px; }
+.semana-tactil:empty{ display: none; }
+.cab-semana-tactil{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; text-align: center; font-size: 14px; }
+.flecha-semana{ background: none; border: none; color: var(--azul-principal); font-size: 16px; padding: 4px 10px; min-height: auto; box-shadow: none; cursor: pointer; }
+.flecha-semana:disabled{ color: #C5CDD8; cursor: default; }
+.dias-semana-tactil{ display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.dia-semana{ display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px 5px; min-height: auto; border-radius: 10px; border: 1.5px solid transparent;
+  background: #fff; color: var(--texto); box-shadow: none; cursor: pointer; font-weight: 400; line-height: 1.15; }
+.dia-semana .dia-nombre{ font-size: 10.5px; text-transform: capitalize; color: var(--texto-secundario); }
+.dia-semana .dia-num{ font-size: 15px; font-weight: 700; }
+.dia-semana .dia-icono{ font-size: 12px; font-weight: 700; height: 14px; }
+.dia-semana .dia-mort, .dia-semana .dia-falta, .dia-semana .dia-hoy-txt{ font-size: 10.5px; }
+.dia-semana.ok .dia-icono{ color: #1E7B44; }
+.dia-semana.ok .dia-mort::before{ content: '† '; color: var(--texto-secundario); }
+.dia-semana.pendiente .dia-icono{ color: #8A5A00; }
+.dia-semana.falta{ background: #FEF3F2; }
+.dia-semana.falta .dia-icono, .dia-semana.falta .dia-falta{ color: #B42318; font-weight: 700; }
+.dia-semana.hoy{ border-color: #9EC5F5; }
+.dia-semana.hoy .dia-icono, .dia-semana.hoy .dia-hoy-txt{ color: var(--azul-principal); font-weight: 700; }
+.dia-semana.futuro{ background: transparent; opacity: .45; cursor: default; }
+.dia-semana.elegido{ border-color: var(--azul-principal); box-shadow: 0 0 0 2px rgba(23,102,194,.15); }
+.resumen-semana-tactil{ font-size: 12.5px; color: var(--texto-secundario); text-align: center; margin-top: 8px; }
+
+/* Mortalidad en filas, igual que "Otros", con total */
+#tareaMortalidad .fila-tactil{ flex-direction: row !important; align-items: center !important; flex-wrap: nowrap !important; padding: 10px 14px; margin-bottom: 0; gap: 12px; }
+#tareaMortalidad .label-tactil{ flex: 1; min-width: 0; padding-left: 0; font-size: 13px; text-align: left; }
+#tareaMortalidad .input-grande-tactil{ flex: 0 0 110px; width: 110px; height: 48px; font-size: 20px; }
+#tareaMortalidad .fila-total-mort{ background: transparent; border-top: 1.5px solid var(--texto); border-radius: 0; margin-top: 4px; padding-top: 12px; }
+#tareaMortalidad .fila-total-mort .input-grande-tactil{ background: #EEF2F7; color: var(--texto); font-weight: 700; }
+
+.estado-guardado-tactil{ font-size: 13px; text-align: center; color: var(--texto-secundario); padding: 8px 10px 0; min-height: 18px; }
+.estado-guardado-tactil.ok{ color: #1E7B44; }
+.estado-guardado-tactil.pendiente{ color: #8A5A00; font-weight: 600; }
+.estado-guardado-tactil.cerrado{ color: var(--texto-secundario); }
+
+/* Cómo va tu lote */
+.como-va{ margin-bottom: 12px; }
+.chips-como-va{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; }
+.chip-como-va{ border: 1px solid var(--borde); border-radius: 10px; padding: 8px 10px; background: #fff; display: flex; flex-direction: column; gap: 1px; }
+.chip-como-va span{ font-size: 11px; color: var(--texto-secundario); text-transform: uppercase; letter-spacing: .3px; }
+.chip-como-va b{ font-size: 18px; }
+.chip-como-va small{ font-size: 11.5px; color: var(--texto-secundario); }
+.chip-como-va.bien{ border-left: 4px solid #2E9E5B; }
+.chip-como-va.mal{ border-left: 4px solid #D92D20; }
+.segmentado-como-va{ margin-bottom: 6px; }
+.segmentado-como-va button.activo{ background: var(--azul-principal) !important; color: #fff; }
+.grafica-como-va{ position: relative; height: 190px; }
+
+/* Galpones: renombrar; nuevo lote: número automático */
+.btn-renombrar{ background: none; border: none; padding: 2px 6px; min-height: auto; box-shadow: none; font-size: 14px; cursor: pointer; opacity: .6; margin-left: 4px; }
+.btn-renombrar:hover{ opacity: 1; }
+#nlNumeroAuto{ background: #EEF2F7; color: var(--texto); font-weight: 600; }
+
+/* Usuarios: filtros y cuadrícula */
+.filtros-usuarios{ display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; margin: 10px 0 6px; }
+.filtros-usuarios input, .filtros-usuarios select{ width: 100%; min-width: 0; }
+.grid-usuarios{ display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.grid-usuarios .card-galpon{ margin-bottom: 0 !important; }
+@media (max-width: 640px){ .filtros-usuarios{ grid-template-columns: 1fr 1fr; } .filtros-usuarios input{ grid-column: 1 / -1; } }
+.flecha-semana:disabled{ background: none !important; }
+#tareaMortalidad .fila-total-mort{ background: transparent !important; box-shadow: none !important; border-left: none !important; border-right: none !important; border-bottom: none !important; }
+.como-va .chip-como-va b{ color: var(--texto); }
+.como-va .chip-como-va span, .como-va .chip-como-va small{ color: var(--texto-secundario); }
+.filtros-usuarios input, .filtros-usuarios select{ max-width: none !important; }
+#tareaMortalidad .fila-total-mort{ border-radius: 0 !important; }

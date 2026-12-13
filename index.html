@@ -251,12 +251,13 @@
         <div class="fila-campos">
           <div class="campo" id="campoSelectGalpon">
             <label>Galpón</label>
-            <select id="nlGalponId"></select>
+            <select id="nlGalponId" onchange="actualizarNumeroNuevoLote()"></select>
           </div>
           <div class="campo" id="campoNombreGalpon" style="display:none;">
             <label>Galpón</label>
             <input type="text" id="nlGalpon" disabled>
           </div>
+          <div class="campo campo-numero-lote"><label>Número de lote</label><input type="text" id="nlNumeroAuto" readonly tabindex="-1" title="Se asigna solo: el siguiente del galpón"></div>
           <div class="campo"><label>Fecha de ingreso / nacimiento</label><input type="date" id="nlFecha"></div>
           <div class="campo" id="campoEdadIngreso" style="display:none;"><label>Edad al ingreso (semanas)</label><input type="number" id="nlEdadIngreso" min="0" max="120" step="1" value="0" placeholder="0 = pollita de un día"></div>
         </div>
@@ -440,6 +441,14 @@
     <div class="panel">
       <h3>Usuarios</h3>
       <div class="sub">Galponero: los galpones que atiende. Supervisor: las granjas que supervisa (o todas).</div>
+      <div class="filtros-usuarios">
+        <input type="search" id="filtroUsuarioTexto" placeholder="🔎 Buscar por nombre o correo" oninput="renderListaUsuarios()">
+        <select id="filtroUsuarioGranja" onchange="renderListaUsuarios()"><option value="">Todas las granjas</option></select>
+        <select id="filtroUsuarioRol" onchange="renderListaUsuarios()">
+          <option value="">Todos los roles</option><option value="admin">Administradores</option><option value="supervisor">Supervisores</option><option value="galponero">Galponeros</option>
+        </select>
+      </div>
+      <div class="sub" id="contadorUsuarios" style="margin:0 0 8px;"></div>
       <div id="listaUsuarios"></div>
       <button onclick="toggleFormNuevoUsuario()">+ Agregar usuario</button>
     </div>
@@ -809,7 +818,13 @@
             <span id="fechaTactilHoy">Cargando...</span>
             <button onclick="cambiarDiaTactil(1)">▶</button>
           </div>
-          <h2 id="nombreGranjaTactil">Cargando...</h2>
+          <div class="fila-titulo-tactil">
+            <h2 id="nombreGranjaTactil">Cargando...</h2>
+            <div class="campana-wrap">
+              <button type="button" id="campanaTactil" class="campana-tactil" aria-label="Avisos" onclick="alternarBurbujaAvisos(event)">🔔<span class="badge-campana" id="badgeCampana" hidden></span></button>
+              <div id="burbujaAvisos" class="burbuja-avisos" hidden></div>
+            </div>
+          </div>
         </div>
 
         <!-- Información del Lote -->
@@ -823,6 +838,9 @@
 
         <!-- Contenedor dinámico para los botones de galpones (se llena solo si hay más de 1) -->
         <div class="tabs-tactil" id="tabsGalponesTactil" style="margin-top: 10px;"></div>
+
+        <!-- Vista de la semana: días registrados, pendientes y hoy -->
+        <div id="semanaTactil" class="semana-tactil"></div>
 
         <!-- Barra compacta: aparece fija arriba al bajar, con lo esencial del lote y las pestañas -->
         <div id="barraCompactaTactil" class="barra-compacta-tactil" aria-hidden="true">
@@ -873,13 +891,17 @@
 
 <!-- ================= PESTAÑA: MORTALIDAD ================= -->
 <div id="tareaMortalidad" class="grid-tactil-nuevo" style="display:none;">
-  <div class="fila-tactil">
+  <div class="fila-tactil" id="filaMortHembras">
     <div class="label-tactil">MORTALIDAD HEMBRAS</div>
-    <input type="number" id="tactilMortH" value="0" inputmode="numeric" pattern="[0-9]*" class="input-grande-tactil" onclick="this.select()">
+    <input type="number" id="tactilMortH" value="0" inputmode="numeric" pattern="[0-9]*" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalMortalidad()">
   </div>
   <div class="fila-tactil" id="filaMortMachos" style="display:none;">
     <div class="label-tactil">MORTALIDAD MACHOS</div>
-    <input type="number" id="tactilMortM" value="0" inputmode="numeric" pattern="[0-9]*" class="input-grande-tactil" onclick="this.select()">
+    <input type="number" id="tactilMortM" value="0" inputmode="numeric" pattern="[0-9]*" class="input-grande-tactil" onclick="this.select()" oninput="actualizarTotalMortalidad()">
+  </div>
+  <div class="fila-tactil fila-total-mort" id="filaMortTotal" style="display:none;">
+    <div class="label-tactil"><b>TOTAL</b></div>
+    <input type="number" id="tactilMortTotal" value="0" class="input-grande-tactil" readonly tabindex="-1">
   </div>
   <div class="fila-foto-mort" id="filaFotoMort" style="display:none;">
     <button type="button" class="btn-foto-mort" onclick="document.getElementById('inputFotoMort').click()">📷 Tomar foto de la mortalidad</button>
@@ -993,6 +1015,7 @@
   <div id="seccionesTactil" style="width:100%;"></div>
 </div>
 
+        <div id="estadoGuardadoTactil" class="estado-guardado-tactil"></div>
         <!-- BOTONES DE ACCIÓN -->
         <div class="acciones-tactil" id="botonesAccionTactil" style="display:none;">
           <button class="btn-cancelar-tactil" onclick="volverAGalpones()">Cancelar</button>
