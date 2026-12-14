@@ -971,3 +971,24 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .como-va .chip-como-va span, .como-va .chip-como-va small{ color: var(--texto-secundario); }
 .filtros-usuarios input, .filtros-usuarios select{ max-width: none !important; }
 #tareaMortalidad .fila-total-mort{ border-radius: 0 !important; }
+
+/* Cabecera del galponero: botón informativo junto a la campana; sin barra de fechas (la semana la reemplaza) */
+.vista-tactil .selector-fecha[hidden]{ display: none !important; }
+.botones-cabecera-tactil{ display: flex; gap: 8px; flex-shrink: 0; }
+.info-tactil{ background: #EEF6EE; border-color: #B9DDBE; }
+.info-tactil[hidden]{ display: none; }
+.burbuja-info details.plegable{ margin: 0 !important; background: transparent !important; border: none !important; padding: 0 4px !important; }
+.burbuja-info details.plegable > summary{ display: none; }
+.burbuja-info{ font-size: 14px; }
+.fecha-elegida-semana{ font-size: 12.5px; font-weight: 600; color: var(--azul-principal); margin-top: 2px; }
+/* "Cómo va tu lote" pegado a la tarjeta del galpón */
+.card-boton .como-va{ margin: 10px -4px -4px !important; padding: 8px 12px !important; font-size: 13px; cursor: default; }
+.card-boton .como-va > summary{ font-size: 13px; }
+#paraHoyTactil:empty{ display: none; }
+/* Las dos burbujas se abren alineadas al borde derecho de la cabecera */
+.botones-cabecera-tactil{ position: relative; }
+.botones-cabecera-tactil .campana-wrap{ position: static; }
+.burbuja-info::before{ right: 67px; }
+.info-tactil:hover, .info-tactil:focus, .info-tactil:active{ background: #E2F1E4 !important; color: inherit !important; }
+.campana-tactil:hover, .campana-tactil:focus, .campana-tactil:active{ color: inherit !important; }
+.campana-tactil:not(.info-tactil):focus, .campana-tactil:not(.info-tactil):active{ background: #FFF6E0 !important; }

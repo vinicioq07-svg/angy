@@ -813,16 +813,22 @@
       <div id="vistaGalponeroTactil" class="vista-tactil" style="display:none;">
   
         <div class="header-tactil">
-          <div class="selector-fecha">
+          <div class="selector-fecha" hidden>
             <button onclick="cambiarDiaTactil(-1)">◀</button>
             <span id="fechaTactilHoy">Cargando...</span>
             <button onclick="cambiarDiaTactil(1)">▶</button>
           </div>
           <div class="fila-titulo-tactil">
             <h2 id="nombreGranjaTactil">Cargando...</h2>
+            <div class="botones-cabecera-tactil">
+            <div class="campana-wrap info-wrap">
+              <button type="button" id="infoTactil" class="campana-tactil info-tactil" aria-label="Ayer y alimento de hoy" onclick="alternarBurbujaInfo(event)" hidden>🌾</button>
+              <div id="burbujaInfo" class="burbuja-avisos burbuja-info" hidden></div>
+            </div>
             <div class="campana-wrap">
               <button type="button" id="campanaTactil" class="campana-tactil" aria-label="Avisos" onclick="alternarBurbujaAvisos(event)">🔔<span class="badge-campana" id="badgeCampana" hidden></span></button>
               <div id="burbujaAvisos" class="burbuja-avisos" hidden></div>
+            </div>
             </div>
           </div>
         </div>

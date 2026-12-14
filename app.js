@@ -991,7 +991,9 @@ function renderGridGalpones(){
             <div>Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
             <div>Aves inicial: ${aves}</div>
             <div>Semana ${semanaDeGalpon(lote)}</div>
-          </div>`;
+          </div>
+          ${htmlComoVaLote(lote)}`;
+        if (_comoVa.abiertos[lote.id]) setTimeout(() => dibujarComoVaLote(lote.id), 0);
       } else {
         div.innerHTML = `<h4 class="cabecera-galpon">${esc(galpon.nombre)}${rolActual === 'admin' ? `<button type="button" class="btn-renombrar" title="Cambiar nombre" aria-label="Cambiar nombre del galpón" onclick="event.stopPropagation(); abrirRenombrarGalpon(${galpon.id})">✏️</button>` : ''}
             <button class="btn-secundario btn-historial" onclick="event.stopPropagation(); verHistorialGalpon(${galpon.id})">📊 Historial</button>
@@ -3686,8 +3688,8 @@ function renderParaHoyGalponero(){
         <button type="button" class="btn-secundario" style="padding:6px 12px; min-height:auto; font-size:13px;" onclick="activarAvisos()">Activar</button>
         <button type="button" class="cerrar-recordatorio" aria-label="Ocultar por hoy" onclick="ocultarRecordatorioAvisos()">✕</button>
       </div>` : '';
-  cont.innerHTML = htmlAyerYSugerido(g, true) + htmlComoVaLote(g);
-  if (_comoVa.abierto) setTimeout(dibujarComoVaLote, 0);
+  cont.innerHTML = '';
+  renderInfoTactil(g);
   // Los avisos van a la campana de arriba (más limpio)
   const items = [];
   if (recordatorio) items.push({ icono: '🔔', nivel: 'atencion', html: 'Activa los avisos para recibir cada mañana tus tareas.',
@@ -10263,6 +10265,7 @@ function alternarBurbujaAvisos(ev){
   if (ev) ev.stopPropagation();
   const b = document.getElementById('burbujaAvisos');
   if (!b) return;
+  const i = document.getElementById('burbujaInfo'); if (i) i.hidden = true;
   b.hidden = !b.hidden;
 }
 document.addEventListener('click', e => {
@@ -10354,7 +10357,8 @@ function renderSemanaTactil(){
   cont.innerHTML = `
     <div class="cab-semana-tactil">
       <button type="button" class="flecha-semana" ${idx <= 0 ? 'disabled' : ''} onclick="moverSemanaTactil(-1)" aria-label="Semana anterior">◀</button>
-      <div><b>Semana ${semanaVida}</b> <span class="sub" style="margin:0;">${fechaCorta(dias[0])} – ${fechaCorta(dias[6])}</span></div>
+      <div><b>Semana ${semanaVida}</b> <span class="sub" style="margin:0;">${fechaCorta(dias[0])} – ${fechaCorta(dias[6])}</span>
+        <div class="fecha-elegida-semana">${fechaTactilActual === hoy ? 'Registrando hoy' : 'Registrando'} · ${esc(fechaCorta(fechaTactilActual))}</div></div>
       <button type="button" class="flecha-semana" ${idx >= idxMax ? 'disabled' : ''} onclick="moverSemanaTactil(1)" aria-label="Semana siguiente">▶</button>
     </div>
     <div class="dias-semana-tactil">${celdas}</div>
@@ -10370,7 +10374,7 @@ function moverSemanaTactil(paso){
 }
 
 // ---------- "Cómo va tu lote": indicadores y gráfico breve ----------
-var _comoVa = { abierto: false, modo: null, chart: null };
+var _comoVa = { abiertos: {}, modo: null };
 
 function seriesComoVaLote(g){
   const dias = diasDeVida(g, registrosSimple[g.id] || {});
@@ -10402,6 +10406,7 @@ function seriesComoVaLote(g){
 }
 
 function htmlComoVaLote(g){
+  const id = g.id;
   const s = seriesComoVaLote(g);
   if (!s || s.semanas.length < 1) return '';
   const ultima = s.semanas.length - 1;
@@ -10420,16 +10425,26 @@ function htmlComoVaLote(g){
   if (s.hd.some(v => v != null)) modos.unshift(['hd', 'Postura']);
   if (!_comoVa.modo || !modos.some(m => m[0] === _comoVa.modo)) _comoVa.modo = modos[0][0];
   const resumen = `Mortalidad ${fmtNum(mortPct, 1)} %${iPeso >= 0 ? ` · Peso ${fmtNum(s.peso[iPeso], 0)} g` : ''}${iHd >= 0 ? ` · Postura ${fmtNum(s.hd[iHd], 0)} %` : ''}`;
-  return `<details class="rol-nota plegable como-va" style="margin:0 0 12px; text-align:left;" ${_comoVa.abierto ? 'open' : ''} ontoggle="_comoVa.abierto = this.open; if (this.open) dibujarComoVaLote();">
+  const idJs = JSON.stringify(id);
+  return `<details class="rol-nota plegable como-va" id="comoVa_${id}" style="text-align:left;" ${_comoVa.abiertos[id] ? 'open' : ''}
+      onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" ontoggle="_comoVa.abiertos[${idJs}] = this.open; if (this.open) dibujarComoVaLote(${idJs});">
     <summary><b>📈 Cómo va tu lote</b><span class="solo-cerrado"> · ${resumen}</span><span class="flecha-plegable"></span></summary>
     <div class="chips-como-va">${chips}</div>
-    ${modos.length > 1 ? `<div class="segmentado segmentado-como-va">${modos.map(([k, t]) => `<button type="button" class="${_comoVa.modo === k ? 'activo bueno' : ''}" onclick="_comoVa.modo='${k}'; renderParaHoyGalponero();">${t}</button>`).join('')}</div>` : ''}
-    <div class="grafica-como-va"><canvas id="chartComoVa"></canvas></div>
+    ${modos.length > 1 ? `<div class="segmentado segmentado-como-va">${modos.map(([k, t]) => `<button type="button" class="${_comoVa.modo === k ? 'activo bueno' : ''}" onclick="_comoVa.modo='${k}'; refrescarComoVaLote(${idJs});">${t}</button>`).join('')}</div>` : ''}
+    <div class="grafica-como-va"><canvas id="chartComoVa_${id}"></canvas></div>
   </details>`;
 }
 
-function dibujarComoVaLote(){
-  const g = loteActual, canvas = document.getElementById('chartComoVa');
+function refrescarComoVaLote(id){
+  const g = lotes.find(l => String(l.id) === String(id));
+  const el = document.getElementById('comoVa_' + id);
+  if (!g || !el) return;
+  el.outerHTML = htmlComoVaLote(g);
+  if (_comoVa.abiertos[id]) setTimeout(() => dibujarComoVaLote(id), 0);
+}
+
+function dibujarComoVaLote(id){
+  const g = lotes.find(l => String(l.id) === String(id)), canvas = document.getElementById('chartComoVa_' + id);
   if (!g || !canvas || typeof Chart === 'undefined') return;
   const s = seriesComoVaLote(g);
   if (!s) return;
@@ -10439,7 +10454,7 @@ function dibujarComoVaLote(){
   const [titulo, real, guia, u] = conf;
   const datasets = [{ label: 'Tu lote', data: real, borderColor: '#1766C2', backgroundColor: '#1766C2', borderWidth: 2.5, pointRadius: 3, tension: 0.25, spanGaps: true }];
   if (guia.some(v => v != null)) datasets.push({ label: 'Guía', data: guia, borderColor: '#9E9E9E', backgroundColor: '#9E9E9E', borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0, tension: 0.25, spanGaps: true });
-  _comoVa.chart = new Chart(canvas, {
+  new Chart(canvas, {
     type: 'line',
     data: { labels: s.semanas.map(w => 'S' + w), datasets },
     options: { responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
@@ -10496,3 +10511,30 @@ function actualizarNumeroNuevoLote(){
 
 Object.assign(window, { guardarTactil, alternarBurbujaAvisos, irADiaTactil, moverSemanaTactil, dibujarComoVaLote, actualizarTotalMortalidad,
   abrirRenombrarGalpon, guardarNombreGalpon, actualizarNumeroNuevoLote, renderListaUsuarios });
+
+
+// ---------- Botón informativo: "Ayer y alimento de hoy" ----------
+function fechaLargaTactil(f){
+  const t = new Date(f + 'T00:00:00').toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long' });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+function renderInfoTactil(g){
+  const b = document.getElementById('burbujaInfo');
+  const btn = document.getElementById('infoTactil');
+  if (!b || !btn) return;
+  const html = g ? htmlAyerYSugerido(g, true) : '';
+  btn.hidden = !html;
+  b.innerHTML = html ? `<div class="burbuja-titulo">Ayer y alimento de hoy</div>${html}` : '';
+}
+function alternarBurbujaInfo(ev){
+  if (ev) ev.stopPropagation();
+  const b = document.getElementById('burbujaInfo');
+  if (!b) return;
+  const a = document.getElementById('burbujaAvisos'); if (a) a.hidden = true;
+  b.hidden = !b.hidden;
+}
+document.addEventListener('click', e => {
+  const b = document.getElementById('burbujaInfo');
+  if (b && !b.hidden && !e.target.closest('.info-wrap')) b.hidden = true;
+});
+Object.assign(window, { alternarBurbujaInfo, refrescarComoVaLote });
