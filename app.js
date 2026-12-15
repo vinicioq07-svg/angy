@@ -3237,6 +3237,57 @@ function diasDeVida(g, entradas){
   return dias;
 }
 
+function previosOGuia(ev){ return ev.previos != null ? 'tus lotes' : 'guía'; }
+// IEP (índice de eficiencia productiva): viabilidad % × peso kg ÷ (edad días × conversión) × 100
+function calcularIep(viabilidadPct, pesoG, dia, conversion){
+  if (!(viabilidadPct > 0) || !(pesoG > 0) || !(dia > 0) || !(conversion > 0)) return null;
+  return viabilidadPct * (pesoG / 1000) / (dia * conversion) * 100;
+}
+// IEP que daría la guía de la raza en el día D (interpola peso, consumo y mortalidad acumulados entre semanas)
+function iepGuiaEnDia(g, D){
+  const sem = guiaDe(g) && guiaDe(g).semanas;
+  if (!sem || !(D >= 8)) return null;
+  const w = Math.ceil(D / 7), f = (D - 7 * (w - 1)) / 7;
+  const val = (k, s) => s === 0 ? (k === 'pesoEsperadoG' ? 42 : 0) : (sem[s] && sem[s][k] != null && sem[s][k] !== '' ? num(sem[s][k]) : null);
+  const interp = k => { const a = val(k, w - 1), b = val(k, w); return a == null || b == null ? null : a + (b - a) * f; };
+  const peso = interp('pesoEsperadoG'), cons = interp('consumoAcumG');
+  let mort = interp('mortAcumPct');
+  if (mort == null && g.tipo === 'engorde' && !Object.values(sem).some(x => x && x.mortAcumPct != null)) mort = REF_MORT_ENGORDE_SEMANA * D / 7;
+  if (!(peso > 0) || !(cons > 0) || mort == null) return null;
+  const conv = cons / peso;
+  if (conv < 0.8) return null;                                // guía incompleta o con datos que no cuadran
+  return calcularIep(100 - mort, peso, D, conv);
+}
+// IEP de un lote anterior en el día D (si llegó a esa edad y se pesó cerca de ese día)
+function iepHistoricoEnDia(h, D){
+  if (!h.dias.length || h.dias[h.dias.length - 1].dia < D || !h.lote.numInicial) return null;
+  const peso = pesoCercaDe(h, D);
+  if (!peso) return null;
+  const hasta = h.dias.filter(d => d.dia <= D);
+  const mort = hasta.reduce((s, d) => s + (d.mort || 0), 0), kg = hasta.reduce((s, d) => s + num(d.cons), 0);
+  const prod = h.lote.numInicial - mort;
+  if (prod <= 0 || kg <= 0) return null;
+  const conv = kg / (prod * peso / 1000);
+  return calcularIep(100 * prod / h.lote.numInicial, peso, D, conv);
+}
+// Compara el IEP del lote con la guía y con sus lotes anteriores a la misma edad.
+// Devuelve { iep, dia, guia, previos, nPrevios, ref, bueno, dif, texto }
+function evaluarIep(g, ind, hist){
+  if (!ind || !ind.iep || !ind.diaIep) return null;
+  const D = ind.diaIep;
+  const guia = iepGuiaEnDia(g, D);
+  const valsPrev = hist && hist.lotes ? hist.lotes.map(h => iepHistoricoEnDia(h, D)).filter(v => v != null) : [];
+  const previos = valsPrev.length ? promedio(valsPrev) : null;
+  const ref = previos != null ? previos : guia;                // los lotes propios mandan: misma raza, clima y manejo
+  const dif = ref ? 100 * (ind.iep / ref - 1) : null;
+  const bueno = ref ? ind.iep >= ref * 0.95 : null;            // hasta 5 % por debajo se considera en camino
+  const partes = [];
+  if (guia != null) partes.push(`guía ${fmtNum(guia, 0)}`);
+  if (previos != null) partes.push(`tus lotes anteriores ${fmtNum(previos, 0)}`);
+  const texto = partes.length ? `día ${D} · ${partes.join(' · ')}` : `día ${D} · aún sin con qué comparar`;
+  return { iep: ind.iep, dia: D, guia, previos, nPrevios: valsPrev.length, ref, bueno, dif, texto };
+}
+
 // Indicadores productivos del lote (sin dinero)
 function indicadoresProductivos(g){
   const dias = diasDeVida(g, registrosSimple[g.id] || {});
@@ -3254,11 +3305,19 @@ function indicadoresProductivos(g){
     saldo: ultimo.saldo,
     kgAlimento, pesoUlt, diaPeso
   };
-  // Conversión e IEP (engorde): aves que sobrevivieron (vivas o vendidas) × peso
-  const avesProductivas = ini - mort;
-  if (g.tipo === 'engorde' && pesoUlt && avesProductivas > 0 && kgAlimento > 0){
-    ind.conversion = kgAlimento / (avesProductivas * pesoUlt / 1000);
-    ind.iep = ind.viabilidadPct * (pesoUlt / 1000) / (ultimo.dia * ind.conversion) * 100;
+  // Conversión e IEP (engorde), calculados AL DÍA DEL ÚLTIMO PESAJE: mortalidad y alimento hasta ese día.
+  // (Si se usara la edad de hoy con un peso de hace varios días, el IEP saldría más bajo de lo real.)
+  if (g.tipo === 'engorde' && pesoUlt && diaPeso){
+    const hasta = dias.filter(d => d.dia <= diaPeso);
+    const mortP = hasta.reduce((s, d) => s + (d.mort || 0), 0);
+    const kgP = hasta.reduce((s, d) => s + num(d.cons), 0);
+    const avesProductivas = ini - mortP;                       // vivas o vendidas
+    if (avesProductivas > 0 && kgP > 0){
+      ind.conversion = kgP / (avesProductivas * pesoUlt / 1000);
+      ind.viabilidadIep = 100 * avesProductivas / ini;
+      ind.iep = calcularIep(ind.viabilidadIep, pesoUlt, diaPeso, ind.conversion);
+      ind.diaIep = diaPeso;
+    }
   }
   return ind;
 }
@@ -3467,6 +3526,17 @@ function copilotoLote(g, hist){
       }
     }
 
+    // 4b. IEP (eficiencia) contra la guía o los lotes anteriores, a la misma edad
+    {
+      const ev = evaluarIep(g, indicadoresProductivos(g), hist);
+      if (ev && ev.ref != null){
+        const contra = ev.previos != null ? `tus lotes anteriores de este galpón a la misma edad (${fmtNum(ev.previos, 0)})` : `la guía a la misma edad (${fmtNum(ev.guia, 0)})`;
+        if (!ev.bueno) add('atencion', `Eficiencia (IEP) ${fmtNum(ev.iep, 0)} al día ${ev.dia}: ${fmtNum(-ev.dif, 0)} % por debajo de ${contra}. Suele deberse a poco peso, mucho alimento por kilo (desperdicio o mala conversión) o mortalidad alta.`);
+        else if (ev.dif >= 5) add('ok', `Eficiencia (IEP) ${fmtNum(ev.iep, 0)} al día ${ev.dia}: ${fmtNum(ev.dif, 0)} % por encima de ${contra}. Buen desempeño.`);
+        else add('ok', `Eficiencia (IEP) ${fmtNum(ev.iep, 0)} al día ${ev.dia}: en línea con ${contra}.`);
+      }
+    }
+
     // 5. Peso: contra la guía (si está dentro de lo normal) y contra los lotes anteriores
     const conPeso = dias.filter(d => d.peso);
     if (conPeso.length){
@@ -3648,7 +3718,10 @@ async function renderCopilotoLote(){
     if (ind){
       if (ind.viabilidadPct != null) chips.push(`Viabilidad <b>${fmtNum(ind.viabilidadPct, 1)} %</b>`);
       if (ind.conversion) chips.push(`Conversión <b>${fmtNum(ind.conversion, 2)}</b>`);
-      if (ind.iep) chips.push(`IEP <b>${fmtNum(ind.iep, 0)}</b>`);
+      if (ind.iep){
+        const ev = evaluarIep(g, ind, hist);
+        chips.push(`IEP <b style="${ev && ev.bueno != null ? (ev.bueno ? 'color:var(--verde);' : 'color:var(--amarillo);') : ''}">${fmtNum(ind.iep, 0)}</b>${ev && ev.ref != null ? ` (${previosOGuia(ev)} ${fmtNum(ev.ref, 0)} al día ${ev.dia})` : ''}`);
+      }
       const post = indicadoresPostura(g);
       if (post){
         if (post.hd7 != null) chips.push(`Postura <b>${fmtNum(post.hd7, 1)} %</b> (7 días)`);
@@ -5363,8 +5436,11 @@ async function mostrarDetalleGalpon(id){
     agregarKpisCostoLote(g, saldo, dias);
     // Curva propia del galpón: promedio de sus lotes anteriores (mismo tipo de crianza)
     cargarHistoricoGalpon(g).then(hist => {
+      if (window._galponDetalleActual !== g) return;
+      const kIepPrev = document.getElementById('kpiIep');
+      if (kIepPrev && hist) kIepPrev.innerHTML = htmlKpiIep(evaluarIep(g, indicadoresProductivos(g), hist));
       const curva = curvaPropiaSemanal(hist);
-      if (!curva || window._galponDetalleActual !== g) return;
+      if (!curva) return;
       window._curvaPropia = curva;
       ['chartD1', 'chartD2', 'chartD4'].forEach(id => {
         const leyenda = document.querySelector(`#panel-${id} .legend`);
@@ -5389,7 +5465,7 @@ async function agregarKpisCostoLote(g, avesVivas, dias){
     const conversion = kgAlimento / (avesVivas * pesoUltimo / 1000);
     extra += `<div class="kpi"><div class="label">Conversión alimenticia (aprox.)</div><div class="valor">${conversion.toFixed(2)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtNum(kgAlimento, 0)} kg de alimento</div></div>`;
     const indP = indicadoresProductivos(g);
-    if (indP && indP.iep) extra += `<div class="kpi"><div class="label">IEP (índice de eficiencia)</div><div class="valor">${fmtNum(indP.iep, 0)}</div><div class="delta" style="color:var(--texto-secundario);">viabilidad × peso ÷ (edad × conversión)</div></div>`;
+    if (indP && indP.iep) extra += `<div class="kpi" id="kpiIep">${htmlKpiIep(evaluarIep(g, indP, null))}</div>`;
   }
   const post = indicadoresPostura(g);
   if (post){
@@ -10424,11 +10500,14 @@ function htmlComoVaLote(g){
   const mortPct = s.mort[ultima], mortG = s.mortGuia[ultima];
   let iPeso = -1; s.peso.forEach((v, i) => { if (v != null) iPeso = i; });
   let iHd = -1; s.hd.forEach((v, i) => { if (v != null) iHd = i; });
+  // IEP solo para administrador y supervisor (con la comparación del galpón si ya se cargó)
+  const evIep = g.tipo === 'engorde' && rolActual !== 'galponero' ? evaluarIep(g, indicadoresProductivos(g), _historicoGalpon[`${g.galponId}|${g.tipo}`] || null) : null;
   const chip = (etq, val, ref, bueno) => `<div class="chip-como-va ${bueno == null ? '' : bueno ? 'bien' : 'mal'}"><span>${etq}</span><b>${val}</b>${ref ? `<small>${ref}</small>` : ''}</div>`;
   const chips = [
     chip('Mortalidad acumulada', fmtNum(mortPct, 2) + ' %', mortG != null ? `${s.mortRef ? 'referencia' : 'guía'} ${fmtNum(mortG, 2)} %` : `sin guía · ${fmtNum(s.mortTotal, 0)} aves`, mortG != null ? mortPct <= mortG * 1.1 : null),
     iPeso >= 0 ? chip('Último peso', fmtNum(s.peso[iPeso], 0) + ' g', s.pesoGuia[iPeso] != null ? `guía ${fmtNum(s.pesoGuia[iPeso], 0)} g (${s.peso[iPeso] >= s.pesoGuia[iPeso] ? '+' : ''}${fmtNum(100 * (s.peso[iPeso] / s.pesoGuia[iPeso] - 1), 0)} %)` : `semana ${s.semanas[iPeso]}`, s.pesoGuia[iPeso] != null ? s.peso[iPeso] >= s.pesoGuia[iPeso] * 0.95 : null) : '',
     iHd >= 0 ? chip('Postura', fmtNum(s.hd[iHd], 1) + ' %', s.hdGuia[iHd] != null ? `guía ${fmtNum(s.hdGuia[iHd], 1)} %` : `semana ${s.semanas[iHd]}`, s.hdGuia[iHd] != null ? s.hd[iHd] >= s.hdGuia[iHd] - 3 : null) : '',
+    evIep ? chip('Eficiencia (IEP)', fmtNum(evIep.iep, 0), evIep.ref != null ? `${previosOGuia(evIep)} ${fmtNum(evIep.ref, 0)} al día ${evIep.dia}` : `día ${evIep.dia}`, evIep.bueno) : '',
     chip('Aves vivas', fmtNum(s.ini - s.mortTotal, 0), `de ${fmtNum(s.ini, 0)}`, null)
   ].join('');
   const modos = [['mort', 'Mortalidad']];
@@ -10445,6 +10524,18 @@ function htmlComoVaLote(g){
     ${modos.length > 1 ? `<div class="segmentado segmentado-como-va">${modos.map(([k, t]) => `<button type="button" class="${_comoVa.modo === k ? 'activo bueno' : ''}" onclick="_comoVa.modo='${k}'; refrescarComoVaLote(${idJs});">${t}</button>`).join('')}</div>` : ''}
     <div class="grafica-como-va"><canvas id="chartComoVa_${id}"></canvas></div>
   </details>`;
+}
+
+// Tarjeta del IEP con su comparación y una lectura en palabras sencillas
+function htmlKpiIep(ev){
+  if (!ev) return '';
+  const color = ev.bueno == null ? '' : ev.bueno ? 'color:var(--verde);' : 'color:var(--amarillo);';
+  const lectura = ev.ref == null ? 'Sube con la edad: compáralo siempre a la misma edad'
+    : ev.bueno ? (ev.dif >= 5 ? `▲ ${fmtNum(ev.dif, 0)} % mejor: buen camino` : 'En camino')
+    : `▼ ${fmtNum(-ev.dif, 0)} % por debajo: revisa peso y conversión`;
+  return `<div class="label">IEP (índice de eficiencia)</div><div class="valor" style="${color}">${fmtNum(ev.iep, 0)}</div>
+    <div class="delta" style="color:var(--texto-secundario);">${ev.texto}</div>
+    <div class="delta" style="${color || 'color:var(--texto-secundario);'}">${lectura}</div>`;
 }
 
 // Mortalidad acumulada en la cabecera del lote (se ve en todas sus pestañas)
