@@ -1000,7 +1000,9 @@ function renderGridGalpones(){
             <span class="flecha-galpon" aria-hidden="true">›</span></h4>
           ${badgeAlerta ? `<div style="margin:2px 0 6px;">${badgeAlerta}</div>` : ''}
           <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombreTipoLote(lote))}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
-          <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>`;
+          <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
+          ${htmlComoVaLote(lote)}`;
+        if (_comoVa.abiertos[lote.id]) setTimeout(() => dibujarComoVaLote(lote.id), 0);
       }
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
@@ -1200,7 +1202,7 @@ async function seleccionarLote(id){
   document.getElementById('modoSimple').style.display = 'block';
 
   const aves = `${textoAves(g)} aves`;
-  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves}${edadIngresoSem(g) ? ` · Ingresaron con ${edadIngresoSem(g)} semanas` : ''} · <b>Semana <span class="semana-num">${semanaActual}</span></b>`;
+  document.getElementById('infoLote').innerHTML = `${esc(galpon.nombre)} · Lote ${g.numero} · ${esc(etiquetaTipo(g))} · Raza: ${esc(g.raza)} · Ingreso: ${esc(g.fechaIngreso)} · Aves inicial: ${aves}${edadIngresoSem(g) ? ` · Ingresaron con ${edadIngresoSem(g)} semanas` : ''} · <b>Semana <span class="semana-num">${semanaActual}</span></b><span id="mortLoteCab">${htmlMortCabecera(g)}</span>`;
 
   // --- LÓGICA PARA MOSTRAR U OCULTAR LA VISTA TÁCTIL ---
   const vistaTactil = document.getElementById('vistaGalponeroTactil');
@@ -1712,6 +1714,8 @@ function renderizarSemanas() {
   const g = loteActual;
   if (!esFechaCalculable(g.fechaIngreso)) return;
   renderCalendarioManejo(g);
+  const cabMort = document.getElementById('mortLoteCab');
+  if (cabMort) cabMort.innerHTML = htmlMortCabecera(g);
   const container = document.getElementById('semanasContainer');
   if (!container) return;
   container.classList.add('semanas-v2');
@@ -5323,6 +5327,7 @@ async function mostrarDetalleGalpon(id){
     });
     kpis.innerHTML = `
       <div class="kpi"><div class="label">Saldo de aves</div><div class="valor">${saldo.toLocaleString('es')}</div></div>
+      ${htmlKpiMortalidadAcum(g)}
       <div class="kpi"><div class="label">Raza</div><div class="valor" style="font-size:16px;">${esc(g.raza)}</div></div>
       <div class="kpi"><div class="label">Tipo</div><div class="valor" style="font-size:16px;">${esc(nombreTipoLote(g))}</div></div>
       <div class="kpi"><div class="label">Semana</div><div class="valor">${semanaDeGalpon(g)}</div></div>
@@ -10428,11 +10433,30 @@ function htmlComoVaLote(g){
   const idJs = JSON.stringify(id);
   return `<details class="rol-nota plegable como-va" id="comoVa_${id}" style="text-align:left;" ${_comoVa.abiertos[id] ? 'open' : ''}
       onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" ontoggle="_comoVa.abiertos[${idJs}] = this.open; if (this.open) dibujarComoVaLote(${idJs});">
-    <summary><b>📈 Cómo va tu lote</b><span class="solo-cerrado"> · ${resumen}</span><span class="flecha-plegable"></span></summary>
+    <summary><b>📈 ${rolActual === 'galponero' ? 'Cómo va tu lote' : 'Cómo va el lote'}</b><span class="solo-cerrado"> · ${resumen}</span><span class="flecha-plegable"></span></summary>
     <div class="chips-como-va">${chips}</div>
     ${modos.length > 1 ? `<div class="segmentado segmentado-como-va">${modos.map(([k, t]) => `<button type="button" class="${_comoVa.modo === k ? 'activo bueno' : ''}" onclick="_comoVa.modo='${k}'; refrescarComoVaLote(${idJs});">${t}</button>`).join('')}</div>` : ''}
     <div class="grafica-como-va"><canvas id="chartComoVa_${id}"></canvas></div>
   </details>`;
+}
+
+// Mortalidad acumulada en la cabecera del lote (se ve en todas sus pestañas)
+function htmlMortCabecera(g){
+  const s = seriesComoVaLote(g);
+  if (!s || !s.semanas.length) return '';
+  const i = s.semanas.length - 1, pct = s.mort[i], guia = s.mortGuia[i];
+  const color = guia == null ? 'var(--texto)' : pct <= guia * 1.1 ? 'var(--verde)' : 'var(--amarillo)';
+  return ` · <b style="color:${color};" title="${fmtNum(s.mortTotal, 0)} aves muertas de ${fmtNum(s.ini, 0)}${guia != null ? ` · guía ${fmtNum(guia, 2)} %` : ''}">Mortalidad ${fmtNum(pct, 2)} %</b>`;
+}
+
+// KPI de mortalidad acumulada (% sobre las aves iniciales) para el tablero del lote, comparada con la guía a la misma semana
+function htmlKpiMortalidadAcum(g){
+  const s = seriesComoVaLote(g);
+  if (!s || !s.semanas.length) return '';
+  const i = s.semanas.length - 1, pct = s.mort[i], guia = s.mortGuia[i];
+  const color = guia == null ? '' : pct <= guia * 1.1 ? 'color:var(--verde);' : 'color:var(--amarillo);';
+  const delta = guia != null ? `guía ${fmtNum(guia, 2)} % · ${fmtNum(s.mortTotal, 0)} aves` : `${fmtNum(s.mortTotal, 0)} aves de ${fmtNum(s.ini, 0)}`;
+  return `<div class="kpi"><div class="label">Mortalidad acumulada</div><div class="valor" style="${color}">${fmtNum(pct, 2)} %</div><div class="delta" style="color:var(--texto-secundario);">${delta}</div></div>`;
 }
 
 function refrescarComoVaLote(id){
