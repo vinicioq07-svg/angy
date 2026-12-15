@@ -10381,6 +10381,9 @@ function moverSemanaTactil(paso){
 // ---------- "Cómo va tu lote": indicadores y gráfico breve ----------
 var _comoVa = { abiertos: {}, modo: null };
 
+// Referencia general de mortalidad acumulada en engorde cuando la guía de la raza no la trae (% por semana de vida)
+const REF_MORT_ENGORDE_SEMANA = 0.5;
+
 function seriesComoVaLote(g){
   const dias = diasDeVida(g, registrosSimple[g.id] || {});
   const guia = guiaDe(g);
@@ -10401,9 +10404,12 @@ function seriesComoVaLote(g){
   });
   const semanas = Object.keys(sem).map(Number).sort((a, b) => a - b);
   const gs = w => (guia && guia.semanas && guia.semanas[w]) || {};
+  let mortGuia = semanas.map(w => gs(w).mortAcumPct != null ? num(gs(w).mortAcumPct) : null), mortRef = false;
+  // Si la guía no trae mortalidad, en engorde usamos una referencia general (0,5 % por semana) para poder dar el color
+  if (g.tipo === 'engorde' && !mortGuia.some(v => v != null)){ mortGuia = semanas.map(w => REF_MORT_ENGORDE_SEMANA * w); mortRef = true; }
   return {
-    semanas,
-    mort: semanas.map(w => +sem[w].mortAcum.toFixed(2)), mortGuia: semanas.map(w => gs(w).mortAcumPct != null ? num(gs(w).mortAcumPct) : null),
+    semanas, mortRef,
+    mort: semanas.map(w => +sem[w].mortAcum.toFixed(2)), mortGuia,
     peso: semanas.map(w => sem[w].pesos.length ? Math.round(promedio(sem[w].pesos)) : null), pesoGuia: semanas.map(w => gs(w).pesoEsperadoG != null ? num(gs(w).pesoEsperadoG) : null),
     hd: semanas.map(w => sem[w].hd.length ? +promedio(sem[w].hd).toFixed(1) : null), hdGuia: semanas.map(w => gs(w).produccionPct != null ? num(gs(w).produccionPct) : null),
     mortTotal: acum, ini
@@ -10420,7 +10426,7 @@ function htmlComoVaLote(g){
   let iHd = -1; s.hd.forEach((v, i) => { if (v != null) iHd = i; });
   const chip = (etq, val, ref, bueno) => `<div class="chip-como-va ${bueno == null ? '' : bueno ? 'bien' : 'mal'}"><span>${etq}</span><b>${val}</b>${ref ? `<small>${ref}</small>` : ''}</div>`;
   const chips = [
-    chip('Mortalidad acumulada', fmtNum(mortPct, 2) + ' %', mortG != null ? `guía ${fmtNum(mortG, 2)} %` : `${fmtNum(s.mortTotal, 0)} aves`, mortG != null ? mortPct <= mortG * 1.1 : null),
+    chip('Mortalidad acumulada', fmtNum(mortPct, 2) + ' %', mortG != null ? `${s.mortRef ? 'referencia' : 'guía'} ${fmtNum(mortG, 2)} %` : `sin guía · ${fmtNum(s.mortTotal, 0)} aves`, mortG != null ? mortPct <= mortG * 1.1 : null),
     iPeso >= 0 ? chip('Último peso', fmtNum(s.peso[iPeso], 0) + ' g', s.pesoGuia[iPeso] != null ? `guía ${fmtNum(s.pesoGuia[iPeso], 0)} g (${s.peso[iPeso] >= s.pesoGuia[iPeso] ? '+' : ''}${fmtNum(100 * (s.peso[iPeso] / s.pesoGuia[iPeso] - 1), 0)} %)` : `semana ${s.semanas[iPeso]}`, s.pesoGuia[iPeso] != null ? s.peso[iPeso] >= s.pesoGuia[iPeso] * 0.95 : null) : '',
     iHd >= 0 ? chip('Postura', fmtNum(s.hd[iHd], 1) + ' %', s.hdGuia[iHd] != null ? `guía ${fmtNum(s.hdGuia[iHd], 1)} %` : `semana ${s.semanas[iHd]}`, s.hdGuia[iHd] != null ? s.hd[iHd] >= s.hdGuia[iHd] - 3 : null) : '',
     chip('Aves vivas', fmtNum(s.ini - s.mortTotal, 0), `de ${fmtNum(s.ini, 0)}`, null)
@@ -10429,7 +10435,8 @@ function htmlComoVaLote(g){
   if (s.peso.some(v => v != null)) modos.unshift(['peso', 'Peso']);
   if (s.hd.some(v => v != null)) modos.unshift(['hd', 'Postura']);
   if (!_comoVa.modo || !modos.some(m => m[0] === _comoVa.modo)) _comoVa.modo = modos[0][0];
-  const resumen = `Mortalidad ${fmtNum(mortPct, 1)} %${iPeso >= 0 ? ` · Peso ${fmtNum(s.peso[iPeso], 0)} g` : ''}${iHd >= 0 ? ` · Postura ${fmtNum(s.hd[iHd], 0)} %` : ''}`;
+  const claseMort = mortG == null ? '' : mortPct <= mortG * 1.1 ? 'bien' : 'mal';
+  const resumen = `<span class="mort-resumen ${claseMort}">Mortalidad ${fmtNum(mortPct, 1)} %</span>${iPeso >= 0 ? ` · Peso ${fmtNum(s.peso[iPeso], 0)} g` : ''}${iHd >= 0 ? ` · Postura ${fmtNum(s.hd[iHd], 0)} %` : ''}`;
   const idJs = JSON.stringify(id);
   return `<details class="rol-nota plegable como-va" id="comoVa_${id}" style="text-align:left;" ${_comoVa.abiertos[id] ? 'open' : ''}
       onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" ontoggle="_comoVa.abiertos[${idJs}] = this.open; if (this.open) dibujarComoVaLote(${idJs});">
@@ -10446,7 +10453,7 @@ function htmlMortCabecera(g){
   if (!s || !s.semanas.length) return '';
   const i = s.semanas.length - 1, pct = s.mort[i], guia = s.mortGuia[i];
   const color = guia == null ? 'var(--texto)' : pct <= guia * 1.1 ? 'var(--verde)' : 'var(--amarillo)';
-  return ` · <b style="color:${color};" title="${fmtNum(s.mortTotal, 0)} aves muertas de ${fmtNum(s.ini, 0)}${guia != null ? ` · guía ${fmtNum(guia, 2)} %` : ''}">Mortalidad ${fmtNum(pct, 2)} %</b>`;
+  return ` · <b style="color:${color};" title="${fmtNum(s.mortTotal, 0)} aves muertas de ${fmtNum(s.ini, 0)}${guia != null ? ` · ${s.mortRef ? 'referencia general' : 'guía'} ${fmtNum(guia, 2)} %` : ' · la guía no tiene mortalidad'}">Mortalidad ${fmtNum(pct, 2)} %</b>`;
 }
 
 // KPI de mortalidad acumulada (% sobre las aves iniciales) para el tablero del lote, comparada con la guía a la misma semana
@@ -10455,7 +10462,7 @@ function htmlKpiMortalidadAcum(g){
   if (!s || !s.semanas.length) return '';
   const i = s.semanas.length - 1, pct = s.mort[i], guia = s.mortGuia[i];
   const color = guia == null ? '' : pct <= guia * 1.1 ? 'color:var(--verde);' : 'color:var(--amarillo);';
-  const delta = guia != null ? `guía ${fmtNum(guia, 2)} % · ${fmtNum(s.mortTotal, 0)} aves` : `${fmtNum(s.mortTotal, 0)} aves de ${fmtNum(s.ini, 0)}`;
+  const delta = guia != null ? `${s.mortRef ? 'referencia' : 'guía'} ${fmtNum(guia, 2)} % · ${fmtNum(s.mortTotal, 0)} aves` : `${fmtNum(s.mortTotal, 0)} aves de ${fmtNum(s.ini, 0)}`;
   return `<div class="kpi"><div class="label">Mortalidad acumulada</div><div class="valor" style="${color}">${fmtNum(pct, 2)} %</div><div class="delta" style="color:var(--texto-secundario);">${delta}</div></div>`;
 }
 
@@ -10477,7 +10484,7 @@ function dibujarComoVaLote(id){
   if (!conf) return;
   const [titulo, real, guia, u] = conf;
   const datasets = [{ label: 'Tu lote', data: real, borderColor: '#1766C2', backgroundColor: '#1766C2', borderWidth: 2.5, pointRadius: 3, tension: 0.25, spanGaps: true }];
-  if (guia.some(v => v != null)) datasets.push({ label: 'Guía', data: guia, borderColor: '#9E9E9E', backgroundColor: '#9E9E9E', borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0, tension: 0.25, spanGaps: true });
+  if (guia.some(v => v != null)) datasets.push({ label: (_comoVa.modo === 'mort' && s.mortRef) ? 'Referencia' : 'Guía', data: guia, borderColor: '#9E9E9E', backgroundColor: '#9E9E9E', borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0, tension: 0.25, spanGaps: true });
   new Chart(canvas, {
     type: 'line',
     data: { labels: s.semanas.map(w => 'S' + w), datasets },

@@ -992,3 +992,10 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .info-tactil:hover, .info-tactil:focus, .info-tactil:active{ background: #E2F1E4 !important; color: inherit !important; }
 .campana-tactil:hover, .campana-tactil:focus, .campana-tactil:active{ color: inherit !important; }
 .campana-tactil:not(.info-tactil):focus, .campana-tactil:not(.info-tactil):active{ background: #FFF6E0 !important; }
+
+/* Cómo va el lote: el número también toma el color (verde = igual o mejor que la guía, amarillo = la pasa en más de 10 %) */
+.chip-como-va.mal{ border-left-color: var(--amarillo); }
+.como-va .chip-como-va.bien b{ color: var(--verde); }
+.como-va .chip-como-va.mal b{ color: var(--amarillo); }
+.como-va .mort-resumen.bien{ color: var(--verde); font-weight: 700; }
+.como-va .mort-resumen.mal{ color: var(--amarillo); font-weight: 700; }
