@@ -3238,6 +3238,8 @@ function diasDeVida(g, entradas){
 }
 
 function previosOGuia(ev){ return ev.previos != null ? 'tus lotes' : 'guía'; }
+// Desde qué día de vida tienen sentido la conversión y el IEP (antes el pollito pesa tan poco que se disparan)
+const DIA_MIN_IEP = 7;
 // IEP (índice de eficiencia productiva): viabilidad % × peso kg ÷ (edad días × conversión) × 100
 function calcularIep(viabilidadPct, pesoG, dia, conversion){
   if (!(viabilidadPct > 0) || !(pesoG > 0) || !(dia > 0) || !(conversion > 0)) return null;
@@ -3307,7 +3309,7 @@ function indicadoresProductivos(g){
   };
   // Conversión e IEP (engorde), calculados AL DÍA DEL ÚLTIMO PESAJE: mortalidad y alimento hasta ese día.
   // (Si se usara la edad de hoy con un peso de hace varios días, el IEP saldría más bajo de lo real.)
-  if (g.tipo === 'engorde' && pesoUlt && diaPeso){
+  if (g.tipo === 'engorde' && pesoUlt && diaPeso >= DIA_MIN_IEP){
     const hasta = dias.filter(d => d.dia <= diaPeso);
     const mortP = hasta.reduce((s, d) => s + (d.mort || 0), 0);
     const kgP = hasta.reduce((s, d) => s + num(d.cons), 0);
@@ -5461,11 +5463,16 @@ async function agregarKpisCostoLote(g, avesVivas, dias){
   conDatos.forEach(d => { if (d.peso) pesoUltimo = num(d.peso); });
   let extra = '';
   // Conversión alimenticia aproximada (engorde): kg de alimento / kg de ave en pie
-  if (g.tipo === 'engorde' && pesoUltimo && avesVivas > 0 && kgAlimento > 0){
-    const conversion = kgAlimento / (avesVivas * pesoUltimo / 1000);
-    extra += `<div class="kpi"><div class="label">Conversión alimenticia (aprox.)</div><div class="valor">${conversion.toFixed(2)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtNum(kgAlimento, 0)} kg de alimento</div></div>`;
+  // Ambos se calculan al día del último pesaje, y solo desde el día 7: antes el pollito pesa tan poco que los números no dicen nada.
+  if (g.tipo === 'engorde' && kgAlimento > 0){
     const indP = indicadoresProductivos(g);
-    if (indP && indP.iep) extra += `<div class="kpi" id="kpiIep">${htmlKpiIep(evaluarIep(g, indP, null))}</div>`;
+    if (indP && indP.iep){
+      extra += `<div class="kpi"><div class="label">Conversión alimenticia</div><div class="valor">${fmtNum(indP.conversion, 2)}</div><div class="delta" style="color:var(--texto-secundario);">kg de alimento por kg de ave · al día ${indP.diaIep}</div></div>`;
+      extra += `<div class="kpi" id="kpiIep">${htmlKpiIep(evaluarIep(g, indP, null))}</div>`;
+    } else {
+      const nota = indP && indP.diaPeso ? `El último pesaje es del día ${indP.diaPeso}: se calcula con un pesaje desde el día 7` : 'Se calcula con un pesaje desde el día 7';
+      extra += `<div class="kpi"><div class="label">Conversión e IEP</div><div class="valor">—</div><div class="delta" style="color:var(--texto-secundario);">${nota}</div></div>`;
+    }
   }
   const post = indicadoresPostura(g);
   if (post){
