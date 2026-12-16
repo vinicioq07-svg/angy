@@ -1027,3 +1027,14 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .pie-login{ margin-top:18px; }
 .pie-sidebar{ margin-top:auto; padding:16px 12px 10px; color:rgba(255,255,255,.55); }
 .pie-config{ margin:24px 0 8px; }
+
+/* ===== Proyección al cierre ===== */
+.panel-proyeccion{ margin-bottom:16px; }
+.cab-proyeccion{ display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+.btn-chico{ padding:8px 14px; font-size:13.5px; }
+.kpis-proyeccion{ margin-top:4px; }
+.kpis-proyeccion .kpi.kpi-atencion{ border-left-color:var(--amarillo); }
+.kpis-proyeccion .kpi.kpi-atencion .valor{ color:var(--amarillo); }
+.kpis-proyeccion .kpi.kpi-bien .valor{ color:var(--verde); }
+.aviso-compra{ background:#FFF4E0; border:1px solid #F5C97A; color:#7A4A00; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-size:14px; }
+.vacio-proyeccion{ background:#F7F9FC; border:1px dashed var(--borde); border-radius:10px; padding:14px; color:var(--texto-secundario); font-size:14px; }

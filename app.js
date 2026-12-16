@@ -5465,6 +5465,8 @@ async function mostrarDetalleGalpon(id){
     window._curvaPropia = null;
     iniciarVistaSemanal(series, saldoInicial);
     agregarKpisCostoLote(g, saldo, dias);
+    const contProy = document.getElementById('proyeccionDetalleDashboard');
+    if (contProy) contProy.innerHTML = htmlProyeccionCierre(g);
     // Curva propia del galpón: promedio de sus lotes anteriores (mismo tipo de crianza)
     cargarHistoricoGalpon(g).then(hist => {
       if (window._galponDetalleActual !== g) return;
@@ -6871,7 +6873,9 @@ async function cargarDatosDesdeNube() {
       edadIngresoSemanas: Number(l.edad_ingreso_semanas) || 0,
       finalizado: l.finalizado,
       semana: calcularSemanaDesdeIngreso(l.fecha_ingreso) + 1,
-      semanaFinal: l.semana_final
+      semanaFinal: l.semana_final,
+      pesoVenta: Number(l.peso_venta_g) > 0 ? Number(l.peso_venta_g) : null,       // meta de venta (sql/33)
+      edadVenta: Number(l.edad_venta_dias) > 0 ? Number(l.edad_venta_dias) : null
     }));
 
     // Galponero: solo sus galpones asignados (la base de datos también lo hace cumplir)
@@ -10182,6 +10186,234 @@ function tarjetizarTablas(cont){
 //  Lo que pasó hoy en todos los galpones visibles: registros, mortalidad,
 //  alimento, tareas de manejo y lo que requiere atención.
 // ============================================================
+// ============================================================
+//  PROYECCIÓN AL CIERRE DEL LOTE (engorde)
+//  Con la meta de venta (peso o edad), la guía de la raza y el ritmo real del lote estima:
+//  fecha de venta, peso, aves y kilos a vender, alimento que falta, si alcanza la bodega e IEP probable.
+// ============================================================
+// Peso de la guía en el día D (interpola entre semanas; semana 0 = pollito de 42 g)
+function pesoGuiaEnDia(g, D){
+  const sem = guiaDe(g) && guiaDe(g).semanas;
+  if (!sem || !(D >= 0)) return null;
+  const w = Math.max(1, Math.ceil(D / 7)), f = Math.min(1, (D - 7 * (w - 1)) / 7);
+  const v = s => s === 0 ? 42 : (sem[s] && Number(sem[s].pesoEsperadoG) > 0 ? Number(sem[s].pesoEsperadoG) : null);
+  const a = v(w - 1), b = v(w);
+  if (a != null && b != null) return a + (b - a) * f;
+  // Después de la última semana de la guía: se sigue con la ganancia diaria de esa última semana
+  const fin = ultimaSemanaGuiaConPeso(g);
+  if (fin && w > fin){
+    const ultP = v(fin), prevP = v(fin - 1);
+    if (ultP != null && prevP != null) return ultP + (ultP - prevP) / 7 * (D - 7 * fin);
+  }
+  return null;
+}
+// Última semana de la guía que tiene peso (su edad sirve de meta si el lote no tiene una propia)
+function ultimaSemanaGuiaConPeso(g){
+  const sem = guiaDe(g) && guiaDe(g).semanas;
+  if (!sem) return null;
+  const ws = Object.keys(sem).map(Number).filter(w => w > 0 && Number(sem[w].pesoEsperadoG) > 0).sort((a, b) => a - b);
+  return ws.length ? ws[ws.length - 1] : null;
+}
+function fechaMasDias(fechaIso, n){ const d = new Date(fechaIso + 'T00:00:00'); d.setDate(d.getDate() + Math.round(n)); return fechaISO(d); }
+
+function proyeccionCierre(g, opciones){
+  if (!g || g.tipo !== 'engorde' || g.finalizado || !esFechaCalculable(g.fechaIngreso)) return null;
+  const dias = diasDeVida(g, registrosSimple[g.id] || {});
+  if (!dias.length) return null;
+  const hoy = hoyISO(), hoyDia = diaDeVida(g, hoy);
+  const ini = g.numInicial || 0;
+  // Pesajes válidos (desde el día 7)
+  const pesajes = dias.filter(d => d.peso && d.dia >= DIA_MIN_IEP).map(d => ({ dia: d.dia, peso: num(d.peso) }));
+  const ult = pesajes[pesajes.length - 1] || null;
+  // Meta: la del lote, o el final de la guía
+  let metaPeso = g.pesoVenta, metaEdad = g.edadVenta, fuenteMeta = 'lote';
+  const semFin = ultimaSemanaGuiaConPeso(g);
+  if (!metaPeso && !metaEdad && semFin){ metaEdad = 7 * semFin; fuenteMeta = 'guía'; }
+  const r = { g, hoyDia, metaPeso, metaEdad, fuenteMeta, ult, avisos: [] };
+  if (!metaPeso && !metaEdad){ r.sinMeta = true; return r; }
+
+  // Cómo crece: la curva de la guía ajustada al último pesaje; sin guía, ganancia diaria entre los dos últimos pesajes
+  let pesoEn = null, metodo = null;
+  const pgUlt = ult ? pesoGuiaEnDia(g, ult.dia) : null;
+  if (pesoGuiaEnDia(g, hoyDia + 1) != null){
+    const factor = ult && pgUlt ? Math.min(1.4, Math.max(0.6, ult.peso / pgUlt)) : 1;
+    pesoEn = D => pesoGuiaEnDia(g, D) * factor;
+    metodo = ult ? 'guia' : 'guiaSinPesaje';
+    r.factorPeso = factor;
+  } else if (pesajes.length >= 2){
+    const a = pesajes.filter(p => p.dia <= ult.dia - 5).pop();
+    if (a && ult.peso > a.peso){
+      const gdp = (ult.peso - a.peso) / (ult.dia - a.dia);
+      pesoEn = D => ult.peso + gdp * (D - ult.dia);
+      metodo = 'ritmo'; r.gdp = gdp;
+    }
+  }
+  r.metodo = metodo;
+  if (!pesoEn){ r.sinCrecimiento = true; return r; }
+  if (semFin && metodo && metodo.startsWith('guia')) r.semFinGuia = semFin;
+
+  // Día de venta
+  let D;
+  if (metaEdad) D = metaEdad;
+  else {
+    D = null;
+    for (let d = Math.max(hoyDia, ult ? ult.dia : 0); d <= 200; d++){ if (pesoEn(d) >= metaPeso){ D = d; break; } }
+    if (D == null){ r.noLlega = true; return r; }
+  }
+  D = Math.max(D, hoyDia);
+  const restantes = Math.max(0, D - hoyDia);
+  const pesoFinal = metaEdad ? pesoEn(D) : Math.max(metaPeso, ult ? ult.peso : 0);
+  // Aves: mortalidad diaria de los últimos 7 días registrados
+  const sa = saldoAvesHasta(g, hoy);
+  const vivas = sa.total;
+  const conReg = dias.filter(d => !d.soloVentas).slice(-7);
+  // Se proyecta desde el último día registrado: los días sin registrar también comen y mueren aves
+  const baseDia = conReg.length ? Math.min(hoyDia, conReg[conReg.length - 1].dia) : hoyDia;
+  r.diasSinRegistrar = Math.max(0, hoyDia - baseDia - 1);
+  const mortDia = conReg.length ? promedio(conReg.map(d => d.mort || 0)) : 0;
+  const mortFutura = Math.min(vivas, mortDia * Math.max(0, D - baseDia));
+  const avesVenta = Math.max(0, Math.round(vivas - mortFutura));
+  // Alimento que falta: la guía día a día, ajustada a lo que realmente comen; sin guía, el ritmo actual que sube con el peso
+  const kgDiaReal = conReg.length ? promedio(conReg.map(d => num(d.cons))) : 0;
+  let guia7 = 0;
+  conReg.forEach(d => { const gr = gramosGuiaDia(g, d.dia); if (gr) guia7 += gr * d.saldoAntes / 1000; });
+  guia7 = conReg.length ? guia7 / conReg.length : 0;
+  const fc = guia7 > 0 && kgDiaReal > 0 ? Math.min(2, Math.max(0.5, kgDiaReal / guia7)) : 1;
+  let kgFaltan = 0, sinGuiaAlimento = false;
+  for (let d = baseDia + 1; d <= D; d++){
+    const avesD = vivas - mortDia * (d - baseDia);
+    const gr = gramosGuiaDia(g, d);
+    if (gr) kgFaltan += gr * avesD / 1000 * fc;
+    else {
+      sinGuiaAlimento = true;
+      const base = ult ? pesoEn(Math.min(hoyDia, ult.dia)) || ult.peso : null;
+      const crece = base ? Math.pow(Math.max(1, pesoEn(d) / base), 0.7) : 1;
+      kgFaltan += kgDiaReal * crece * (avesD / Math.max(1, vivas));
+    }
+  }
+  // Resultado probable al final
+  const kgConsumidos = dias.reduce((t, d) => t + num(d.cons), 0);
+  const mortFinal = sa.muertas + mortFutura;
+  const avesProd = Math.max(1, ini - mortFinal);
+  const convFinal = (kgConsumidos + kgFaltan) / (avesProd * pesoFinal / 1000);
+  const viabFinal = ini ? 100 * avesProd / ini : null;
+  Object.assign(r, {
+    D, restantes, fechaVenta: fechaMasDias(hoy, restantes),
+    pesoFinal, avesVenta, kgVenta: avesVenta * pesoFinal / 1000, kgFaltan, sinGuiaAlimento, kgDiaReal,
+    convFinal, iepFinal: calcularIep(viabFinal, pesoFinal, D, convFinal), mortFinalPct: ini ? 100 * mortFinal / ini : null
+  });
+  // Bodega: ¿alcanza hasta la venta? (suma lo que necesitan todos los lotes que comen de ella)
+  if (!(opciones && opciones.sinBodega)){
+    try {
+      const b = bodegaParaGalpon(g.galponId);
+      if (b){
+        const exist = (existenciasDB || []).filter(e => String(e.bodega_id) === String(b.id) && (productoPorId(e.producto_id) || {}).categoria === 'alimento');
+        const stock = Math.max(0, exist.reduce((t, e) => t + num(e.cantidad_kg), 0));
+        const otros = lotes.filter(l => l.id !== g.id && !l.finalizado && l.tipo === 'engorde' && (bodegaParaGalpon(l.galponId) || {}).id === b.id)
+          .map(l => proyeccionCierre(l, { sinBodega: true })).filter(x => x && x.kgFaltan != null);
+        const demanda = kgFaltan + otros.reduce((t, x) => t + Math.min(x.kgFaltan, x.restantes > restantes ? x.kgFaltan * restantes / Math.max(1, x.restantes) : x.kgFaltan), 0);
+        const est = stock > 0 ? diasDeAlcance(b.id, null, stock) : null;
+        // Saco: el del alimento con más existencias (o el último producto de alimento usado)
+        const conSaco = exist.slice().sort((a, b2) => num(b2.cantidad_kg) - num(a.cantidad_kg)).map(e => productoPorId(e.producto_id)).find(p => p && Number(p.kg_por_saco) > 0);
+        r.bodega = { b, stock, demanda, compartida: otros.length > 0, falta: Math.max(0, demanda - stock), diasStock: est ? est.dias : (stock > 0 && demanda > 0 ? stock / (demanda / Math.max(1, D - baseDia)) : 0),
+          kgSaco: conSaco ? Number(conSaco.kg_por_saco) : null };
+        if (r.bodega.falta > 0){
+          // los días de stock cuentan desde el último registro: se descuentan los días que ya pasaron
+          const agotaEn = r.bodega.diasStock != null ? Math.max(0, Math.floor(r.bodega.diasStock - (hoyDia - baseDia))) : 0;
+          r.bodega.fechaAgota = fechaMasDias(hoy, agotaEn);
+          r.bodega.diasParaComprar = agotaEn;
+        }
+      }
+    } catch (e) { console.warn('proyección: bodega', e); }
+  }
+  return r;
+}
+
+function textoSacos(kg, kgSaco){ return kgSaco ? `${fmtNum(Math.ceil(kg / kgSaco), 0)} sacos de ${fmtNum(kgSaco, 0)} kg` : `${fmtNum(kg, 0)} kg`; }
+function fechaCortaDia(iso){ const t = new Date(iso + 'T00:00:00').toLocaleDateString('es-EC', { weekday: 'short', day: 'numeric', month: 'short' }); return t.replace('.', ''); }
+
+function htmlProyeccionCierre(g){
+  if (!g || g.tipo !== 'engorde' || g.finalizado) return '';
+  const p = proyeccionCierre(g);
+  if (!p) return '';
+  const btnMeta = esStaff() ? `<button type="button" class="btn-secundario btn-chico" onclick="abrirMetaVenta(${JSON.stringify(g.id)})">🎯 ${g.pesoVenta || g.edadVenta ? 'Cambiar meta de venta' : 'Fijar meta de venta'}</button>` : '';
+  const cab = (sub) => `<div class="cab-proyeccion"><div><h3 style="margin:0;">Proyección al cierre</h3><div class="sub" style="margin:2px 0 0;">${sub}</div></div>${btnMeta}</div>`;
+  if (p.sinMeta) return `<div class="panel panel-proyeccion">${cab('Estimación de cuándo vender, cuánto alimento falta y cómo terminará el lote')}
+    <div class="vacio-proyeccion">Fija la meta de venta (peso o edad) para ver la proyección. La guía de esta raza aún no tiene pesos por semana para tomarla de ahí.</div></div>`;
+  if (p.sinCrecimiento) return `<div class="panel panel-proyeccion">${cab('Estimación de cuándo vender, cuánto alimento falta y cómo terminará el lote')}
+    <div class="vacio-proyeccion">Aparece con dos pesajes desde el día 7 (o con la guía de la raza cargada). Así la app sabe a qué ritmo están creciendo.</div></div>`;
+  if (p.noLlega) return `<div class="panel panel-proyeccion">${cab('Estimación al ritmo actual')}
+    <div class="vacio-proyeccion">Al ritmo actual el lote no llega a ${fmtNum(p.metaPeso, 0)} g antes de los 200 días. Revisa la meta o el último pesaje.</div></div>`;
+  const metaTxt = p.fuenteMeta === 'guía' ? `fin de la guía (día ${p.metaEdad})` : [p.metaPeso ? `${fmtNum(p.metaPeso, 0)} g` : '', p.metaEdad ? `día ${p.metaEdad}` : ''].filter(Boolean).join(' o ');
+  const como = p.metodo === 'guia' ? `la curva de la guía ajustada a tu último pesaje (${p.factorPeso >= 1 ? '+' : ''}${fmtNum(100 * (p.factorPeso - 1), 0)} %)`
+    : p.metodo === 'guiaSinPesaje' ? 'la curva de la guía (aún sin pesaje desde el día 7)' : `el ritmo de tus pesajes (${fmtNum(p.gdp, 0)} g/día)`;
+  const tarjeta = (etq, val, sub, clase) => `<div class="kpi ${clase || ''}"><div class="label">${etq}</div><div class="valor">${val}</div>${sub ? `<div class="delta" style="color:var(--texto-secundario);">${sub}</div>` : ''}</div>`;
+  const b = p.bodega;
+  let bodegaTxt = '', aviso = '';
+  if (b){
+    if (b.falta > 0){
+      bodegaTxt = tarjeta('Alimento en bodega', `${fmtNum(b.stock, 0)} kg`, `faltan ${textoSacos(b.falta, b.kgSaco)} hasta la venta${b.compartida ? ' (contando los otros galpones de esa bodega)' : ''}`, 'kpi-atencion');
+      aviso = `<div class="aviso-compra">🛒 <b>Compra unos ${textoSacos(b.falta, b.kgSaco)}</b> ${b.diasParaComprar <= 0 ? '<b>ya</b>: el stock de alimento se acabó o está por acabarse' : `antes del <b>${fechaCortaDia(b.fechaAgota)}</b>, cuando se acabaría el stock (en ~${fmtNum(b.diasParaComprar, 0)} días)`}.</div>`;
+    } else bodegaTxt = tarjeta('Alimento en bodega', `${fmtNum(b.stock, 0)} kg`, '✓ alcanza hasta la venta', 'kpi-bien');
+  }
+  return `<div class="panel panel-proyeccion">
+    ${cab(`Meta: ${metaTxt} · según ${como}. Es una estimación: se ajusta con cada registro y pesaje.`)}
+    ${p.semFinGuia && p.D > 7 * p.semFinGuia ? `<div class="sub" style="margin:-4px 0 10px;">La guía llega hasta el día ${7 * p.semFinGuia}; después se proyecta con la ganancia diaria de su última semana.</div>` : ''}
+    ${p.diasSinRegistrar > 1 ? `<div class="sub" style="margin:-4px 0 10px; color:var(--amarillo);">Hay ${p.diasSinRegistrar} días sin registrar: se estimaron con el ritmo del lote. Con los registros al día la proyección es más precisa.</div>` : ''}
+    ${aviso}
+    <div class="kpis kpis-proyeccion">
+      ${tarjeta('Venta estimada', fechaCortaDia(p.fechaVenta), p.restantes ? `día ${p.D} de vida · en ${p.restantes} días` : `día ${p.D} · ya está en edad de venta`)}
+      ${tarjeta('Peso a la venta', `${fmtNum(p.pesoFinal, 0)} g`, p.metaPeso && p.metaEdad ? `meta ${fmtNum(p.metaPeso, 0)} g` : '')}
+      ${tarjeta('Aves a vender', fmtNum(p.avesVenta, 0), `≈ ${fmtNum(p.kgVenta, 0)} kg en pie · mortalidad final ~${fmtNum(p.mortFinalPct, 1)} %`)}
+      ${tarjeta('Alimento que falta', `${fmtNum(p.kgFaltan, 0)} kg`, `${b && b.kgSaco ? '≈ ' + textoSacos(p.kgFaltan, b.kgSaco) + ' · ' : ''}${p.sinGuiaAlimento ? 'al ritmo actual, subiendo con el peso' : 'según la guía y lo que realmente comen'}`)}
+      ${bodegaTxt}
+      ${p.iepFinal ? tarjeta('Al cierre (probable)', `IEP ${fmtNum(p.iepFinal, 0)}`, `conversión ~${fmtNum(p.convFinal, 2)}`) : ''}
+    </div>
+  </div>`;
+}
+
+// Meta de venta del lote (peso y/o edad)
+function abrirMetaVenta(id){
+  const g = lotes.find(l => l.id === id);
+  if (!g || !esStaff()) return;
+  const sf = ultimaSemanaGuiaConPeso(g);
+  document.getElementById('modalTitulo').textContent = `🎯 Meta de venta · ${(galponDeLote(g) || {}).nombre || ''} lote ${g.numero}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="sub" style="margin-bottom:10px;">Con esta meta la app estima la fecha de venta, el alimento que falta y cuándo comprarlo. Llena el peso, la edad o ambos.${sf ? ` Si la dejas vacía se usa el final de la guía (día ${7 * sf}).` : ''}</div>
+    <div class="fila-campos">
+      <div class="campo"><label>Peso de venta (g)</label><input type="number" id="mvPeso" min="200" max="8000" step="10" value="${g.pesoVenta || ''}" placeholder="Ej.: 2800"></div>
+      <div class="campo"><label>Edad de venta (días)</label><input type="number" id="mvEdad" min="14" max="200" value="${g.edadVenta || ''}" placeholder="Ej.: 56"></div>
+    </div>
+    <div class="sub" style="margin-top:6px;">Con la edad, la fecha queda fija y se estima el peso. Con solo el peso, se estima en qué fecha lo alcanzan.</div>
+    <div class="modal-actions">
+      <button class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+      <button onclick="guardarMetaVenta(${JSON.stringify(g.id)})">Guardar meta</button>
+    </div>`;
+  document.getElementById('modalEdicion').classList.add('active');
+}
+async function guardarMetaVenta(id){
+  const g = lotes.find(l => l.id === id);
+  if (!g) return;
+  const vp = document.getElementById('mvPeso').value, ve = document.getElementById('mvEdad').value;
+  const peso = vp === '' ? null : Number(vp), edad = ve === '' ? null : parseInt(ve);
+  if (peso != null && (!(peso >= 200) || peso > 8000)){ mostrarToast('El peso de venta debe estar entre 200 y 8000 g.', 'advertencia'); return; }
+  if (edad != null && (!(edad >= 14) || edad > 200)){ mostrarToast('La edad de venta debe estar entre 14 y 200 días.', 'advertencia'); return; }
+  const { error } = await supabaseClient.rpc('fijar_meta_venta', { p_lote_id: g.id, p_peso_g: peso, p_edad_dias: edad });
+  if (error){
+    mostrarToast(funcionNoExiste(error) ? 'Primero ejecuta en Supabase el archivo sql/33_meta_de_venta.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error', 7000);
+    return;
+  }
+  g.pesoVenta = peso; g.edadVenta = edad;
+  cerrarModal();
+  mostrarToast('Meta de venta guardada.', 'exito');
+  refrescarProyeccion(g);
+}
+function refrescarProyeccion(g){
+  const cont = document.getElementById('proyeccionDetalleDashboard');
+  if (cont && window._galponDetalleActual && window._galponDetalleActual.id === g.id) cont.innerHTML = htmlProyeccionCierre(g);
+  if (typeof renderHoy === 'function') renderHoy();
+}
+
 // Estado de un lote para el semáforo de "Hoy": cada indicador con su nivel, y el peor manda.
 const ORDEN_NIVEL = { alerta: 0, atencion: 1, ok: 2 };
 function estadoLoteHoy(g){
@@ -10309,6 +10541,17 @@ function renderHoy(){
     });
   } catch (e) {}
   if (reponer) atencion.push({ inventario: true, nivel: 'atencion', texto: `${reponer} producto(s) en bodega por acabarse o en negativo` });
+  // Compra de alimento para terminar los lotes de engorde (una vez por bodega)
+  const bodegasAvisadas = new Set();
+  vigentes.filter(g => g.tipo === 'engorde').forEach(g => {
+    let p = null;
+    try { p = proyeccionCierre(g); } catch (e) {}
+    const b = p && p.bodega;
+    if (!b || !(b.falta > 0) || bodegasAvisadas.has(b.b.id) || b.diasParaComprar > 7) return;
+    bodegasAvisadas.add(b.b.id);
+    atencion.push({ g, nivel: b.diasParaComprar <= 2 ? 'alerta' : 'atencion',
+      texto: `Comprar alimento: faltan ~${textoSacos(b.falta, b.kgSaco)} para llegar a la venta (${fechaCortaDia(p.fechaVenta)}). ${b.diasParaComprar <= 0 ? 'El stock ya no alcanza.' : `El stock alcanza hasta el ${fechaCortaDia(b.fechaAgota)}.`}`, pestana: 'registros' });
+  });
 
   const total = vigentes.length;
   const fechaLarga = new Date().toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long' });
