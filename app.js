@@ -5,6 +5,23 @@
 // ============================================================
 
 // ============================================================
+//  VERSIÓN Y DERECHOS
+//  Al publicar un cambio: 1.0.1 = arreglo pequeño, 1.1.0 = función nueva, 2.0.0 = cambio grande.
+// ============================================================
+const APP_VERSION = '1.0.0';
+const DERECHOS_ANIO = 2027;
+const DERECHOS_TITULAR = 'Angy';
+function pintarVersion(){
+  document.querySelectorAll('[data-version]').forEach(el => {
+    el.innerHTML = `Versión ${APP_VERSION}<br>© ${DERECHOS_ANIO} ${DERECHOS_TITULAR}. Todos los derechos reservados.`;
+  });
+}
+if (typeof document !== 'undefined'){
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pintarVersion);
+  else pintarVersion();
+}
+
+// ============================================================
 //  VARIABLES GLOBALES
 // ============================================================
 let productosDisponibles = []; 
@@ -808,6 +825,8 @@ function volverAGalpones(){
 
 function volverAResumenDashboard(){
   document.getElementById('panelResumenDashboard').style.display = 'block';
+  renderHoy();
+  renderRanking();
   cargarEconomiaGranja();
   document.getElementById('panelDetalleDashboard').style.display = 'none';
   chartsDetalleActivos.forEach(c => c.destroy());
@@ -5164,7 +5183,8 @@ function renderRanking(){
   const galponesDeGranja = galpones.filter(g => String(g.granjaId) === String(granjaActual.id));
   const lotesVigentes = galponesDeGranja.map(g => loteVigente(g.id)).filter(Boolean);
   if (lotesVigentes.length < 2){
-    cont.innerHTML = '<div class="sub">Necesitas al menos 2 lotes activos del mismo tipo para comparar.</div>';
+    cont.innerHTML = '';
+    document.getElementById('panelRanking').style.display = 'none';   // sin con qué comparar, no ocupa espacio
     return;
   }
   const porTipo = {};
@@ -5198,7 +5218,8 @@ function renderRanking(){
     });
     html += '</table>';
   });
-  cont.innerHTML = html || '<div class="sub">Necesitas al menos 2 lotes activos del mismo tipo para comparar.</div>';
+  cont.innerHTML = html;
+  if (!html) document.getElementById('panelRanking').style.display = 'none';
 }
 
 function renderDashboardResumen(){
@@ -5338,6 +5359,16 @@ async function mostrarDetalleGalpon(id){
 
   document.getElementById('panelResumenDashboard').style.display = 'none';
   document.getElementById('panelDetalleDashboard').style.display = 'block';
+  // En el detalle solo se ve ese galpón: el resumen del día y la comparativa vuelven al regresar
+  ['panelHoy', 'panelRanking'].forEach(id => { const el = document.getElementById(id); if (el) el.dataset.antesDetalle = el.style.display, el.style.display = 'none'; });
+  const cabDet = document.getElementById('cabeceraDetalleDashboard');
+  if (cabDet){
+    const gp = galponDeLote(g);
+    const dia = esFechaCalculable(g.fechaIngreso) ? diaDeVida(g, hoyISO()) : null;
+    cabDet.innerHTML = `<h3 style="margin:0;">${esc(gp ? gp.nombre : 'Galpón')} · Lote ${esc(String(g.numero ?? ''))}</h3>
+      <div class="sub" style="margin:2px 0 0;">${esc(g.raza || '')} · ${esc(nombreTipoLote(g))} · Semana ${semanaDeGalpon(g)}${dia ? ` · día ${dia} de vida` : ''}</div>`;
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
   const panelEco = document.getElementById('panelEconomiaGranja');
   if (panelEco) panelEco.style.display = 'none';
   chartsDetalleActivos.forEach(c => c.destroy());
@@ -5403,9 +5434,7 @@ async function mostrarDetalleGalpon(id){
     kpis.innerHTML = `
       <div class="kpi"><div class="label">Saldo de aves</div><div class="valor">${saldo.toLocaleString('es')}</div></div>
       ${htmlKpiMortalidadAcum(g)}
-      <div class="kpi"><div class="label">Raza</div><div class="valor" style="font-size:16px;">${esc(g.raza)}</div></div>
-      <div class="kpi"><div class="label">Tipo</div><div class="valor" style="font-size:16px;">${esc(nombreTipoLote(g))}</div></div>
-      <div class="kpi"><div class="label">Semana</div><div class="valor">${semanaDeGalpon(g)}</div></div>
+      ${htmlKpiPesoGuia(g)}
       <div class="kpi"><div class="label">Agua : alimento (último día)</div><div class="valor">${ultimaRelacion != null ? ultimaRelacion : '—'}</div><div class="delta" style="color:var(--texto-secundario);">Normal: 1,6 a 2,2</div></div>`;
     let html = `<div class="volver" id="volverVistaSemanal" style="display:none;" onclick="renderVistaSemanalGeneral()">← Volver a vista semanal</div>` +
       panelGrafica('chartD1','Mortalidad','Por semana — haz clic en una barra para ver el detalle diario','#E53935','Mortalidad') +
@@ -10153,6 +10182,75 @@ function tarjetizarTablas(cont){
 //  Lo que pasó hoy en todos los galpones visibles: registros, mortalidad,
 //  alimento, tareas de manejo y lo que requiere atención.
 // ============================================================
+// Estado de un lote para el semáforo de "Hoy": cada indicador con su nivel, y el peor manda.
+const ORDEN_NIVEL = { alerta: 0, atencion: 1, ok: 2 };
+function estadoLoteHoy(g){
+  const items = [];
+  const add = (etq, val, nivel, motivo) => items.push({ etq, val, nivel, motivo });
+  const ent = registrosSimple[g.id] || {};
+  const hoy = hoyISO(), d = new Date(); d.setDate(d.getDate() - 1);
+  const tiene = f => ent[f] && !ent[f].soloVentas;
+  if (tiene(hoy)) add('Registro', 'hoy ✓', 'ok');
+  else if (tiene(fechaISO(d))) add('Registro', 'pendiente', 'atencion', 'aún sin registro de hoy');
+  else add('Registro', 'atrasado', 'alerta', 'sin registro de hoy ni de ayer');
+  const s = seriesComoVaLote(g);
+  if (s){
+    const u = s.semanas.length - 1, m = s.mort[u], mg = s.mortGuia[u];
+    if (mg != null && mg > 0){
+      const r = m / mg;
+      add('Mortalidad', fmtNum(m, 2) + ' %', r <= 1.1 ? 'ok' : r <= 1.3 ? 'atencion' : 'alerta', r > 1.1 ? `mortalidad ${fmtNum(m, 2)} % (${s.mortRef ? 'referencia' : 'guía'} ${fmtNum(mg, 2)} %)` : null);
+    } else add('Mortalidad', fmtNum(m, 2) + ' %', null);
+    let i = -1; s.peso.forEach((v, k) => { if (v != null) i = k; });
+    if (i >= 0 && s.pesoGuia[i]){
+      const dif = 100 * (s.peso[i] / s.pesoGuia[i] - 1);
+      add('Peso', `${dif >= 0 ? '+' : ''}${fmtNum(dif, 0)} % guía`, dif >= -5 ? 'ok' : dif >= -10 ? 'atencion' : 'alerta', dif < -5 ? `peso ${fmtNum(-dif, 0)} % bajo la guía` : null);
+    }
+    let h = -1; s.hd.forEach((v, k) => { if (v != null) h = k; });
+    if (h >= 0 && s.hdGuia[h] != null){
+      const dif = s.hd[h] - s.hdGuia[h];
+      add('Postura', fmtNum(s.hd[h], 1) + ' %', dif >= -3 ? 'ok' : dif >= -8 ? 'atencion' : 'alerta', dif < -3 ? `postura ${fmtNum(-dif, 1)} puntos bajo la guía` : null);
+    }
+  }
+  if (g.tipo === 'engorde'){
+    const ev = evaluarIep(g, indicadoresProductivos(g), _historicoGalpon[`${g.galponId}|${g.tipo}`] || null);
+    if (ev && ev.ref != null) add('IEP', fmtNum(ev.iep, 0), ev.bueno ? 'ok' : ev.dif >= -15 ? 'atencion' : 'alerta', ev.bueno ? null : `IEP ${fmtNum(-ev.dif, 0)} % bajo ${previosOGuia(ev) === 'guía' ? 'la guía' : 'tus lotes'}`);
+  }
+  // Alimento en la bodega de la que come el galpón
+  try {
+    const b = bodegaParaGalpon(g.galponId);
+    if (b){
+      const kg = (existenciasDB || []).filter(e => String(e.bodega_id) === String(b.id) && (productoPorId(e.producto_id) || {}).categoria === 'alimento')
+        .reduce((t, e) => t + num(e.cantidad_kg), 0);
+      if (kg < -0.001) add('Alimento', 'en negativo', 'alerta', 'alimento en negativo en bodega');
+      else {
+        const est = kg > 0 ? diasDeAlcance(b.id, null, kg) : null;
+        if (est) add('Alimento', `${fmtNum(est.dias, 0)} días`, est.dias >= 5 ? 'ok' : est.dias >= 3 ? 'atencion' : 'alerta', est.dias < 5 ? `alimento para ${fmtNum(est.dias, 0)} días` : null);
+        else if (kg <= 0.001 && consumoReciente(b.id, null)) add('Alimento', 'sin stock', 'alerta', 'sin alimento en bodega');
+      }
+    }
+  } catch (e) {}
+  const conNivel = items.filter(x => x.nivel);
+  const nivel = conNivel.reduce((w, x) => ORDEN_NIVEL[x.nivel] < ORDEN_NIVEL[w] ? x.nivel : w, 'ok');
+  const motivos = items.filter(x => x.motivo && x.nivel !== 'ok').sort((a, b) => ORDEN_NIVEL[a.nivel] - ORDEN_NIVEL[b.nivel]).map(x => x.motivo);
+  return { nivel, items, motivos };
+}
+
+function htmlSemaforoGalpones(vigentes, nombre){
+  const filas = vigentes.map(g => ({ g, e: estadoLoteHoy(g) }))
+    .sort((a, b) => ORDEN_NIVEL[a.e.nivel] - ORDEN_NIVEL[b.e.nivel] || nombre(a.g).localeCompare(nombre(b.g), 'es', { numeric: true }));
+  const resumen = { alerta: 0, atencion: 0, ok: 0 };
+  filas.forEach(f => resumen[f.e.nivel]++);
+  const txtResumen = [resumen.alerta ? `${resumen.alerta} con alerta` : '', resumen.atencion ? `${resumen.atencion} para revisar` : '', resumen.ok ? `${resumen.ok} bien` : ''].filter(Boolean).join(' · ');
+  return `<div class="semaforo-hoy">
+    <div class="titulo-columna-hoy">Estado de los galpones <span class="sub" style="margin:0; font-weight:400;">· ${txtResumen}</span></div>
+    ${filas.map(({ g, e }) => `<button type="button" class="fila-semaforo nivel-${e.nivel}" onclick="irALoteDesdeHoy(${JSON.stringify(g.id)}, 'registros')">
+      <span class="punto-semaforo ${PUNTO_NIVEL[e.nivel]}"></span>
+      <span class="fila-semaforo-nombre"><b>${esc(nombre(g))}</b><small>Semana ${semanaDeGalpon(g)}${e.motivos.length ? ' · ' + esc(e.motivos[0]) : ' · todo en orden'}</small></span>
+      <span class="fila-semaforo-pills">${e.items.map(x => `<span class="pill-sem ${x.nivel ? 'pill-' + x.nivel : ''}" title="${esc(x.motivo || '')}">${x.etq} <b>${esc(x.val)}</b></span>`).join('')}</span>
+      <span class="item-hoy-flecha">›</span></button>`).join('')}
+  </div>`;
+}
+
 function renderHoy(){
   const panel = document.getElementById('panelHoy');
   if (!panel) return;
@@ -10243,6 +10341,7 @@ function renderHoy(){
       <div class="kpi"><div class="label">Alimento de hoy</div><div class="valor">${conRegistro ? fmtNum(kgHoy, 0) + ' kg' : '—'}</div></div>
       ${hayPostura ? `<div class="kpi"><div class="label">Huevos de hoy</div><div class="valor">${conRegistro ? fmtNum(huevosHoy, 0) : '—'}</div>${delta(huevosHoy, conRegistro ? huevosAyer : null, false)}</div>` : ''}
     </div>
+    ${htmlSemaforoGalpones(vigentes, nombre)}
     <div class="grid-hoy">
       ${columna('Registros pendientes', pendientes, 'Todos los galpones registraron hoy')}
       ${columna('Tareas de manejo', tareas, 'Sin vacunas ni tareas para hoy')}
@@ -10552,6 +10651,18 @@ function htmlMortCabecera(g){
   const i = s.semanas.length - 1, pct = s.mort[i], guia = s.mortGuia[i];
   const color = guia == null ? 'var(--texto)' : pct <= guia * 1.1 ? 'var(--verde)' : 'var(--amarillo)';
   return ` · <b style="color:${color};" title="${fmtNum(s.mortTotal, 0)} aves muertas de ${fmtNum(s.ini, 0)}${guia != null ? ` · ${s.mortRef ? 'referencia general' : 'guía'} ${fmtNum(guia, 2)} %` : ' · la guía no tiene mortalidad'}">Mortalidad ${fmtNum(pct, 2)} %</b>`;
+}
+
+// KPI del último peso contra la guía (engorde y crianza)
+function htmlKpiPesoGuia(g){
+  const s = seriesComoVaLote(g);
+  if (!s) return '';
+  let i = -1; s.peso.forEach((v, k) => { if (v != null) i = k; });
+  if (i < 0) return '';
+  const p = s.peso[i], gu = s.pesoGuia[i];
+  const dif = gu ? 100 * (p / gu - 1) : null;
+  const color = dif == null ? '' : dif >= -5 ? 'color:var(--verde);' : 'color:var(--amarillo);';
+  return `<div class="kpi"><div class="label">Último peso</div><div class="valor" style="${color}">${fmtNum(p, 0)} g</div><div class="delta" style="color:var(--texto-secundario);">${gu ? `guía ${fmtNum(gu, 0)} g (${dif >= 0 ? '+' : ''}${fmtNum(dif, 0)} %) · ` : ''}semana ${s.semanas[i]}</div></div>`;
 }
 
 // KPI de mortalidad acumulada (% sobre las aves iniciales) para el tablero del lote, comparada con la guía a la misma semana
