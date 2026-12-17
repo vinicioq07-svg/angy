@@ -106,6 +106,19 @@ function stockBajo(ctx, hoy) {
   return res;
 }
 
+// "1,3 días" → "≈ 1 día"; menos de un día → "menos de 1 día"
+function diasTexto(d) {
+  if (!(d >= 1)) return 'menos de 1 día';
+  const n = Math.round(d);
+  return `≈ ${n} ${n === 1 ? 'día' : 'días'}`;
+}
+// Fecha corta con día de la semana para el título: "jue 17 dic"
+function fechaTitulo(iso) {
+  const dias = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  const d = new Date(iso + 'T00:00:00Z');
+  return `${dias[d.getUTCDay()]} ${fechaTexto(iso)}`;
+}
+
 function armarCuerpo(lineas, max = 5) {
   const visibles = lineas.slice(0, max);
   if (lineas.length > max) visibles.push(`+${lineas.length - max} aviso(s) más en la app`);
@@ -145,29 +158,29 @@ function avisosDiarios(ctx, hoy) {
       const mios = analisis.filter(x => (u.galpones || []).includes(x.lote.galpon_id));
       const lineas = [];
       mios.forEach(({ galpon, a }) => {
-        if (a.faltaAyer) lineas.push(`${galpon}: falta registrar ayer`);
-        a.vacunasHoy.forEach(v => lineas.push(`${galpon}: hoy toca ${v.producto}`));
-        a.vacunasAtrasadas.forEach(v => lineas.push(`${galpon}: ${v.producto} atrasada (día ${v.diaVida})`));
-        if (a.pesaje) lineas.push(`${galpon}: toca pesaje semanal`);
+        if (a.faltaAyer) lineas.push(`📅 ${galpon}: falta registrar ayer (aún puedes completarlo)`);
+        a.vacunasHoy.forEach(v => lineas.push(`💉 ${galpon}: hoy toca ${v.producto}`));
+        a.vacunasAtrasadas.forEach(v => lineas.push(`💉 ${galpon}: ${v.producto} atrasada (día ${v.diaVida})`));
+        if (a.pesaje) lineas.push(`⚖️ ${galpon}: toca pesaje semanal`);
       });
-      if (lineas.length) mensajes.push({ tipo: 'resumen_galponero', email: u.email, empresa_id: u.empresa_id, titulo: 'Angy · Para hoy', cuerpo: armarCuerpo(lineas), url: '/' });
+      if (lineas.length) mensajes.push({ tipo: 'resumen_galponero', email: u.email, empresa_id: u.empresa_id, titulo: `Para hoy · ${fechaTitulo(hoy)}`, cuerpo: armarCuerpo(lineas), url: '/' });
     } else if (u.rol === 'admin' || u.rol === 'supervisor') {
       const lineas = [];
       const visibles = analisis.filter(x => staffVeGalpon(ctx, u, x.lote.galpon_id));
       const bajosVisibles = bajos.filter(b => staffVeGranja(ctx, u, b.granjaId));
       visibles.forEach(({ galpon, a }) => {
-        if (a.mortalidadAyer) lineas.push(`⚠ ${galpon}: mortalidad alta ayer (${a.mortalidadAyer.mortalidad} aves${a.mortalidadAyer.promedio != null ? `; promedio ${a.mortalidadAyer.promedio}/día` : ''})`);
+        if (a.mortalidadAyer) lineas.push(`⚠️ ${galpon}: mortalidad alta ayer (${a.mortalidadAyer.mortalidad} aves${a.mortalidadAyer.promedio != null ? `; promedio ${a.mortalidadAyer.promedio}/día` : ''})`);
       });
       visibles.forEach(({ galpon, a }) => {
-        if (a.vacunasAtrasadas.length) lineas.push(`${galpon}: vacuna atrasada (${a.vacunasAtrasadas.map(v => v.producto).join(', ')})`);
+        if (a.vacunasAtrasadas.length) lineas.push(`💉 ${galpon}: vacuna atrasada (${a.vacunasAtrasadas.map(v => v.producto).join(', ')})`);
       });
       const sinRegistro = visibles.filter(x => x.a.faltaAyer).map(x => x.galpon);
-      if (sinRegistro.length) lineas.push(`Sin registro de ayer: ${sinRegistro.join(', ')}`);
-      bajosVisibles.forEach(b => lineas.push(`Alimento por acabarse: ${b.producto} en ${b.bodega} (${b.dias} días)`));
+      if (sinRegistro.length) lineas.push(`📅 Sin registro de ayer: ${sinRegistro.join(', ')}`);
+      bajosVisibles.forEach(b => lineas.push(`🌾 Se acaba el alimento: ${b.producto} en ${b.bodega} (${diasTexto(b.dias)})`));
       mensajes.push({
         tipo: lineas.length ? 'resumen_staff' : 'todo_en_orden',
         email: u.email, empresa_id: u.empresa_id,
-        titulo: lineas.length ? 'Angy · Resumen del día' : 'Angy · Todo en orden',
+        titulo: lineas.length ? `Resumen del día · ${fechaTitulo(hoy)}` : `✅ Todo en orden · ${fechaTitulo(hoy)}`,
         cuerpo: lineas.length ? armarCuerpo(lineas) : `${visibles.length} lote(s) vigente(s) sin alertas. ¡Buen día!`,
         url: '/'
       });
@@ -184,7 +197,7 @@ function avisoPorRegistro(ctx, lote, fecha, registradoPor) {
   const galpon = g ? g.nombre : 'galpón';
   return {
     tipo: 'alerta_mortalidad',
-    titulo: `⚠ Mortalidad alta en ${galpon}`,
+    titulo: `⚠️ Mortalidad alta en ${galpon}`,
     cuerpo: `${fechaTexto(fecha)}: ${r.mortalidad} aves${r.promedio != null ? ` (promedio ${r.promedio}/día)` : ''}. Lote ${lote.numero_lote}.${registradoPor ? ` Registró: ${registradoPor}` : ''}`,
     url: '/'
   };
