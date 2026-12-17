@@ -4,7 +4,7 @@
 //  Los datos (Supabase) NUNCA se guardan aquí: de eso se encarga app.js.
 //  Al publicar cambios grandes, sube el número de VERSION.
 // ============================================================
-const VERSION = 'angy-v51';
+const VERSION = 'angy-v52';
 const ARCHIVOS_APP = [
   '/',
   '/index.html',
@@ -19,7 +19,8 @@ const ARCHIVOS_APP = [
   '/icon-192.png',
   '/favicon.ico',
   '/favicon-32.png',
-  '/icon-512.png'
+  '/icon-512.png',
+  '/badge-96.png'
 ];
 const LIBRERIAS = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',
@@ -54,20 +55,30 @@ self.addEventListener('fetch', event => {
   // Base de datos y autenticación: siempre en vivo
   if (url.hostname.endsWith('supabase.co') || url.hostname.endsWith('supabase.in')) return;
 
-  // Archivos de la app: primero internet (para recibir actualizaciones), si no hay, la copia guardada
+  // Funciones del servidor (avisos, accesos): siempre en vivo
+  if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) return;
+
+  // Archivos de la app.
+  // Antes se esperaba siempre a internet: con señal débil la app se quedaba en blanco mucho rato.
+  // Ahora: la página abre con la copia guardada si internet tarda más de 3 segundos,
+  // y los demás archivos salen de la copia guardada al instante (cada VERSION nueva trae los suyos).
   if (url.origin === self.location.origin) {
     event.respondWith((async () => {
       const cache = await caches.open(VERSION);
-      try {
-        const resp = await fetch(req);
+      const guardado = await cache.match(req, { ignoreSearch: true })
+        || (req.mode === 'navigate' ? await cache.match('/index.html') : null);
+      const red = fetch(req).then(resp => {
         if (resp && resp.ok) cache.put(req, resp.clone());
         return resp;
-      } catch (e) {
-        const guardado = await cache.match(req, { ignoreSearch: true });
-        if (guardado) return guardado;
-        if (req.mode === 'navigate') return cache.match('/index.html');
-        throw e;
+      });
+      if (req.mode === 'navigate'){
+        if (!guardado) return red.catch(() => Response.error());
+        const espera = new Promise(r => setTimeout(() => r(null), 3000));
+        const rapida = await Promise.race([red.catch(() => null), espera]);
+        return rapida || guardado;
       }
+      if (guardado){ red.catch(() => {}); return guardado; }   // al instante; se actualiza en segundo plano
+      return red;
     })());
     return;
   }
@@ -93,7 +104,10 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(d.titulo || 'Angy', {
     body: d.cuerpo || '',
     icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    badge: '/badge-96.png',            // ícono blanco para la barra de estado (Android lo pinta en un solo color)
+    tag: d.tipo || undefined,          // un resumen nuevo reemplaza al anterior del mismo tipo
+    renotify: !!d.tipo,
+    timestamp: Date.now(),
     data: { url: d.url || '/' }
   }));
 });
