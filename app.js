@@ -3293,6 +3293,31 @@ function iepGuiaEnDia(g, D){
   if (conv < 0.8) return null;                                // guía incompleta o con datos que no cuadran
   return calcularIep(100 - mort, peso, D, conv);
 }
+// Conversión que daría la guía en el día D (consumo acumulado ÷ peso)
+function convGuiaEnDia(g, D){
+  const sem = guiaDe(g) && guiaDe(g).semanas;
+  const peso = pesoGuiaEnDia(g, D);
+  if (!sem || !peso) return null;
+  const w = Math.max(1, Math.ceil(D / 7)), f = Math.min(1, (D - 7 * (w - 1)) / 7);
+  const v = k => k === 0 ? 0 : (sem[k] && Number(sem[k].consumoAcumG) > 0 ? Number(sem[k].consumoAcumG) : null);
+  const a = v(w - 1), b = v(w);
+  if (a == null || b == null) return null;
+  const conv = (a + (b - a) * f) / peso;
+  return conv >= 0.8 ? conv : null;
+}
+// Indicadores de un lote anterior al día D: peso, conversión, mortalidad % e IEP (si llegó a esa edad)
+function indicadoresHistEnDia(h, D){
+  if (!h.dias.length || !h.lote.numInicial) return null;
+  const ini = h.lote.numInicial;
+  const hasta = h.dias.filter(d => d.dia <= D);
+  const mort = hasta.reduce((t, d) => t + (d.mort || 0), 0), kg = hasta.reduce((t, d) => t + num(d.cons), 0);
+  const llego = h.dias[h.dias.length - 1].dia >= D;
+  const peso = llego ? pesoCercaDe(h, D) : null;
+  const prod = ini - mort;
+  const conv = peso && kg > 0 && prod > 0 ? kg / (prod * peso / 1000) : null;
+  return { peso, conv, mortPct: llego ? 100 * mort / ini : null, iep: conv ? calcularIep(100 * prod / ini, peso, D, conv) : null };
+}
+
 // IEP de un lote anterior en el día D (si llegó a esa edad y se pesó cerca de ese día)
 function iepHistoricoEnDia(h, D){
   if (!h.dias.length || h.dias[h.dias.length - 1].dia < D || !h.lote.numInicial) return null;
@@ -3569,6 +3594,18 @@ function copilotoLote(g, hist){
         if (!ev.bueno) add('atencion', `Eficiencia (IEP) ${fmtNum(ev.iep, 0)} al día ${ev.dia}: ${fmtNum(-ev.dif, 0)} % por debajo de ${contra}. Suele deberse a poco peso, mucho alimento por kilo (desperdicio o mala conversión) o mortalidad alta.`);
         else if (ev.dif >= 5) add('ok', `Eficiencia (IEP) ${fmtNum(ev.iep, 0)} al día ${ev.dia}: ${fmtNum(ev.dif, 0)} % por encima de ${contra}. Buen desempeño.`);
         else add('ok', `Eficiencia (IEP) ${fmtNum(ev.iep, 0)} al día ${ev.dia}: en línea con ${contra}.`);
+      }
+    }
+
+    // 4c. Uniformidad del último pesaje con muestra (CV y % dentro de ±10 %)
+    {
+      const u = ultimaUniformidad(g);
+      if (u){
+        const malo = (u.cv != null && u.cv > 12) || (u.unif != null && u.unif < 70);
+        const regular = !malo && ((u.cv != null && u.cv > 10) || (u.unif != null && u.unif < 80));
+        const datos = [u.cv != null ? `CV ${fmtNum(u.cv, 1)} %` : '', u.unif != null ? `${fmtNum(u.unif, 0)} % dentro de ±10 %` : ''].filter(Boolean).join(', ');
+        if (malo || regular) add(malo ? 'alerta' : 'atencion', `Lote disparejo en el pesaje del día ${u.dia} (${datos}). Revisa espacio en comederos y bebederos, densidad y que el alimento llegue a todos; si viene desde la llegada, compáralo con la ficha de recepción.`);
+        else add('ok', `Lote parejo en el pesaje del día ${u.dia} (${datos}).`);
       }
     }
 
@@ -5486,6 +5523,13 @@ async function mostrarDetalleGalpon(id){
     agregarKpisCostoLote(g, saldo, dias);
     const contProy = document.getElementById('proyeccionDetalleDashboard');
     if (contProy) contProy.innerHTML = htmlProyeccionCierre(g);
+    // Costos del lote: costo por kilo hoy y margen al cierre (se pintan cuando llegan)
+    cargarResumenCostos(g).then(r => {
+      if (!r || window._galponDetalleActual !== g) return;
+      const k = document.getElementById('kpiCostoKg');
+      if (k) k.outerHTML = htmlKpiCostoKg(g, r);
+      if (contProy) contProy.innerHTML = htmlProyeccionCierre(g);
+    });
     // Curva propia del galpón: promedio de sus lotes anteriores (mismo tipo de crianza)
     cargarHistoricoGalpon(g).then(hist => {
       if (window._galponDetalleActual !== g) return;
@@ -5539,7 +5583,22 @@ async function agregarKpisCostoLote(g, avesVivas, dias){
       extra += `<div class="kpi"><div class="label">Costo de alimento</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">${avesVivas > 0 ? fmtDinero(costo / avesVivas) + ' por ave viva' : ''}</div></div>`;
     }
   }
+  if (esStaff() && g.tipo === 'engorde') extra += `<div class="kpi" id="kpiCostoKg" style="display:none;"></div>`;
   if (extra && window._galponDetalleActual === g) kpis.insertAdjacentHTML('beforeend', extra);
+  if (_resumenCostos[g.id]){ const k = document.getElementById('kpiCostoKg'); if (k) k.outerHTML = htmlKpiCostoKg(g, _resumenCostos[g.id]); }
+}
+
+// Costo por kg en pie, hoy: todo lo gastado en el lote ÷ (aves vivas × último peso)
+function htmlKpiCostoKg(g, r){
+  const costo = num(r && r.costo_total);
+  if (!(costo > 0)) return '<div class="kpi" id="kpiCostoKg" style="display:none;"></div>';
+  const ip = indicadoresProductivos(g) || {};
+  const vivas = saldoAvesHasta(g, hoyISO()).total;
+  if (!ip.pesoUlt || !(ip.diaPeso >= DIA_MIN_IEP) || !(vivas > 0)){
+    return `<div class="kpi" id="kpiCostoKg"><div class="label">Costo por kg en pie</div><div class="valor">—</div><div class="delta" style="color:var(--texto-secundario);">${fmtDinero(costo)} gastados · se calcula con un pesaje desde el día 7</div></div>`;
+  }
+  const kg = vivas * ip.pesoUlt / 1000;
+  return `<div class="kpi" id="kpiCostoKg"><div class="label">Costo por kg en pie</div><div class="valor">${fmtDinero(costo / kg)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtDinero(costo)} gastados · ${fmtNum(kg, 0)} kg en pie (peso del día ${ip.diaPeso})</div></div>`;
 }
 
 function agregarSemanal(serie, modo){
@@ -6908,7 +6967,9 @@ async function cargarDatosDesdeNube() {
       semana: calcularSemanaDesdeIngreso(l.fecha_ingreso) + 1,
       semanaFinal: l.semana_final,
       pesoVenta: Number(l.peso_venta_g) > 0 ? Number(l.peso_venta_g) : null,       // meta de venta (sql/33)
-      edadVenta: Number(l.edad_venta_dias) > 0 ? Number(l.edad_venta_dias) : null
+      edadVenta: Number(l.edad_venta_dias) > 0 ? Number(l.edad_venta_dias) : null,
+      precioVenta: Number(l.precio_venta) > 0 ? Number(l.precio_venta) : null,     // sql/36
+      precioVentaPor: l.precio_venta_por || null
     }));
 
     // Galponero: solo sus galpones asignados (la base de datos también lo hace cumplir)
@@ -7239,6 +7300,8 @@ async function descargarLiquidacionPDF(loteId){
     galpon ? supabaseClient.rpc('responsables_galpon', { p_galpon_id: galpon.id }) : Promise.resolve({ data: [] })
   ]);
   if (empresaDB === null) await cargarEmpresa();
+  let hist = null;
+  try { hist = g.tipo === 'engorde' ? await cargarHistoricoGalpon(g) : null; } catch (e) {}
   let r = null, preliminar = true;
   if (liq.data && liq.data.resumen){
     r = { ...liq.data.resumen, fecha_cierre: liq.data.fecha_cierre };
@@ -7258,7 +7321,8 @@ async function descargarLiquidacionPDF(loteId){
       responsables: (resp && !resp.error && resp.data) || [],
       empresa: empresaDB || {},
       grafica: await graficaSemanalPDF(g, resumenSemanalLote(g)),
-      semanas: resumenSemanalLote(g)
+      semanas: resumenSemanalLote(g),
+      comparacion: comparacionCierreLote(g, hist)
     });
     const nombre = ['Liquidacion', granja && granja.nombre, galpon && galpon.nombre, 'Lote ' + g.numero, preliminar ? 'preliminar' : '']
       .filter(Boolean).join('_').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_');
@@ -7268,6 +7332,60 @@ async function descargarLiquidacionPDF(loteId){
     console.error(e);
     mostrarToast('No se pudo generar el PDF: ' + (e.message || e), 'error', 7000);
   }
+}
+
+// Cómo terminó (o cómo va) el lote frente a la guía y a los lotes anteriores del galpón, con una lectura en palabras.
+// Devuelve { filas: [[indicador, este lote, guía, lotes anteriores, lectura]], conclusiones: [texto], nPrevios }
+function comparacionCierreLote(g, hist){
+  if (!g || g.tipo !== 'engorde') return null;
+  const ip = indicadoresProductivos(g) || {};
+  const s = seriesComoVaLote(g);
+  const D = ip.diaIep || ip.diaPeso;
+  const prev = (hist && hist.lotes ? hist.lotes : []).filter(h => h.lote.id !== g.id && h.lote.fechaIngreso < g.fechaIngreso);
+  const vals = D ? prev.map(h => indicadoresHistEnDia(h, D)).filter(Boolean) : [];
+  const prom = k => { const v = vals.map(x => x[k]).filter(x => x != null); return v.length ? promedio(v) : null; };
+  const filas = [], buenas = [], malas = [];
+  const lectura = (nombre, valor, ref, menorEsMejor, tolerancia, fmt) => {
+    if (valor == null || ref == null) return '—';
+    const dif = 100 * (valor / ref - 1), mejor = menorEsMejor ? dif <= 0 : dif >= 0;
+    if (Math.abs(dif) <= tolerancia){ return 'En línea'; }
+    if (mejor){ buenas.push(`${nombre}: ${fmt(valor)} (referencia ${fmt(ref)})`); return `Mejor (${dif > 0 ? '+' : ''}${fmtNum(dif, 0)} %)`; }
+    malas.push(`${nombre}: ${fmt(valor)} (referencia ${fmt(ref)})`); return `Por revisar (${dif > 0 ? '+' : ''}${fmtNum(dif, 0)} %)`;
+  };
+  const f0 = v => fmtNum(v, 0), f2 = v => fmtNum(v, 2), fp = v => fmtNum(v, 2) + ' %', fg = v => fmtNum(v, 0) + ' g';
+  // Mortalidad acumulada (al día del último registro)
+  if (s){
+    const u = s.semanas.length - 1, m = s.mort[u], mg = s.mortGuia[u];
+    const mPrev = (() => { const dUlt = (diasDeVida(g, registrosSimple[g.id] || {}).slice(-1)[0] || {}).dia; const v = prev.map(h => indicadoresHistEnDia(h, dUlt)).filter(x => x && x.mortPct != null).map(x => x.mortPct); return v.length ? promedio(v) : null; })();
+    const ref = mPrev != null ? mPrev : mg;
+    filas.push(['Mortalidad acumulada', fp(m), mg != null ? fp(mg) + (s.mortRef ? ' (ref.)' : '') : '—', mPrev != null ? fp(mPrev) : '—', lectura('Mortalidad', m, ref, true, 10, fp)]);
+  }
+  if (D){
+    const pg = pesoGuiaEnDia(g, D), pPrev = prom('peso');
+    filas.push([`Peso (día ${D})`, fg(ip.pesoUlt), pg ? fg(pg) : '—', pPrev ? fg(pPrev) : '—', lectura('Peso', ip.pesoUlt, pPrev != null ? pPrev : pg, false, 5, fg)]);
+    if (ip.conversion){
+      const cg = convGuiaEnDia(g, D), cPrev = prom('conv');
+      filas.push([`Conversión (día ${D})`, f2(ip.conversion), cg ? f2(cg) : '—', cPrev ? f2(cPrev) : '—', lectura('Conversión', ip.conversion, cPrev != null ? cPrev : cg, true, 5, f2)]);
+    }
+    if (ip.iep){
+      const ev = evaluarIep(g, ip, { lotes: prev });
+      filas.push([`IEP (día ${D})`, f0(ip.iep), ev && ev.guia != null ? f0(ev.guia) : '—', ev && ev.previos != null ? f0(ev.previos) : '—', lectura('IEP', ip.iep, ev ? ev.ref : null, false, 5, f0)]);
+    }
+  }
+  const un = ultimaUniformidad(g);
+  if (un && un.cv != null){
+    const t = un.cv <= 10 ? 'Parejo' : un.cv <= 12 ? 'Algo disparejo' : 'Disparejo';
+    if (un.cv > 12) malas.push(`Uniformidad: CV ${fmtNum(un.cv, 1)} % en el pesaje del día ${un.dia}`);
+    else if (un.cv <= 8) buenas.push(`Uniformidad: CV ${fmtNum(un.cv, 1)} %`);
+    filas.push([`Uniformidad (día ${un.dia})`, `CV ${fmtNum(un.cv, 1)} %${un.unif != null ? ' · ' + fmtNum(un.unif, 0) + ' % parejo' : ''}`, 'CV hasta 10 %', '—', t]);
+  }
+  if (!filas.length) return null;
+  const conclusiones = [];
+  if (buenas.length) conclusiones.push('Lo mejor del lote: ' + buenas.join('; ') + '.');
+  if (malas.length) conclusiones.push('Para mejorar en el próximo lote: ' + malas.join('; ') + '.');
+  if (!buenas.length && !malas.length) conclusiones.push('El lote fue en línea con sus referencias.');
+  conclusiones.push(vals.length ? `Comparado con ${vals.length} lote(s) anterior(es) de este galpón a la misma edad; donde no hay lotes anteriores se usa la guía de la raza.` : 'Aún no hay lotes anteriores de este galpón para comparar: se usa la guía de la raza. Desde el próximo lote también se comparará con este.');
+  return { filas, conclusiones, nPrevios: vals.length };
 }
 
 function construirPDFLiquidacion(d){
@@ -7436,6 +7554,24 @@ function construirPDFLiquidacion(d){
     columnStyles: { 0: { fontStyle: 'bold', textColor: GRIS, cellWidth: 46 }, 1: { cellWidth: 45 }, 2: { fontStyle: 'bold', textColor: GRIS, cellWidth: 46 }, 3: { cellWidth: 45 } },
     alternateRowStyles: {}
   });
+
+  // ---------- Comparación con la guía y los lotes anteriores ----------
+  if (d.comparacion && d.comparacion.filas.length){
+    titulo(preliminar ? 'Cómo va el lote frente a sus referencias' : 'Cómo terminó el lote frente a sus referencias');
+    tabla({
+      head: [['Indicador', 'Este lote', 'Guía', 'Lotes anteriores', 'Lectura']],
+      body: d.comparacion.filas.map(f => f.map((c, i) => i === 4 ? { content: c, styles: { fontStyle: 'bold', textColor: /^Mejor/.test(c) ? VERDE : /^Por revisar|^Disparejo/.test(c) ? ROJO : [26, 43, 60] } } : c)),
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 42 }, 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } }
+    });
+    y -= 4;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8); doc.setTextColor(40, 55, 70);
+    d.comparacion.conclusiones.forEach(t => {
+      const lineas = doc.splitTextToSize(T('• ' + t), W - 2 * M);
+      if (y + lineas.length * 4 > H - 18){ doc.addPage(); y = 16; }
+      doc.text(lineas, M, y); y += lineas.length * 4 + 1.2;
+    });
+    y += 5;
+  }
 
   // ---------- Gráfica ----------
   if (d.grafica){
@@ -10362,6 +10498,33 @@ function proyeccionCierre(g, opciones){
   return r;
 }
 
+// Costos actuales del lote (resumen_lote) para el costo por kilo y el margen proyectado
+var _resumenCostos = {};
+async function cargarResumenCostos(g){
+  if (!esStaff() || !g) return null;
+  const { data, error } = await supabaseClient.rpc('resumen_lote', { p_lote_id: g.id });
+  if (error || !data) return null;
+  _resumenCostos[g.id] = data;
+  return data;
+}
+function economiaProyeccion(p){
+  const r = p && _resumenCostos[p.g.id];
+  if (!r || p.kgVenta == null) return null;
+  const costoActual = num(r.costo_total);
+  const kgAlim = num(r.kg_alimento), cAlim = num((r.costos || {}).alimento);
+  const costoKgAlim = kgAlim > 0 && cAlim > 0 ? cAlim / kgAlim : null;
+  const costoFinal = costoActual + (costoKgAlim ? p.kgFaltan * costoKgAlim : 0);
+  const e = { costoActual, costoKgAlim, costoFinal, sinPrecioAlimento: !costoKgAlim,
+    costoKg: p.kgVenta > 0 ? costoFinal / p.kgVenta : null, costoAve: p.avesVenta > 0 ? costoFinal / p.avesVenta : null };
+  const g = p.g;
+  if (g.precioVenta){
+    e.ingreso = g.precioVenta * (g.precioVentaPor === 'ave' ? p.avesVenta : p.kgVenta);
+    e.margen = e.ingreso - costoFinal;
+    e.margenPct = e.ingreso > 0 ? 100 * e.margen / e.ingreso : null;
+  }
+  return e;
+}
+
 function textoSacos(kg, kgSaco){ return kgSaco ? `${fmtNum(Math.ceil(kg / kgSaco), 0)} sacos de ${fmtNum(kgSaco, 0)} kg` : `${fmtNum(kg, 0)} kg`; }
 function fechaCortaDia(iso){ const t = new Date(iso + 'T00:00:00').toLocaleDateString('es-EC', { weekday: 'short', day: 'numeric', month: 'short' }); return t.replace('.', ''); }
 
@@ -10401,6 +10564,17 @@ function htmlProyeccionCierre(g){
       ${tarjeta('Aves a vender', fmtNum(p.avesVenta, 0), `≈ ${fmtNum(p.kgVenta, 0)} kg en pie · mortalidad final ~${fmtNum(p.mortFinalPct, 1)} %`)}
       ${tarjeta('Alimento que falta', `${fmtNum(p.kgFaltan, 0)} kg`, `${b && b.kgSaco ? '≈ ' + textoSacos(p.kgFaltan, b.kgSaco) + ' · ' : ''}${p.sinGuiaAlimento ? 'al ritmo actual, subiendo con el peso' : 'según la guía y lo que realmente comen'}`)}
       ${bodegaTxt}
+      ${(() => {
+        const e = economiaProyeccion(p);
+        if (!e) return '';
+        const g = p.g;
+        let t = tarjeta('Costo al cierre (probable)', e.costoKg != null ? `${fmtDinero(e.costoKg)}/kg` : fmtDinero(e.costoFinal),
+          `${fmtDinero(e.costoFinal)} en total · ${e.costoAve != null ? fmtDinero(e.costoAve) + ' por ave' : ''}${e.sinPrecioAlimento ? ' · sin precio del alimento: no suma el que falta' : ' · suma el alimento que falta; otros gastos futuros no'}`);
+        if (e.margen != null) t += tarjeta('Margen probable', fmtDinero(e.margen),
+          `ingreso ≈ ${fmtDinero(e.ingreso)} a ${fmtDinero(g.precioVenta)} ${g.precioVentaPor === 'ave' ? 'por ave' : 'por kg'}${e.margenPct != null ? ' · ' + fmtNum(e.margenPct, 0) + ' % del ingreso' : ''}`, e.margen >= 0 ? 'kpi-bien' : 'kpi-atencion');
+        else if (esStaff()) t += tarjeta('Margen probable', '—', 'Pon el precio de venta esperado en «Meta de venta» para verlo');
+        return t;
+      })()}
       ${p.iepFinal && p.D >= 21 ? tarjeta('Al cierre (probable)', `IEP ${fmtNum(p.iepFinal, 0)}`, `conversión ~${fmtNum(p.convFinal, 2)}`) : ''}
     </div>
   </div>`;
@@ -10420,6 +10594,11 @@ function abrirMetaVenta(id){
       <div class="campo"><label>Peso de venta (g)</label><input type="number" id="mvPeso" min="50" max="8000" step="10" value="${g.pesoVenta || ''}" placeholder="Ej.: 2800"></div>
     </div>
     <div class="sub" style="margin-top:6px;">Con la fecha (o la edad), la venta queda fija y se estima el peso. Con solo el peso, se estima en qué fecha lo alcanzan.</div>
+    <div class="fila-campos" style="margin-top:12px;">
+      <div class="campo"><label>Precio de venta esperado (opcional)</label><input type="number" id="mvPrecio" min="0" step="0.01" value="${g.precioVenta || ''}" placeholder="Ej.: 1,85"></div>
+      <div class="campo"><label>El precio es</label><select id="mvPrecioPor"><option value="kg"${g.precioVentaPor !== 'ave' ? ' selected' : ''}>por kg en pie</option><option value="ave"${g.precioVentaPor === 'ave' ? ' selected' : ''}>por ave</option></select></div>
+    </div>
+    <div class="sub" style="margin-top:6px;">Con el precio, la proyección calcula el ingreso y el margen probable del lote.</div>
     <div class="modal-actions">
       <button class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
       <button onclick="guardarMetaVenta(${JSON.stringify(g.id)})">Guardar meta</button>
@@ -10443,12 +10622,19 @@ async function guardarMetaVenta(id){
   const peso = vp === '' ? null : Number(vp), edad = ve === '' ? null : parseInt(ve);
   if (peso != null && (!(peso >= 50) || peso > 8000)){ mostrarToast('El peso de venta debe estar entre 50 y 8000 g.', 'advertencia'); return; }
   if (edad != null && (!(edad >= 7) || edad > 200)){ mostrarToast('La edad de venta debe estar entre 7 y 200 días.', 'advertencia'); return; }
-  const { error } = await supabaseClient.rpc('fijar_meta_venta', { p_lote_id: g.id, p_peso_g: peso, p_edad_dias: edad });
+  const vpr = document.getElementById('mvPrecio').value, precioPor = document.getElementById('mvPrecioPor').value;
+  const precio = vpr === '' ? null : Number(vpr);
+  if (precio != null && !(precio > 0)){ mostrarToast('El precio de venta debe ser mayor a 0.', 'advertencia'); return; }
+  const args = { p_lote_id: g.id, p_peso_g: peso, p_edad_dias: edad };
+  if (precio != null || g.precioVenta) Object.assign(args, { p_precio: precio, p_precio_por: precio != null ? precioPor : null });
+  const { error } = await supabaseClient.rpc('fijar_meta_venta', args);
   if (error){
-    mostrarToast(funcionNoExiste(error) ? 'Primero ejecuta en Supabase el archivo sql/33_meta_de_venta.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error', 7000);
+    const falta = funcionNoExiste(error);
+    mostrarToast(falta ? (args.p_precio !== undefined ? 'Para guardar el precio, primero ejecuta en Supabase el archivo sql/36_precio_de_venta.sql.' : 'Primero ejecuta en Supabase el archivo sql/33_meta_de_venta.sql.') : 'No se pudo guardar: ' + mensajeError(error), 'error', 8000);
     return;
   }
   g.pesoVenta = peso; g.edadVenta = edad;
+  if (args.p_precio !== undefined){ g.precioVenta = precio; g.precioVentaPor = precio != null ? precioPor : null; }
   cerrarModal();
   mostrarToast('Meta de venta guardada.', 'exito');
   refrescarProyeccion(g);
@@ -10457,6 +10643,16 @@ function refrescarProyeccion(g){
   const cont = document.getElementById('proyeccionDetalleDashboard');
   if (cont && window._galponDetalleActual && window._galponDetalleActual.id === g.id) cont.innerHTML = htmlProyeccionCierre(g);
   if (typeof renderHoy === 'function') renderHoy();
+}
+
+// Último pesaje con muestra (para la uniformidad del lote)
+function ultimaUniformidad(g){
+  const dias = diasDeVida(g, registrosSimple[g.id] || {});
+  for (let i = dias.length - 1; i >= 0; i--){
+    const d = dias[i];
+    if (d.cv != null || d.uniformidad != null) return { dia: d.dia, cv: d.cv != null ? num(d.cv) : null, unif: d.uniformidad != null ? num(d.uniformidad) : null };
+  }
+  return null;
 }
 
 // Estado de un lote para el semáforo de "Hoy": cada indicador con su nivel, y el peor manda.
@@ -10488,6 +10684,9 @@ function estadoLoteHoy(g){
       add('Postura', fmtNum(s.hd[h], 1) + ' %', dif >= -3 ? 'ok' : dif >= -8 ? 'atencion' : 'alerta', dif < -3 ? `postura ${fmtNum(-dif, 1)} puntos bajo la guía` : null);
     }
   }
+  const un = ultimaUniformidad(g);
+  if (un && un.cv != null && diasEntre(fechaDeDiaVida(g, un.dia), hoyISO()) <= 14)
+    add('Uniformidad', `CV ${fmtNum(un.cv, 1)} %`, un.cv <= 10 ? 'ok' : un.cv <= 12 ? 'atencion' : 'alerta', un.cv > 10 ? `lote disparejo (CV ${fmtNum(un.cv, 1)} %)` : null);
   if (g.tipo === 'engorde'){
     const ev = evaluarIep(g, indicadoresProductivos(g), _historicoGalpon[`${g.galponId}|${g.tipo}`] || null);
     if (ev && ev.ref != null) add('IEP', fmtNum(ev.iep, 0), ev.bueno ? 'ok' : ev.dif >= -15 ? 'atencion' : 'alerta', ev.bueno ? null : `IEP ${fmtNum(-ev.dif, 0)} % bajo ${previosOGuia(ev) === 'guía' ? 'la guía' : 'tus lotes'}`);
