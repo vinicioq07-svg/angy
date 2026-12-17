@@ -10353,12 +10353,13 @@ function htmlProyeccionCierre(g){
   if (b){
     if (b.falta > 0){
       bodegaTxt = tarjeta('Alimento en bodega', `${fmtNum(b.stock, 0)} kg`, `faltan ${textoSacos(b.falta, b.kgSaco)} hasta la venta${b.compartida ? ' (contando los otros galpones de esa bodega)' : ''}`, 'kpi-atencion');
-      aviso = `<div class="aviso-compra">🛒 <b>Compra unos ${textoSacos(b.falta, b.kgSaco)}</b> ${b.diasParaComprar <= 0 ? '<b>ya</b>: el stock de alimento se acabó o está por acabarse' : `antes del <b>${fechaCortaDia(b.fechaAgota)}</b>, cuando se acabaría el stock (en ~${fmtNum(b.diasParaComprar, 0)} días)`}.</div>`;
+      aviso = `<div class="aviso-compra">🛒 <b>Compra unos ${textoSacos(b.falta, b.kgSaco)}</b> ${b.diasParaComprar <= 0 ? '<b>ya</b>: el stock de alimento se acabó o está por acabarse' : `antes del <b>${fechaCortaDia(b.fechaAgota)}</b>, cuando se acabaría el stock (en ~${fmtNum(b.diasParaComprar, 0)} ${b.diasParaComprar === 1 ? 'día' : 'días'})`}.</div>`;
     } else bodegaTxt = tarjeta('Alimento en bodega', `${fmtNum(b.stock, 0)} kg`, '✓ alcanza hasta la venta', 'kpi-bien');
   }
   return `<div class="panel panel-proyeccion">
     ${cab(`Meta: ${metaTxt} · según ${como}. Es una estimación: se ajusta con cada registro y pesaje.`)}
     ${p.semFinGuia && p.D > 7 * p.semFinGuia ? `<div class="sub" style="margin:-4px 0 10px;">La guía llega hasta el día ${7 * p.semFinGuia}; después se proyecta con la ganancia diaria de su última semana.</div>` : ''}
+    ${p.convFinal && p.convFinal < 1 && p.D >= 10 ? `<div class="sub" style="margin:-4px 0 10px; color:var(--amarillo);">El alimento registrado es poco para el peso que se espera (conversión ~${fmtNum(p.convFinal, 2)}; un pollo en crecimiento siempre necesita más de 1 kg de alimento por kg de peso). Revisa que se esté registrando todo el alimento, o registra un pesaje: así la proyección usa el peso real.</div>` : ''}
     ${p.diasSinRegistrar > 1 ? `<div class="sub" style="margin:-4px 0 10px; color:var(--amarillo);">Hay ${p.diasSinRegistrar} días sin registrar: se estimaron con el ritmo del lote. Con los registros al día la proyección es más precisa.</div>` : ''}
     ${aviso}
     <div class="kpis kpis-proyeccion">
@@ -10367,7 +10368,7 @@ function htmlProyeccionCierre(g){
       ${tarjeta('Aves a vender', fmtNum(p.avesVenta, 0), `≈ ${fmtNum(p.kgVenta, 0)} kg en pie · mortalidad final ~${fmtNum(p.mortFinalPct, 1)} %`)}
       ${tarjeta('Alimento que falta', `${fmtNum(p.kgFaltan, 0)} kg`, `${b && b.kgSaco ? '≈ ' + textoSacos(p.kgFaltan, b.kgSaco) + ' · ' : ''}${p.sinGuiaAlimento ? 'al ritmo actual, subiendo con el peso' : 'según la guía y lo que realmente comen'}`)}
       ${bodegaTxt}
-      ${p.iepFinal ? tarjeta('Al cierre (probable)', `IEP ${fmtNum(p.iepFinal, 0)}`, `conversión ~${fmtNum(p.convFinal, 2)}`) : ''}
+      ${p.iepFinal && p.D >= 21 ? tarjeta('Al cierre (probable)', `IEP ${fmtNum(p.iepFinal, 0)}`, `conversión ~${fmtNum(p.convFinal, 2)}`) : ''}
     </div>
   </div>`;
 }
