@@ -10379,25 +10379,36 @@ function abrirMetaVenta(id){
   const sf = ultimaSemanaGuiaConPeso(g);
   document.getElementById('modalTitulo').textContent = `🎯 Meta de venta · ${(galponDeLote(g) || {}).nombre || ''} lote ${g.numero}`;
   document.getElementById('modalBody').innerHTML = `
-    <div class="sub" style="margin-bottom:10px;">Con esta meta la app estima la fecha de venta, el alimento que falta y cuándo comprarlo. Llena el peso, la edad o ambos.${sf ? ` Si la dejas vacía se usa el final de la guía (día ${7 * sf}).` : ''}</div>
+    <div class="sub" style="margin-bottom:10px;">Con esta meta la app estima la fecha de venta, el alimento que falta y cuándo comprarlo. Llena la fecha (o la edad), el peso o ambos.${sf ? ` Si la dejas vacía se usa el final de la guía (día ${7 * sf}).` : ''}</div>
     <div class="fila-campos">
-      <div class="campo"><label>Peso de venta (g)</label><input type="number" id="mvPeso" min="200" max="8000" step="10" value="${g.pesoVenta || ''}" placeholder="Ej.: 2800"></div>
-      <div class="campo"><label>Edad de venta (días)</label><input type="number" id="mvEdad" min="14" max="200" value="${g.edadVenta || ''}" placeholder="Ej.: 56"></div>
+      <div class="campo"><label>Fecha de venta o entrega</label><input type="date" id="mvFecha" value="${g.edadVenta ? fechaDeDiaVida(g, g.edadVenta) : ''}" onchange="metaVentaDesdeFecha(${JSON.stringify(g.id)})"></div>
+      <div class="campo"><label>o edad de venta (días)</label><input type="number" id="mvEdad" min="7" max="200" value="${g.edadVenta || ''}" placeholder="Ej.: 56" oninput="metaVentaDesdeEdad(${JSON.stringify(g.id)})"></div>
+      <div class="campo"><label>Peso de venta (g)</label><input type="number" id="mvPeso" min="50" max="8000" step="10" value="${g.pesoVenta || ''}" placeholder="Ej.: 2800"></div>
     </div>
-    <div class="sub" style="margin-top:6px;">Con la edad, la fecha queda fija y se estima el peso. Con solo el peso, se estima en qué fecha lo alcanzan.</div>
+    <div class="sub" style="margin-top:6px;">Con la fecha (o la edad), la venta queda fija y se estima el peso. Con solo el peso, se estima en qué fecha lo alcanzan.</div>
     <div class="modal-actions">
       <button class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
       <button onclick="guardarMetaVenta(${JSON.stringify(g.id)})">Guardar meta</button>
     </div>`;
   document.getElementById('modalEdicion').classList.add('active');
 }
+// La fecha y la edad de venta son la misma meta: al cambiar una se calcula la otra
+function fechaDeDiaVida(g, dia){ return fechaMasDias(g.fechaIngreso, dia - 1 - edadIngresoDias(g)); }
+function metaVentaDesdeFecha(id){
+  const g = lotes.find(l => l.id === id), f = document.getElementById('mvFecha').value;
+  if (g && f) document.getElementById('mvEdad').value = diaDeVida(g, f);
+}
+function metaVentaDesdeEdad(id){
+  const g = lotes.find(l => l.id === id), e = parseInt(document.getElementById('mvEdad').value);
+  document.getElementById('mvFecha').value = g && e >= 1 ? fechaDeDiaVida(g, e) : '';
+}
 async function guardarMetaVenta(id){
   const g = lotes.find(l => l.id === id);
   if (!g) return;
   const vp = document.getElementById('mvPeso').value, ve = document.getElementById('mvEdad').value;
   const peso = vp === '' ? null : Number(vp), edad = ve === '' ? null : parseInt(ve);
-  if (peso != null && (!(peso >= 200) || peso > 8000)){ mostrarToast('El peso de venta debe estar entre 200 y 8000 g.', 'advertencia'); return; }
-  if (edad != null && (!(edad >= 14) || edad > 200)){ mostrarToast('La edad de venta debe estar entre 14 y 200 días.', 'advertencia'); return; }
+  if (peso != null && (!(peso >= 50) || peso > 8000)){ mostrarToast('El peso de venta debe estar entre 50 y 8000 g.', 'advertencia'); return; }
+  if (edad != null && (!(edad >= 7) || edad > 200)){ mostrarToast('La edad de venta debe estar entre 7 y 200 días.', 'advertencia'); return; }
   const { error } = await supabaseClient.rpc('fijar_meta_venta', { p_lote_id: g.id, p_peso_g: peso, p_edad_dias: edad });
   if (error){
     mostrarToast(funcionNoExiste(error) ? 'Primero ejecuta en Supabase el archivo sql/33_meta_de_venta.sql.' : 'No se pudo guardar: ' + mensajeError(error), 'error', 7000);
