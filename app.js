@@ -229,6 +229,16 @@ function productoAplicaA(p, tipo){
 function num(v){ const n = parseFloat(v); return isNaN(n) ? 0 : n; }
 
 // Convierte una fila de registros_diarios (con sus consumos y medicinas) al formato que usa la app
+// Fecha (AAAA-MM-DD) de un instante en la hora de Ecuador
+function diaEcuador(ts){ try { return new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' }); } catch (e) { return String(ts).slice(0, 10); } }
+// Hasta cuántos días atrás el galponero puede completar un día que quedó vacío
+const DIAS_OLVIDO_GALPONERO = 2;
+const MARCA_TARDIO_DESDE = '2026-12-17';
+function marcaTardio(e){
+  if (!e || !e.tardio) return '';
+  const cuando = e.creadoEn ? new Date(e.creadoEn).toLocaleString('es-EC', { timeZone: 'America/Guayaquil', weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  return ` <span class="marca-tardio" title="Registrado tarde${cuando ? ': ' + cuando : ''}${e.creadoPor ? ' por ' + e.creadoPor : ''}">⏰ tarde</span>`;
+}
 function mapearRegistro(reg){
   const consumos = (reg.registros_consumos || []).map(c => ({
     producto_id: c.producto_id,
@@ -267,6 +277,10 @@ function mapearRegistro(reg){
     pesosMuestra: Array.isArray(reg.pesos_muestra) ? reg.pesos_muestra.map(Number) : [],
     uniformidad: reg.uniformidad_pct != null ? num(reg.uniformidad_pct) : null,
     cv: reg.cv_pct != null ? num(reg.cv_pct) : null,
+    // Registrado tarde: se guardó en un día posterior a su fecha (hora de Ecuador)
+    // (solo desde que existe esta marca: los registros cargados antes no se marcan)
+    tardio: !reg.solo_ventas && reg.creado_en && reg.fecha ? (diaEcuador(reg.creado_en) > reg.fecha && diaEcuador(reg.creado_en) >= MARCA_TARDIO_DESDE) : false,
+    creadoEn: reg.creado_en || null, creadoPor: reg.creado_por || null,
     consumos, medicinas
   };
 }
@@ -1838,7 +1852,7 @@ function renderSemanaTabla(container, dias, g) {
       const t = datosDiaTexto(d, g), e = d.data;
       const editable = esStaff() ? ` title="Clic para editar" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : '';
       html += `<tr class="fila-bloqueada${esStaff() ? ' fila-editable' : ''}"${editable}>
-        <td><span class="dia-label">Día ${diaVida}</span></td><td>${d.fechaTxt}</td>
+        <td><span class="dia-label">Día ${diaVida}</span>${marcaTardio(e)}</td><td>${d.fechaTxt}</td>
         <td>${t.mort}</td><td>${e.salida || 0}</td><td>${fmtNum(d.saldoAcumulado, 0)}</td>
         <td class="celda-alimento">${t.alimento}</td><td>${t.gave}</td><td>${t.agua}</td><td>${t.peso}</td>
         ${postura ? `<td>${t.huevos}</td><td>${t.pct}</td><td>${t.pesoHuevo}</td>` : ''}
@@ -1869,7 +1883,7 @@ function renderSemanaTarjetas(container, dias, g) {
       const t = datosDiaTexto(d, g), e = d.data;
       const editable = esStaff() ? ` style="cursor:pointer;" title="Clic para editar" onclick="abrirModalEdicion(${d.numDia}, '${d.key}')"` : '';
       html += `<div class="registro-card"${editable}>
-        <div class="card-header"><span class="dia">Día ${diaVida}</span><span class="fecha">${d.fechaTxt}</span></div>
+        <div class="card-header"><span class="dia">Día ${diaVida}${marcaTardio(e)}</span><span class="fecha">${d.fechaTxt}</span></div>
         <div class="card-body">
           <div class="item"><span class="label">Mortalidad</span><span class="value">${t.mort}</span></div>
           <div class="item"><span class="label">Saldo aves</span><span class="value destacado">${fmtNum(d.saldoAcumulado, 0)}</span></div>
@@ -3794,10 +3808,15 @@ function renderParaHoyGalponero(){
     botones: `<button type="button" class="btn-chico" onclick="activarAvisos()">Activar</button><button type="button" class="btn-secundario btn-chico" onclick="ocultarRecordatorioAvisos()">Hoy no</button>` });
   const recep = itemRecepcionGalponero(g);
   if (recep) items.push(recep);
-  const faltan = diasSinRegistrarGalponero(g);
-  if (faltan.length) items.push({ icono: '📅', nivel: faltan.length >= 2 ? 'alerta' : 'atencion',
-    html: `Falta registrar ${faltan.length === 1 ? 'el día' : faltan.length + ' días'}: <b>${faltan.slice(0, 3).map(fechaCorta).join(', ')}</b>${faltan.length > 3 ? '…' : ''}`,
+  const faltanTodos = diasSinRegistrarGalponero(g);
+  // Los de los últimos 2 días los puede completar él; los más antiguos, el supervisor
+  const limiteOlvido = fechaMasDias(hoyISO(), -DIAS_OLVIDO_GALPONERO);
+  const faltan = faltanTodos.filter(f => f >= limiteOlvido), viejos = faltanTodos.filter(f => f < limiteOlvido);
+  if (faltan.length) items.push({ icono: '📅', nivel: 'alerta',
+    html: `Olvidaste registrar ${faltan.length === 1 ? 'el día' : faltan.length + ' días'}: <b>${faltan.map(fechaCorta).join(', ')}</b>. Aún puedes completarlo${faltan.length > 1 ? 's' : ''} (hasta ${DIAS_OLVIDO_GALPONERO} días atrás).`,
     botones: `<button type="button" class="btn-chico" onclick="irADiaTactil('${faltan[0]}')">Registrar ${esc(fechaCorta(faltan[0]))}</button>` });
+  if (viejos.length) items.push({ icono: '🔒', nivel: 'atencion',
+    html: `${viejos.length === 1 ? 'Un día quedó' : viejos.length + ' días quedaron'} sin registro y ya pasó el plazo${viejos.length > 3 ? ' (los más recientes)' : ''}: <b>${viejos.slice(-3).map(fechaCorta).join(', ')}</b>. Avísale al supervisor para que lo${viejos.length > 1 ? 's' : ''} complete.` });
   agenda.forEach(a => items.push({ icono: '📋', nivel: a.cuando.startsWith('Atrasada') ? 'alerta' : a.cuando === 'Hoy' ? 'atencion' : 'ok',
     html: `<b>${esc(a.cuando)}:</b> ${esc(a.texto)}` }));
   renderCampanaAvisos(items);
@@ -5828,7 +5847,20 @@ function actualizarFechaTactil() {
   // 🔒 Un día guardado se puede seguir completando HASTA QUE TERMINA ESE DÍA; después queda cerrado
   const existe = !!entradas[fechaTactilActual] && !entradas[fechaTactilActual].soloVentas;
   const esHoy = fechaTactilActual === hoyISO();
-  const yaGuardado = existe && !esHoy;
+  // Un día pasado que quedó vacío: el galponero lo puede completar si es de los últimos 2 días
+  const limiteOlvido = fechaMasDias(hoyISO(), -DIAS_OLVIDO_GALPONERO);
+  const fueraDePlazo = rolActual === 'galponero' && !existe && !esHoy && fechaTactilActual < limiteOlvido;
+  const yaGuardado = (existe && !esHoy) || fueraDePlazo;
+  const avisoDia = document.getElementById('avisoDiaTactil');
+  if (avisoDia){
+    let msg = '';
+    if (fueraDePlazo) msg = `🔒 Este día quedó sin registro y ya pasó el plazo de ${DIAS_OLVIDO_GALPONERO} días para completarlo desde aquí. Pídele al supervisor o al administrador que lo registre.`;
+    else if (!existe && !esHoy) msg = `⏰ Estás completando un día pasado. Quedará marcado como <b>registrado tarde</b>. Revisa bien los datos: después de guardarlo ya no podrás cambiarlo.`;
+    else if (existe && !esHoy && entradas[fechaTactilActual].tardio) msg = '⏰ Este día se registró tarde.';
+    avisoDia.innerHTML = msg;
+    avisoDia.hidden = !msg;
+    avisoDia.className = 'aviso-dia-tactil' + (fueraDePlazo ? ' cerrado' : '');
+  }
   // "Ayer y alimento de hoy" y "Cómo va tu lote" solo cuando la fecha está disponible para registrar
   const paraHoy = document.getElementById('paraHoyTactil');
   if (paraHoy) paraHoy.style.display = yaGuardado ? 'none' : '';
@@ -6203,7 +6235,7 @@ async function guardarTactil(opciones) {
   }
 
   // Hoy se puede guardar las veces que haga falta; un día pasado queda cerrado al guardarlo
-  if (!auto && !esHoy && !confirm('¿Guardar el registro de este día? Como es un día pasado, una vez guardado ya no podrás modificarlo.')) return false;
+  if (!auto && !esHoy && !confirm('¿Guardar el registro de este día? Como es un día pasado, quedará marcado como registrado tarde y ya no podrás modificarlo.')) return false;
   // Si ese día ya tenía ventas de aves, se conservan como salida
   const salidaPrevia = (entradas[fecha] && entradas[fecha].salida) || 0;
 
@@ -6238,7 +6270,8 @@ async function guardarTactil(opciones) {
 
   try {
     await guardarDiaEnNube(datos.registro, datos.consumos, datos.medicinas);
-    entradas[fecha] = { ...registroLocalDesdeFormulario(datos), salida: salidaPrevia };
+    entradas[fecha] = { ...registroLocalDesdeFormulario(datos), salida: salidaPrevia,
+      tardio: !!(entradas[fecha] && entradas[fecha].tardio) || (!(entradas[fecha] && !entradas[fecha].soloVentas) && fecha < hoyISO()), creadoEn: (entradas[fecha] && entradas[fecha].creadoEn) || new Date().toISOString(), creadoPor: usuarioActualEmail };
     _ultimoGuardadoTactil[g.id + '|' + fecha] = { hora: new Date(), auto };
     ok = true;
     try { await cargarExistencias(); } catch (e) { console.warn(e); }
