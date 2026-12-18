@@ -163,6 +163,10 @@
         </label>
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
     <div class="topbar-controles">
+        <div class="campana-wrap campana-admin" id="campanaAdminCont" hidden>
+          <button type="button" id="campanaAdmin" class="campana-tactil" aria-label="Requiere atención" title="Requiere atención" onclick="alternarBurbujaAtencion(event)">🔔<span class="badge-campana" id="badgeCampanaAdmin" hidden></span></button>
+          <div id="burbujaAtencion" class="burbuja-avisos" hidden onclick="event.stopPropagation()"></div>
+        </div>
         <button type="button" id="chipEmpresa" class="chip-empresa" style="display:none;" onclick="irAEmpresas()" title="Empresa abierta (superadmin)"></button>
         <div class="menu-perfil" id="menuPerfilCont">
           <button type="button" id="btnPerfil" class="btn-perfil" onclick="alternarMenuPerfil(event)" aria-label="Mi cuenta" aria-haspopup="true">👤</button>
@@ -209,7 +213,6 @@
       <div class="volver" onclick="volverAResumenDashboard()">← Volver al resumen</div>
       <div id="cabeceraDetalleDashboard" class="cabecera-detalle"></div>
       <div id="kpisDetalleDashboard" class="kpis"></div>
-      <div id="proyeccionDetalleDashboard"></div>
       <div id="graficasDetalleDashboard"></div>
     </div>
   </section>
@@ -340,8 +343,17 @@
 
     <div class="pestana-inventario" data-pestana="existencias">
     <div class="panel">
+      <h3>Existencias — <span class="inv-granja-nombre"></span></h3>
+      <div class="sub">Lo que hay en cada bodega, valorado al costo promedio. El consumo que registra el galponero se descuenta solo.</div>
+      <div id="invExistencias"><div class="sub">Cargando...</div></div>
+    </div>
+
+    </div>
+
+    <div class="pestana-inventario" data-pestana="movimientos" style="display:none;">
+    <div class="panel">
       <div class="panel-header-con-boton">
-        <h3>Inventario — <span id="invGranjaNombre"></span></h3>
+        <h3>Inventario — <span id="invGranjaNombre" class="inv-granja-nombre"></span></h3>
         <div class="botones-fila acciones-inventario" style="margin-top:0;">
           <button onclick="abrirFormMovimiento('compra')">+ Compra</button>
           <button class="btn-secundario" onclick="abrirFormMovimiento('produccion')">+ Producción propia</button>
@@ -349,14 +361,9 @@
           <button class="btn-secundario" onclick="abrirFormMovimiento('ajuste')">Ajuste por conteo</button>
         </div>
       </div>
-      <div class="sub">Existencias por bodega, valoradas al costo promedio. El consumo que registra el galponero se descuenta solo.</div>
+      <div class="sub">Registra aquí compras, producción propia, traslados y ajustes.</div>
       <div id="invKpis" class="kpis"></div>
-      <div id="invExistencias"><div class="sub">Cargando...</div></div>
     </div>
-
-    </div>
-
-    <div class="pestana-inventario" data-pestana="movimientos" style="display:none;">
     <div class="panel">
       <div class="panel-header-con-boton">
         <h3>Movimientos</h3>

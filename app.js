@@ -1034,8 +1034,10 @@ function renderGridGalpones(){
           ${badgeAlerta ? `<div style="margin:2px 0 6px;">${badgeAlerta}</div>` : ''}
           <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombreTipoLote(lote))}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
           <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
-          ${htmlComoVaLote(lote)}`;
+          ${htmlComoVaLote(lote)}
+          ${htmlProyeccionLote(lote)}`;
         if (_comoVa.abiertos[lote.id]) setTimeout(() => dibujarComoVaLote(lote.id), 0);
+        if (_proyAbiertos[lote.id]) div.classList.add('card-ancha');
       }
     } else {
       // Si no tiene lote, dependiendo del rol mostramos diferente info
@@ -4569,8 +4571,7 @@ function diasDeAlcance(bodegaId, productoId, kg){
 }
 
 function renderInventario(){
-  const titulo = document.getElementById('invGranjaNombre');
-  if (titulo) titulo.textContent = granjaActual ? granjaActual.nombre : '';
+  document.querySelectorAll('.inv-granja-nombre').forEach(t => { t.textContent = granjaActual ? granjaActual.nombre : ''; });
   const cont = document.getElementById('invExistencias');
   if (!cont || !inventarioDisponible) return;
 
@@ -5521,14 +5522,11 @@ async function mostrarDetalleGalpon(id){
     window._curvaPropia = null;
     iniciarVistaSemanal(series, saldoInicial);
     agregarKpisCostoLote(g, saldo, dias);
-    const contProy = document.getElementById('proyeccionDetalleDashboard');
-    if (contProy) contProy.innerHTML = htmlProyeccionCierre(g);
-    // Costos del lote: costo por kilo hoy y margen al cierre (se pintan cuando llegan)
+    // Costos del lote: costo por kilo hoy (se pinta cuando llega)
     cargarResumenCostos(g).then(r => {
       if (!r || window._galponDetalleActual !== g) return;
       const k = document.getElementById('kpiCostoKg');
       if (k) k.outerHTML = htmlKpiCostoKg(g, r);
-      if (contProy) contProy.innerHTML = htmlProyeccionCierre(g);
     });
     // Curva propia del galpón: promedio de sus lotes anteriores (mismo tipo de crianza)
     cargarHistoricoGalpon(g).then(hist => {
@@ -6771,6 +6769,32 @@ function animarLogoLogin(activo){
 // ---------- Pantalla de carga (splash) ----------
 // Se ve desde que abre la app: mientras revisa la sesión y mientras baja los datos de la nube.
 var _splash = { pct: 0, meta: 0, timer: null, inicio: 0 };
+// Temporada navideña: del 1 de diciembre al 6 de enero el logo lleva gorro
+function esTemporadaNavidad(fecha){
+  const d = fecha || new Date(), m = d.getMonth(), dia = d.getDate();
+  return m === 11 || (m === 0 && dia <= 6);
+}
+const SVG_GORRO = '<svg viewBox="0 0 64 56" aria-hidden="true"><path d="M8 40 C10 22 22 8 38 8 C50 8 57 16 57 30 L53 31 C52 22 47 17 40 18 C30 20 24 30 22 40 Z" fill="#D62E2E"/><path d="M40 18 C47 17 52 22 53 31 L57 30 C57 22 54 15 47 11 C46 14 44 16 40 18 Z" fill="#A81F25"/><rect x="2" y="37" width="44" height="13" rx="6.5" fill="#fff"/><rect x="2" y="44" width="44" height="6" rx="3" fill="#E4E8EF"/><circle cx="55" cy="35" r="7" fill="#fff"/><circle cx="56.5" cy="37" r="4" fill="#E4E8EF"/></svg>';
+function decorarNavidad(){
+  if (typeof document === 'undefined' || !esTemporadaNavidad()) return;
+  document.body.classList.add('navidad');
+  document.querySelectorAll('.logo-animado, .sidebar .brand .logo-img').forEach(el => {
+    let base = el;
+    if (el.tagName === 'IMG'){
+      if (el.parentElement.classList.contains('logo-con-gorro')) return;
+      base = document.createElement('span'); base.className = 'logo-con-gorro';
+      el.parentNode.insertBefore(base, el); base.appendChild(el);
+    }
+    if (base.querySelector(':scope > .gorro-navidad')) return;
+    const gorro = document.createElement('span'); gorro.className = 'gorro-navidad'; gorro.innerHTML = SVG_GORRO;
+    base.appendChild(gorro);
+  });
+}
+if (typeof document !== 'undefined'){
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', decorarNavidad);
+  else decorarNavidad();
+}
+
 function saludoDelDia(){
   const h = new Date().getHours();
   return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';
@@ -6782,6 +6806,8 @@ function mostrarSplash(nombre){
   sp.classList.remove('saliendo', 'oculta');
   const saludo = document.getElementById('saludoCarga');
   if (saludo) saludo.textContent = nombre ? `${saludoDelDia()}, ${String(nombre).split(' ')[0]}` : 'Gestión avícola';
+  const pie = sp.querySelector('.carga-pie');
+  if (pie && esTemporadaNavidad()) pie.textContent = '🎄 ¡Felices fiestas!';
   if (!_splash.timer){
     _splash.inicio = Date.now();
     _splash.timer = setInterval(() => {
@@ -10640,9 +10666,40 @@ async function guardarMetaVenta(id){
   refrescarProyeccion(g);
 }
 function refrescarProyeccion(g){
-  const cont = document.getElementById('proyeccionDetalleDashboard');
-  if (cont && window._galponDetalleActual && window._galponDetalleActual.id === g.id) cont.innerHTML = htmlProyeccionCierre(g);
+  const cuerpo = document.getElementById('proyCuerpo_' + g.id);
+  if (cuerpo) cuerpo.innerHTML = htmlProyeccionCierre(g);
+  const res = document.getElementById('proyResumen_' + g.id);
+  if (res) res.innerHTML = resumenProyeccionLote(g);
   if (typeof renderHoy === 'function') renderHoy();
+}
+// Tarjeta del galpón: "Proyección al cierre" plegable, igual que "Cómo va el lote"
+var _proyAbiertos = {};
+function resumenProyeccionLote(g){
+  let p = null;
+  try { p = proyeccionCierre(g); } catch (e) {}
+  if (!p) return '';
+  if (p.sinMeta || p.sinCrecimiento || p.noLlega) return ' · <span class="sub-proy">falta información</span>';
+  const compra = p.bodega && p.bodega.falta > 0 ? ` · <span class="proy-compra">🛒 comprar alimento</span>` : '';
+  return ` · Venta ${fechaCortaDia(p.fechaVenta)}${compra}`;
+}
+function htmlProyeccionLote(g){
+  if (!esStaff() || !g || g.tipo !== 'engorde' || g.finalizado) return '';
+  const idJs = JSON.stringify(g.id), abierto = !!_proyAbiertos[g.id];
+  return `<details class="rol-nota plegable como-va proyeccion-card" id="proy_${g.id}" style="text-align:left;" ${abierto ? 'open' : ''}
+      onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" ontoggle="abrirProyeccionLote(${idJs}, this.open)">
+    <summary><b>🎯 Proyección al cierre</b><span class="solo-cerrado" id="proyResumen_${g.id}">${resumenProyeccionLote(g)}</span><span class="flecha-plegable"></span></summary>
+    <div id="proyCuerpo_${g.id}">${abierto ? htmlProyeccionCierre(g) : ''}</div>
+  </details>`;
+}
+function abrirProyeccionLote(id, abierto){
+  _proyAbiertos[id] = abierto;
+  const g = lotes.find(l => l.id === id);
+  const card = document.getElementById('proy_' + id);
+  if (card) card.closest('.card-galpon')?.classList.toggle('card-ancha', abierto);
+  if (!abierto || !g) return;
+  refrescarProyeccion(g);
+  // Los costos (para costo por kilo y margen) llegan después y se vuelve a pintar
+  cargarResumenCostos(g).then(r => { if (r && _proyAbiertos[id]) { const c2 = document.getElementById('proyCuerpo_' + id); if (c2) c2.innerHTML = htmlProyeccionCierre(g); } });
 }
 
 // Último pesaje con muestra (para la uniformidad del lote)
@@ -10832,8 +10889,35 @@ function renderHoy(){
     <div class="grid-hoy">
       ${columna('Registros pendientes', pendientes, 'Todos los galpones registraron hoy')}
       ${columna('Tareas de manejo', tareas, 'Sin vacunas ni tareas para hoy')}
-      ${columna('Requiere atención', atencion, 'Nada urgente por ahora')}
     </div>`;
+  // "Requiere atención" vive en la campana de arriba, visible desde cualquier menú
+  pintarCampanaAtencion(atencion, item);
+}
+
+function pintarCampanaAtencion(atencion, item){
+  const cont = document.getElementById('campanaAdminCont');
+  if (!cont) return;
+  cont.hidden = !esStaff();
+  const btn = document.getElementById('campanaAdmin'), badge = document.getElementById('badgeCampanaAdmin'), burbuja = document.getElementById('burbujaAtencion');
+  const urgente = atencion.some(x => x.nivel === 'alerta');
+  badge.hidden = !atencion.length;
+  badge.textContent = atencion.length > 9 ? '9+' : atencion.length;
+  btn.classList.toggle('con-avisos', atencion.length > 0);
+  btn.classList.toggle('urgente', urgente);
+  burbuja.innerHTML = `<div class="burbuja-titulo">Requiere atención${atencion.length ? ` · ${atencion.length}` : ''}</div>` +
+    (atencion.length ? atencion.map(x => item(x)).join('') : '<div class="vacio-hoy">✓ Nada urgente por ahora</div>');
+  // Al tocar un aviso se cierra la burbuja y se va a ese lote
+  burbuja.querySelectorAll('.item-hoy').forEach(b => b.addEventListener('click', () => { burbuja.hidden = true; }));
+}
+function alternarBurbujaAtencion(e){
+  if (e) e.stopPropagation();
+  const b = document.getElementById('burbujaAtencion');
+  if (!b) return;
+  b.hidden = !b.hidden;
+  if (!b.hidden){
+    const cerrar = ev => { if (!document.getElementById('campanaAdminCont').contains(ev.target)){ b.hidden = true; document.removeEventListener('click', cerrar); } };
+    setTimeout(() => document.addEventListener('click', cerrar), 0);
+  }
 }
 
 async function irALoteDesdeHoy(id, pestana){

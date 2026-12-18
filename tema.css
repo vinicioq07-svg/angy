@@ -1043,3 +1043,30 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .aviso-dia-tactil{ background:#FFF4E0; border:1px solid #F5C97A; color:#7A4A00; border-radius:12px; padding:10px 14px; margin:8px 0 4px; font-size:14px; line-height:1.4; }
 .aviso-dia-tactil.cerrado{ background:#EEF2F7; border-color:var(--borde); color:var(--texto-secundario); }
 .marca-tardio{ display:inline-block; margin-left:6px; padding:1px 7px; border-radius:999px; background:#FFF4E0; color:#B26A00; font-size:11.5px; font-weight:700; white-space:nowrap; }
+
+/* ===== Campana "Requiere atención" (administrador y supervisor) ===== */
+.campana-admin[hidden]{ display: none !important; }
+.campana-admin{ margin-right: 8px; }
+.campana-admin .campana-tactil{ width: 40px; height: 40px; font-size: 18px; }
+.campana-admin .burbuja-avisos{ width: min(380px, calc(100vw - 24px)); }
+.campana-admin .burbuja-avisos .item-hoy{ margin-bottom: 6px; }
+.campana-admin .burbuja-avisos .vacio-hoy{ padding: 10px 6px; }
+.grid-hoy{ grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+
+/* ===== Proyección al cierre en la tarjeta del galpón ===== */
+.proyeccion-card{ margin-top: 10px !important; }
+.proyeccion-card .panel-proyeccion{ border: none; box-shadow: none; padding: 0; margin: 8px 0 0; background: transparent; }
+.proyeccion-card .cab-proyeccion h3{ display: none; }
+.proyeccion-card .cab-proyeccion{ margin-bottom: 8px; }
+.proyeccion-card .kpis-proyeccion{ grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.proyeccion-card .proy-compra{ color: #B26A00; font-weight: 700; }
+.proyeccion-card .sub-proy{ color: var(--texto-secundario); }
+/* Al abrir la proyección, la tarjeta ocupa todo el ancho para que se lea bien */
+.card-galpon.card-ancha{ grid-column: 1 / -1; }
+
+/* ===== Navidad: gorro en el logo ===== */
+.logo-con-gorro{ position: relative; display: inline-block; line-height: 0; flex-shrink: 0; }
+.gorro-navidad{ position: absolute; pointer-events: none; z-index: 3; line-height: 0; }
+.gorro-navidad svg{ width: 100%; height: auto; display: block; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.25)); }
+.logo-animado .gorro-navidad{ width: 62%; left: -14%; top: -30%; transform: rotate(-24deg); }
+.sidebar .logo-con-gorro .gorro-navidad{ width: 30px; left: -11px; top: -15px; transform: rotate(-24deg); }
