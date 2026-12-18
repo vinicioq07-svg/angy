@@ -163,11 +163,11 @@
         </label>
         <span class="badge-demo">Borrador — datos de ejemplo</span> -->
     <div class="topbar-controles">
+        <button type="button" id="chipEmpresa" class="chip-empresa" style="display:none;" onclick="irAEmpresas()" title="Empresa abierta (superadmin)"></button>
         <div class="campana-wrap campana-admin" id="campanaAdminCont" hidden>
           <button type="button" id="campanaAdmin" class="campana-tactil" aria-label="Requiere atención" title="Requiere atención" onclick="alternarBurbujaAtencion(event)">🔔<span class="badge-campana" id="badgeCampanaAdmin" hidden></span></button>
           <div id="burbujaAtencion" class="burbuja-avisos" hidden onclick="event.stopPropagation()"></div>
         </div>
-        <button type="button" id="chipEmpresa" class="chip-empresa" style="display:none;" onclick="irAEmpresas()" title="Empresa abierta (superadmin)"></button>
         <div class="menu-perfil" id="menuPerfilCont">
           <button type="button" id="btnPerfil" class="btn-perfil" onclick="alternarMenuPerfil(event)" aria-label="Mi cuenta" aria-haspopup="true">👤</button>
           <div id="menuPerfil" class="menu-perfil-lista" style="display:none;" role="menu">

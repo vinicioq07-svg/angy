@@ -1070,8 +1070,16 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .logo-con-gorro{ position: relative; display: inline-block; line-height: 0; flex-shrink: 0; }
 .gorro-navidad{ position: absolute; inset: 0; pointer-events: none; z-index: 3; line-height: 0; transform-origin: 56.9% 41%; }
 .logo-animado.picoteando .gorro-navidad{ animation: picoteo 2s ease-in-out infinite; }
-.gorro-navidad svg{ position: absolute; width: 30%; height: auto; left: 47%; top: 11%; transform: rotate(-24deg); filter: drop-shadow(0 1px 1px rgba(0,0,0,.18)); }
+.gorro-navidad svg{ position: absolute; width: 28%; height: auto; left: 41%; top: 18.5%; transform: rotate(-22deg) scaleX(-1); filter: drop-shadow(0 1px 1px rgba(0,0,0,.18)); }
 /* En el menú lateral el logo es pequeño: el gorro un poco más grande para que se note */
 .sidebar .logo-con-gorro .gorro-navidad{ inset: 4px; }
-.sidebar .logo-con-gorro .gorro-navidad svg{ width: 46%; left: 40%; top: -2%; }
+.sidebar .logo-con-gorro .gorro-navidad svg{ width: 44%; left: 33%; top: 6%; }
 @media (prefers-reduced-motion: reduce){ .logo-animado.picoteando .gorro-navidad{ animation: none; } }
+
+/* Campana del administrador: en el celular la lista se abre de borde a borde, debajo de la barra */
+.campana-admin{ margin-right: 0; margin-left: 4px; }
+@media (max-width: 720px){
+  .campana-admin .burbuja-avisos{ position: fixed; left: 10px; right: 10px; top: 96px; width: auto; max-height: calc(100vh - 190px); }
+  .campana-admin .burbuja-avisos::before{ display: none; }
+}
+@media (max-width: 720px){ .semaforo-hoy .titulo-columna-hoy{ display: block; } }

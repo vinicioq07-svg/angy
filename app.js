@@ -10914,6 +10914,8 @@ function alternarBurbujaAtencion(e){
   const b = document.getElementById('burbujaAtencion');
   if (!b) return;
   b.hidden = !b.hidden;
+  // En el celular la lista va de borde a borde, justo debajo de la campana
+  b.style.top = window.innerWidth <= 720 ? Math.round(document.getElementById('campanaAdmin').getBoundingClientRect().bottom + 10) + 'px' : '';
   if (!b.hidden){
     const cerrar = ev => { if (!document.getElementById('campanaAdminCont').contains(ev.target)){ b.hidden = true; document.removeEventListener('click', cerrar); } };
     setTimeout(() => document.addEventListener('click', cerrar), 0);
