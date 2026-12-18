@@ -1064,9 +1064,14 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 /* Al abrir la proyección, la tarjeta ocupa todo el ancho para que se lea bien */
 .card-galpon.card-ancha{ grid-column: 1 / -1; }
 
-/* ===== Navidad: gorro en el logo ===== */
+/* ===== Navidad: gorro en la cabecita del ave del logo =====
+   El gorro va en una capa del mismo tamaño que el logo y gira con el mismo
+   picoteo que la cabeza, así se mueve junto con ella. */
 .logo-con-gorro{ position: relative; display: inline-block; line-height: 0; flex-shrink: 0; }
-.gorro-navidad{ position: absolute; pointer-events: none; z-index: 3; line-height: 0; }
-.gorro-navidad svg{ width: 100%; height: auto; display: block; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.25)); }
-.logo-animado .gorro-navidad{ width: 62%; left: -14%; top: -30%; transform: rotate(-24deg); }
-.sidebar .logo-con-gorro .gorro-navidad{ width: 30px; left: -11px; top: -15px; transform: rotate(-24deg); }
+.gorro-navidad{ position: absolute; inset: 0; pointer-events: none; z-index: 3; line-height: 0; transform-origin: 56.9% 41%; }
+.logo-animado.picoteando .gorro-navidad{ animation: picoteo 2s ease-in-out infinite; }
+.gorro-navidad svg{ position: absolute; width: 30%; height: auto; left: 47%; top: 11%; transform: rotate(-24deg); filter: drop-shadow(0 1px 1px rgba(0,0,0,.18)); }
+/* En el menú lateral el logo es pequeño: el gorro un poco más grande para que se note */
+.sidebar .logo-con-gorro .gorro-navidad{ inset: 4px; }
+.sidebar .logo-con-gorro .gorro-navidad svg{ width: 46%; left: 40%; top: -2%; }
+@media (prefers-reduced-motion: reduce){ .logo-animado.picoteando .gorro-navidad{ animation: none; } }

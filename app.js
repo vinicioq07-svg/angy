@@ -6774,7 +6774,7 @@ function esTemporadaNavidad(fecha){
   const d = fecha || new Date(), m = d.getMonth(), dia = d.getDate();
   return m === 11 || (m === 0 && dia <= 6);
 }
-const SVG_GORRO = '<svg viewBox="0 0 64 56" aria-hidden="true"><path d="M8 40 C10 22 22 8 38 8 C50 8 57 16 57 30 L53 31 C52 22 47 17 40 18 C30 20 24 30 22 40 Z" fill="#D62E2E"/><path d="M40 18 C47 17 52 22 53 31 L57 30 C57 22 54 15 47 11 C46 14 44 16 40 18 Z" fill="#A81F25"/><rect x="2" y="37" width="44" height="13" rx="6.5" fill="#fff"/><rect x="2" y="44" width="44" height="6" rx="3" fill="#E4E8EF"/><circle cx="55" cy="35" r="7" fill="#fff"/><circle cx="56.5" cy="37" r="4" fill="#E4E8EF"/></svg>';
+const SVG_GORRO = '<svg viewBox="0 0 64 56" aria-hidden="true"><path d="M8 40 C10 22 22 8 38 8 C50 8 57 16 57 30 L53 31 C52 22 47 17 40 18 C30 20 24 30 22 40 Z" fill="#D62E2E" stroke="#9E1C22" stroke-width="1.2" stroke-linejoin="round"/><path d="M40 18 C47 17 52 22 53 31 L57 30 C57 22 54 15 47 11 C46 14 44 16 40 18 Z" fill="#A81F25"/><rect x="2" y="37" width="44" height="13" rx="6.5" fill="#fff" stroke="#B8C3D1" stroke-width="1.4"/><path d="M6 46.5 H42" stroke="#DDE3EB" stroke-width="3" stroke-linecap="round"/><circle cx="55" cy="35" r="7" fill="#fff" stroke="#B8C3D1" stroke-width="1.4"/><circle cx="56.5" cy="37" r="3.6" fill="#E4E8EF"/></svg>';
 function decorarNavidad(){
   if (typeof document === 'undefined' || !esTemporadaNavidad()) return;
   document.body.classList.add('navidad');
