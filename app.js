@@ -6788,7 +6788,25 @@ function decorarNavidad(){
     if (base.querySelector(':scope > .gorro-navidad')) return;
     const gorro = document.createElement('span'); gorro.className = 'gorro-navidad'; gorro.innerHTML = SVG_GORRO;
     base.appendChild(gorro);
+    // La cabeza ya venía picoteando: se reinician juntas para que el gorro no se desfase
+    if (base.classList.contains('picoteando')){ base.classList.remove('picoteando'); void base.offsetWidth; base.classList.add('picoteando'); }
   });
+  // Nieve suave detrás de la pantalla de carga y del inicio de sesión
+  nevar(document.getElementById('pantallaCarga'), 26);
+  nevar(document.getElementById('pantallaLogin'), 22);
+}
+function nevar(cont, n){
+  if (!cont || cont.querySelector(':scope > .nieve')) return;
+  const capa = document.createElement('div');
+  capa.className = 'nieve';
+  capa.setAttribute('aria-hidden', 'true');
+  let html = '';
+  for (let i = 0; i < n; i++){
+    const t = 3 + (i * 37 % 5), dur = 8 + (i * 53 % 9), ret = -((i * 71) % 140) / 10;
+    html += `<span style="left:${(i * 389 % 1000) / 10}%;width:${t}px;height:${t}px;animation-duration:${dur}s, ${3 + i % 3}s;animation-delay:${ret}s, ${ret / 2}s;opacity:${0.45 + (i % 4) * 0.13}"></span>`;
+  }
+  capa.innerHTML = html;
+  cont.insertBefore(capa, cont.firstChild);
 }
 if (typeof document !== 'undefined'){
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', decorarNavidad);

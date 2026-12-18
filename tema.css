@@ -1083,3 +1083,13 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
   .campana-admin .burbuja-avisos::before{ display: none; }
 }
 @media (max-width: 720px){ .semaforo-hoy .titulo-columna-hoy{ display: block; } }
+/* ===== Navidad: nieve suave en la pantalla de carga y el inicio de sesión ===== */
+.nieve{ position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.nieve span{ position: absolute; top: -12px; border-radius: 50%; background: #fff; box-shadow: 0 0 6px rgba(255,255,255,.6);
+  animation-name: caerNieve, mecerNieve; animation-timing-function: linear, ease-in-out; animation-iteration-count: infinite, infinite; animation-direction: normal, alternate; }
+#pantallaLogin .nieve span{ background: #9CC0EA; box-shadow: none; }
+@keyframes caerNieve{ from{ transform: translateY(-12px); } to{ transform: translateY(105vh); } }
+@keyframes mecerNieve{ from{ margin-left: -12px; } to{ margin-left: 12px; } }
+#pantallaLogin > div:not(.nieve), #pantallaCarga > .carga-centro{ position: relative; z-index: 1; }
+#pantallaCarga > .carga-pie{ z-index: 1; }
+@media (prefers-reduced-motion: reduce){ .nieve{ display: none; } }
