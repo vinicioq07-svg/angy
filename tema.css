@@ -1093,3 +1093,44 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 #pantallaLogin > div:not(.nieve), #pantallaCarga > .carga-centro{ position: relative; z-index: 1; }
 #pantallaCarga > .carga-pie{ z-index: 1; }
 @media (prefers-reduced-motion: reduce){ .nieve{ display: none; } }
+
+/* ===== Tarjeta del galpón: aves vivas a la vista ===== */
+.datos-con-vivas{ display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.datos-con-vivas .sub{ margin: 0; }
+.aves-vivas-tarjeta{ flex-shrink: 0; text-align: center; background: #EEF5FD; border: 1px solid #D5E5F7; border-radius: 12px; padding: 8px 14px; min-width: 92px; }
+.aves-vivas-tarjeta span{ display: block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-secundario); }
+.aves-vivas-tarjeta b{ display: block; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 22px; font-weight: 800; color: var(--azul-profundo, #0B3D6B); line-height: 1.15; }
+.aves-vivas-tarjeta small{ font-size: 11.5px; color: var(--texto-secundario); }
+.card-boton .aves-vivas-tarjeta{ display: inline-block; margin: 8px 0 2px; }
+
+/* ===== Inventario: existencias en lista compacta ===== */
+.inv-bodega{ margin-top: 14px; }
+.inv-bodega-cab{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--borde); }
+.inv-buscar{ flex: 0 1 260px; min-width: 160px; padding: 8px 12px !important; border-radius: 10px !important; font-size: 14px; }
+.inv-lista{ display: flex; flex-direction: column; }
+.inv-fila{ display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 9px 4px; border-bottom: 1px solid #EEF1F5; }
+.inv-fila[hidden], .inv-cat[hidden]{ display: none; }
+.inv-encabezado{ font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-secundario); padding-top: 10px; }
+.inv-encabezado small{ text-transform: none; font-weight: 600; letter-spacing: 0; }
+.inv-prod b, .inv-stock b{ display: block; font-size: 14.5px; }
+.inv-prod small, .inv-stock small{ display: block; font-size: 12px; color: var(--texto-secundario); margin-top: 1px; }
+.inv-stock.negativo b{ color: var(--rojo); }
+.inv-alcance{ font-size: 13.5px; }
+.inv-alcance .badge-alerta{ display: inline-block; font-size: 12px; padding: 3px 8px; }
+.inv-cat{ margin-top: 12px; padding: 4px 8px; background: #F2F5F9; border-radius: 6px; font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--azul-principal); }
+@media (max-width: 560px){
+  .inv-fila{ grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .95fr); gap: 8px; }
+  .inv-prod b, .inv-stock b{ font-size: 13.5px; }
+  .inv-buscar{ flex: 1 1 100%; }
+}
+
+/* ===== Inventario → Productos, por categoría ===== */
+.prod-cat{ margin: 16px 0 6px; font-size: 12.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--azul-principal); }
+.prod-cat small{ font-weight: 600; color: var(--texto-secundario); letter-spacing: 0; }
+.prod-lista{ border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; margin-bottom: 6px; }
+.prod-fila{ display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-bottom: 1px solid #EEF1F5; background: #fff; }
+.prod-fila:last-child{ border-bottom: none; }
+.prod-info b{ display: block; font-size: 14.5px; }
+.prod-info small{ display: block; font-size: 12px; color: var(--texto-secundario); margin: 2px 0 4px; }
+.prod-acciones{ display: flex; gap: 6px; flex-shrink: 0; }
+.prod-acciones .btn-chico{ padding: 6px 10px; min-height: auto; font-size: 12.5px; }

@@ -322,6 +322,7 @@
       <div class="botones-fila selector-pestanas" style="margin-top:0;">
         <button data-pestana="existencias" onclick="mostrarPestanaInventario('existencias')">📦 Existencias</button>
         <button data-pestana="movimientos" class="btn-secundario" onclick="mostrarPestanaInventario('movimientos')">🔄 Movimientos</button>
+        <button data-pestana="productos" class="btn-secundario" onclick="mostrarPestanaInventario('productos')">🧾 Productos</button>
         <button data-pestana="bodegas" class="btn-secundario" onclick="mostrarPestanaInventario('bodegas')">🏠 Bodegas y proveedores</button>
       </div>
     </div>
@@ -379,6 +380,63 @@
       <div id="invMovimientos"></div>
     </div>
 
+    </div>
+
+    <div class="pestana-inventario" data-pestana="productos" style="display:none;">
+    <div class="panel">
+      <h3>Productos e insumos</h3>
+      <div class="sub">Alimentos, medicinas y vacunas, por categoría. Indica para qué tipo de crianza sirve cada uno: el galponero solo verá los que correspondan a su lote. Un producto se puede eliminar mientras no tenga movimientos en inventario.</div>
+      <div id="listaProductos"></div>
+      <button onclick="toggleFormProducto()" class="solo-admin-prod">+ Agregar producto</button>
+    </div>
+
+    <div class="panel" id="panelProducto" style="display:none; max-width:560px;">
+      <h3 id="tituloProducto">Agregar producto</h3>
+      <form onsubmit="event.preventDefault(); guardarProducto();">
+        <div class="fila-campos">
+          <div class="campo"><label>Nombre</label><input type="text" id="prodNombre" placeholder="Ej: Inicial Engorde"></div>
+          <div class="campo"><label>Categoría</label>
+            <select id="prodCategoria" onchange="actualizarCamposProducto()">
+              <option value="alimento">Alimento</option>
+              <option value="medicina">Medicina / vacuna</option>
+              <option value="otro">Otro insumo</option>
+            </select>
+          </div>
+        </div>
+        <div class="fila-campos">
+          <div class="campo"><label>Unidad de medida</label>
+            <select id="prodUnidad" onchange="actualizarCamposProducto()">
+              <option value="kg">kg</option>
+              <option value="ml">ml</option>
+              <option value="dosis">dosis</option>
+              <option value="unidad">unidad</option>
+            </select>
+          </div>
+          <div class="campo" id="campoKgSaco"><label>Saco habitual (kg)</label><input type="number" id="prodKgSaco" min="1" step="0.5" placeholder="40"></div>
+          <div class="campo" id="campoPresentacion" style="display:none;"><label>Se compra en</label>
+            <select id="prodPresentacion">
+              <option value="">— Sin presentación —</option>
+              <option value="frasco">Frascos</option>
+              <option value="caja">Cajas</option>
+              <option value="sobre">Sobres</option>
+              <option value="ampolla">Ampollas</option>
+              <option value="galón">Galones</option>
+              <option value="bolsa">Bolsas</option>
+            </select></div>
+          <div class="campo" id="campoRetiro" style="display:none;"><label>Días de retiro</label><input type="number" id="prodDiasRetiro" min="0" step="1" placeholder="0 si no tiene"></div>
+          <div class="campo" id="campoContenido" style="display:none;"><label id="etqContenido">Contenido de cada una</label><input type="number" id="prodContenido" min="0" step="any" placeholder="Ej: 500"></div>
+          <div class="campo"><label>Descripción (opcional)</label><input type="text" id="prodDescripcion" placeholder="Ej: Alimento para etapa inicial"></div>
+        </div>
+        <div class="campo">
+          <label>Se usa en (si no marcas ninguno, sirve para todos)</label>
+          <div id="prodTiposCrianza"></div>
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button type="submit">Guardar producto</button>
+          <button type="button" class="btn-secundario" onclick="document.getElementById('panelProducto').style.display='none'">Cancelar</button>
+        </div>
+      </form>
+    </div>
     </div>
 
     <div class="pestana-inventario" data-pestana="bodegas" style="display:none;">
@@ -598,60 +656,6 @@
       </form>
     </div>
 
-    <div class="panel">
-      <h3>Productos e insumos</h3>
-      <div class="sub">Alimentos, medicinas y vacunas. Indica para qué tipo de crianza sirve cada uno: el galponero solo verá los que correspondan a su lote</div>
-      <div id="listaProductos"></div>
-      <button onclick="toggleFormProducto()">+ Agregar producto</button>
-    </div>
-
-    <div class="panel" id="panelProducto" style="display:none; max-width:560px;">
-      <h3 id="tituloProducto">Agregar producto</h3>
-      <form onsubmit="event.preventDefault(); guardarProducto();">
-        <div class="fila-campos">
-          <div class="campo"><label>Nombre</label><input type="text" id="prodNombre" placeholder="Ej: Inicial Engorde"></div>
-          <div class="campo"><label>Categoría</label>
-            <select id="prodCategoria" onchange="actualizarCamposProducto()">
-              <option value="alimento">Alimento</option>
-              <option value="medicina">Medicina / vacuna</option>
-              <option value="otro">Otro insumo</option>
-            </select>
-          </div>
-        </div>
-        <div class="fila-campos">
-          <div class="campo"><label>Unidad de medida</label>
-            <select id="prodUnidad" onchange="actualizarCamposProducto()">
-              <option value="kg">kg</option>
-              <option value="ml">ml</option>
-              <option value="dosis">dosis</option>
-              <option value="unidad">unidad</option>
-            </select>
-          </div>
-          <div class="campo" id="campoKgSaco"><label>Saco habitual (kg)</label><input type="number" id="prodKgSaco" min="1" step="0.5" placeholder="40"></div>
-          <div class="campo" id="campoPresentacion" style="display:none;"><label>Se compra en</label>
-            <select id="prodPresentacion">
-              <option value="">— Sin presentación —</option>
-              <option value="frasco">Frascos</option>
-              <option value="caja">Cajas</option>
-              <option value="sobre">Sobres</option>
-              <option value="ampolla">Ampollas</option>
-              <option value="galón">Galones</option>
-              <option value="bolsa">Bolsas</option>
-            </select></div>
-          <div class="campo" id="campoRetiro" style="display:none;"><label>Días de retiro</label><input type="number" id="prodDiasRetiro" min="0" step="1" placeholder="0 si no tiene"></div>
-          <div class="campo" id="campoContenido" style="display:none;"><label id="etqContenido">Contenido de cada una</label><input type="number" id="prodContenido" min="0" step="any" placeholder="Ej: 500"></div>
-          <div class="campo"><label>Descripción (opcional)</label><input type="text" id="prodDescripcion" placeholder="Ej: Alimento para etapa inicial"></div>
-        </div>
-        <div class="campo">
-          <label>Se usa en (si no marcas ninguno, sirve para todos)</label>
-          <div id="prodTiposCrianza"></div>
-        </div>
-        <div style="display:flex; gap:10px;">
-          <button type="submit">Guardar producto</button>
-          <button type="button" class="btn-secundario" onclick="document.getElementById('panelProducto').style.display='none'">Cancelar</button>
-        </div>
-      </form>
-    </div>
 
     </div>
 

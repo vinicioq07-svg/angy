@@ -1025,6 +1025,7 @@ function renderGridGalpones(){
             <div>Aves inicial: ${aves}</div>
             <div>Semana ${semanaDeGalpon(lote)}</div>
           </div>
+          ${htmlAvesVivasTarjeta(lote)}
           ${htmlComoVaLote(lote)}`;
         if (_comoVa.abiertos[lote.id]) setTimeout(() => dibujarComoVaLote(lote.id), 0);
       } else {
@@ -1033,7 +1034,7 @@ function renderGridGalpones(){
             <span class="flecha-galpon" aria-hidden="true">›</span></h4>
           ${badgeAlerta ? `<div style="margin:2px 0 6px;">${badgeAlerta}</div>` : ''}
           <div class="sub"><span class="pill ${esc(lote.tipo)}">${esc(nombreTipoLote(lote))}</span> · Lote ${lote.numero}${lote.tipo === 'engorde' ? ' · ' + NOMBRES_SEXO[sexoDeLote(lote)] : ''}</div>
-          <div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>
+          <div class="datos-con-vivas"><div class="sub">Raza: ${esc(lote.raza)}<br>Aves inicial: ${aves}<br>Semana ${semanaDeGalpon(lote)}</div>${htmlAvesVivasTarjeta(lote)}</div>
           ${htmlComoVaLote(lote)}
           ${htmlProyeccionLote(lote)}`;
         if (_comoVa.abiertos[lote.id]) setTimeout(() => dibujarComoVaLote(lote.id), 0);
@@ -2577,27 +2578,50 @@ const NOMBRES_CATEGORIA = { alimento: 'Alimento', medicina: 'Medicina / vacuna',
 function renderListaProductos(){
   const cont = document.getElementById('listaProductos');
   if (!cont) return;
+  document.querySelectorAll('.solo-admin-prod').forEach(b => { b.style.display = rolActual === 'admin' ? '' : 'none'; });
   if (!productosDisponibles.length){ cont.innerHTML = '<div class="sub">Todavía no hay productos.</div>'; return; }
-  const orden = ['alimento', 'medicina', 'otro'];
-  const lista = productosDisponibles.slice().sort((a, b) => {
-    const ca = orden.indexOf(a.categoria), cb = orden.indexOf(b.categoria);
-    return (ca < 0 ? 9 : ca) - (cb < 0 ? 9 : cb) || String(a.nombre).localeCompare(String(b.nombre));
-  });
-  cont.innerHTML = `<div class="tabla-scroll"><table>
-    <tr><th>Producto</th><th>Categoría</th><th>Unidad</th><th>Se usa en</th><th></th></tr>
-    ${lista.map(p => {
-      const tipos = Array.isArray(p.tipos_crianza) && p.tipos_crianza.length
-        ? p.tipos_crianza.map(t => `<span class="pill ${['engorde','ponedora','reproductora'].includes(t) ? t : 'engorde'}" style="margin:1px 3px 1px 0;">${esc(nombresTipo[t] || t)}</span>`).join('')
-        : '<span class="sub" style="margin:0;">Todos</span>';
-      return `<tr>
-        <td>${esc(p.nombre)}</td>
-        <td>${esc(NOMBRES_CATEGORIA[p.categoria] || p.categoria || '—')}</td>
-        <td>${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}${p.categoria !== 'alimento' && p.presentacion ? ` · ${esc(p.presentacion)} de ${fmtNum(p.contenido_presentacion)} ${esc(p.unidad_medida || '')}` : ''}${p.dias_retiro ? ` · retiro ${p.dias_retiro} días` : ''}</td>
-        <td>${tipos}</td>
-        <td><button class="btn-secundario" style="padding:4px 10px; min-height:auto; font-size:12px;" onclick="toggleFormProducto('${esc(p.id)}')">✏️ Editar</button></td>
-      </tr>`;
-    }).join('')}
-  </table></div>`;
+  const orden = ['alimento', 'medicina', 'otro', 'ave_bb'];
+  const grupos = {};
+  productosDisponibles.forEach(p => { (grupos[p.categoria || 'otro'] = grupos[p.categoria || 'otro'] || []).push(p); });
+  const cats = Object.keys(grupos).sort((a, b) => (orden.indexOf(a) < 0 ? 9 : orden.indexOf(a)) - (orden.indexOf(b) < 0 ? 9 : orden.indexOf(b)));
+  const esAdmin = rolActual === 'admin';
+  cont.innerHTML = cats.map(cat => `
+    <div class="prod-cat">${esc(NOMBRES_CATEGORIA[cat] || cat)} <small>· ${grupos[cat].length}</small></div>
+    <div class="prod-lista">
+      ${grupos[cat].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es')).map(p => {
+        const tipos = Array.isArray(p.tipos_crianza) && p.tipos_crianza.length
+          ? p.tipos_crianza.map(t => `<span class="pill ${['engorde','ponedora','reproductora'].includes(t) ? t : 'engorde'}" style="margin:1px 3px 1px 0;">${esc(nombresTipo[t] || t)}</span>`).join('')
+          : '<span class="sub" style="margin:0;">Todos los tipos</span>';
+        const unidad = `${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}${p.categoria !== 'alimento' && p.presentacion ? ` · ${esc(p.presentacion)} de ${fmtNum(p.contenido_presentacion)} ${esc(p.unidad_medida || '')}` : ''}${p.dias_retiro ? ` · retiro ${p.dias_retiro} días` : ''}`;
+        return `<div class="prod-fila">
+          <div class="prod-info"><b>${esc(p.nombre)}</b><small>${unidad}</small><div>${tipos}</div></div>
+          ${esAdmin ? `<div class="prod-acciones">
+            <button class="btn-secundario btn-chico" onclick="toggleFormProducto('${esc(p.id)}')">✏️ Editar</button>
+            <button class="btn-secundario btn-chico btn-eliminar-prod" title="Solo si aún no tiene movimientos" onclick="eliminarProducto('${esc(p.id)}')">🗑️</button>
+          </div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`).join('');
+}
+
+// Eliminar un producto: solo si todavía no aparece en el inventario ni en registros
+async function eliminarProducto(id){
+  if (rolActual !== 'admin') return;
+  const p = productosDisponibles.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const usado = (existenciasDB || []).some(e => String(e.producto_id) === String(id)) || (movimientosDB || []).some(m => String(m.producto_id) === String(id));
+  if (usado){ mostrarToast(`"${p.nombre}" ya tiene movimientos en inventario: no se puede eliminar.`, 'advertencia', 6000); return; }
+  if (!confirm(`¿Eliminar el producto "${p.nombre}"? Esta acción no se puede deshacer.`)) return;
+  const { data, error } = await supabaseClient.from('productos').delete().eq('id', p.id).select('id');
+  if (error){
+    const enUso = error.code === '23503' || /foreign key|violates/i.test(error.message || '');
+    mostrarToast(enUso ? `"${p.nombre}" ya se usó en inventario o en registros del galponero: no se puede eliminar.` : 'No se pudo eliminar: ' + mensajeError(error), enUso ? 'advertencia' : 'error', 7000);
+    return;
+  }
+  if (!data || !data.length){ mostrarToast('Este producto es común a todas las empresas o no tienes permiso para eliminarlo.', 'advertencia', 6000); return; }
+  productosDisponibles = productosDisponibles.filter(x => String(x.id) !== String(p.id));
+  renderListaProductos();
+  mostrarToast(`Producto "${p.nombre}" eliminado.`, 'exito');
 }
 
 function toggleFormProducto(id){
@@ -4577,54 +4601,63 @@ function renderInventario(){
 
   const bodegas = bodegasDeGranja();
   let valorTotal = 0, stockBajo = 0;
+  const ORDEN_CAT = ['alimento', 'medicina', 'otro', 'ave_bb'];
   const html = bodegas.map(b => {
     const filas = existenciasDB
       .filter(e => String(e.bodega_id) === String(b.id) && (Math.abs(num(e.cantidad_kg)) > 0.0001))
       .map(e => ({ e, p: productoPorId(e.producto_id) }))
-      .sort((a, c) => String(a.p ? a.p.nombre : '').localeCompare(String(c.p ? c.p.nombre : '')));
-    if (!filas.length) return `<div class="seccion-titulo">${esc(nombreBodega(b))}</div><div class="sub">Sin existencias registradas.</div>`;
-    return `<div class="seccion-titulo">${esc(nombreBodega(b))}</div>
-      <div class="tabla-scroll"><table>
-        <tr><th>Producto</th><th>Stock</th><th>Costo prom.</th><th>Valor</th><th>Alcanza para</th></tr>
-        ${filas.map(({ e, p }) => {
-          const kg = num(e.cantidad_kg);
-          const esAlimento = p && p.categoria === 'alimento';
-          const unidad = p && p.unidad_medida && !esAlimento ? p.unidad_medida : 'kg';
-          const kgSaco = p && p.kg_por_saco ? num(p.kg_por_saco) : 40;
-          valorTotal += num(e.valor_total);
-          const diario = consumoDiario(b.id, e.producto_id);
-          let alcance = '—';
-          if (kg < 0){
-            alcance = '<span class="badge-alerta" style="margin:0;">Stock negativo: falta registrar compras</span>';
-            stockBajo++;
-          } else if (!(diario > 0) && esAlimento && kg > 0){
-            // Balanceado que todavía no se usa: cuánto duraría al ritmo actual de las aves de esta bodega
-            const est = diasDeAlcance(b.id, null, kg);
-            alcance = est
-              ? `<span class="sub" style="margin:0;" title="Este balanceado aún no se consume. Es lo que duraría si las aves de esta bodega empezaran a comerlo hoy, con su consumo actual y cómo sube según la guía.">Aún sin uso<br>≈ ${fmtNum(est.dias, est.dias < 10 ? 1 : 0)} días al ritmo actual</span>`
-              : '<span class="sub" style="margin:0;">Aún sin uso</span>';
-          } else if (diario > 0){
-            const est = diasDeAlcance(b.id, e.producto_id, kg) || { dias: kg / diario };
-            const dias = est.dias;
-            const ayuda = est.conGuia ? 'Proyectado día a día con la guía del lote (el consumo sube mientras las aves crecen), ajustado a lo que están comiendo' : 'Según el consumo promedio de los días registrados';
-            alcance = dias < 5
-              ? `<span class="badge-alerta" style="margin:0;" title="${ayuda}">⚠ ${fmtNum(dias)} días</span>`
-              : `<span title="${ayuda}">${fmtNum(dias, 0)} días</span>`;
-            if (dias < 5) stockBajo++;
-          }
-          return `<tr>
-            <td>${esc(p ? p.nombre : 'Producto ' + e.producto_id)}</td>
-            <td><b>${esAlimento ? fmtNum(kg / kgSaco) + ' sacos' : fmtNum(kg) + ' ' + esc(unidad)}</b>${esAlimento ? `<div class="sub" style="margin:0;">${fmtNum(kg)} kg</div>`
-              : (p && p.presentacion && p.contenido_presentacion ? `<div class="sub" style="margin:0;">≈ ${fmtNum(kg / num(p.contenido_presentacion))} ${esc(pluralPresentacion(p.presentacion, 2))}</div>` : '')}</td>
-            <td>${e.costo_promedio != null ? fmtDinero(e.costo_promedio) + '/' + esc(unidad) : '—'}</td>
-            <td>${fmtDinero(e.valor_total)}</td>
-            <td>${alcance}</td>
-          </tr>`;
-        }).join('')}
-      </table></div>`;
+      .sort((a, c) => {
+        const ca = ORDEN_CAT.indexOf(a.p ? a.p.categoria : 'otro'), cc = ORDEN_CAT.indexOf(c.p ? c.p.categoria : 'otro');
+        return (ca < 0 ? 9 : ca) - (cc < 0 ? 9 : cc) || String(a.p ? a.p.nombre : '').localeCompare(String(c.p ? c.p.nombre : ''), 'es');
+      });
+    const cab = `<div class="inv-bodega-cab"><div class="seccion-titulo" style="margin:0;">${esc(nombreBodega(b))}</div>
+      ${filas.length > 0 ? `<input type="search" class="inv-buscar" placeholder="🔎 Buscar producto" aria-label="Buscar producto en ${esc(nombreBodega(b))}" oninput="filtrarExistencias(this)">` : ''}</div>`;
+    if (!filas.length) return `<div class="inv-bodega">${cab}<div class="sub">Sin existencias registradas.</div></div>`;
+    let catActual = null;
+    const cuerpo = filas.map(({ e, p }) => {
+      const kg = num(e.cantidad_kg);
+      const esAlimento = p && p.categoria === 'alimento';
+      const unidad = p && p.unidad_medida && !esAlimento ? p.unidad_medida : 'kg';
+      const kgSaco = p && p.kg_por_saco ? num(p.kg_por_saco) : 40;
+      valorTotal += num(e.valor_total);
+      const diario = consumoDiario(b.id, e.producto_id);
+      let alcance = '<span class="sub" style="margin:0;">—</span>';
+      if (kg < 0){
+        alcance = '<span class="badge-alerta" style="margin:0;">Negativo: faltan compras</span>';
+        stockBajo++;
+      } else if (!(diario > 0) && esAlimento && kg > 0){
+        const est = diasDeAlcance(b.id, null, kg);
+        alcance = est
+          ? `<span class="sub" style="margin:0;" title="Este balanceado aún no se consume. Es lo que duraría si las aves de esta bodega empezaran a comerlo hoy, con su consumo actual y cómo sube según la guía.">Sin uso · ≈ ${fmtNum(est.dias, est.dias < 10 ? 1 : 0)} días</span>`
+          : '<span class="sub" style="margin:0;">Aún sin uso</span>';
+      } else if (diario > 0){
+        const est = diasDeAlcance(b.id, e.producto_id, kg) || { dias: kg / diario };
+        const dias = est.dias;
+        const ayuda = est.conGuia ? 'Proyectado día a día con la guía del lote (el consumo sube mientras las aves crecen), ajustado a lo que están comiendo' : 'Según el consumo promedio de los días registrados';
+        alcance = dias < 5 ? `<span class="badge-alerta" style="margin:0;" title="${ayuda}">⚠ ${fmtNum(dias)} días</span>` : `<span title="${ayuda}">${fmtNum(dias, 0)} días</span>`;
+        if (dias < 5) stockBajo++;
+      }
+      const cat = p ? p.categoria : 'otro';
+      let sep = '';
+      if (cat !== catActual){ catActual = cat; sep = `<div class="inv-cat" data-cat="${esc(cat)}">${esc(NOMBRES_CATEGORIA[cat] || 'Otros')}</div>`; }
+      const nombre = p ? p.nombre : 'Producto ' + e.producto_id;
+      const stock = esAlimento ? `${fmtNum(kg / kgSaco)} sacos` : `${fmtNum(kg)} ${esc(unidad)}`;
+      const subStock = esAlimento ? `${fmtNum(kg)} kg` : (p && p.presentacion && p.contenido_presentacion ? `≈ ${fmtNum(kg / num(p.contenido_presentacion))} ${esc(pluralPresentacion(p.presentacion, 2))}` : '');
+      return `${sep}<div class="inv-fila" data-nombre="${esc(String(nombre).toLowerCase())}" data-cat="${esc(cat)}">
+        <div class="inv-prod"><b>${esc(nombre)}</b><small>${e.costo_promedio != null ? fmtDinero(e.costo_promedio) + '/' + esc(unidad) : '—'}</small></div>
+        <div class="inv-stock${kg < 0 ? ' negativo' : ''}"><b>${stock}</b><small>${subStock ? subStock + ' · ' : ''}${fmtDinero(e.valor_total)}</small></div>
+        <div class="inv-alcance">${alcance}</div>
+      </div>`;
+    }).join('');
+    return `<div class="inv-bodega">${cab}
+      <div class="inv-lista">
+        <div class="inv-fila inv-encabezado"><div>Producto <small>· costo prom.</small></div><div>Stock <small>· valor</small></div><div>Alcanza para</div></div>
+        ${cuerpo}
+        <div class="sub inv-sin-resultados" hidden>Ningún producto coincide con la búsqueda.</div>
+      </div></div>`;
   }).join('');
-  cont.innerHTML = bodegas.length ? html : '<div class="sub">Esta granja no tiene bodegas. Créala más abajo, en "Bodegas".</div>';
-  tarjetizarTablas(cont);
+  cont.innerHTML = bodegas.length ? html : '<div class="sub">Esta granja no tiene bodegas. Créala en la pestaña "Bodegas y proveedores".</div>';
+  renderListaProductos();
 
   // Indicadores
   const inicioMes = new Date(); inicioMes.setDate(1); inicioMes.setHours(0,0,0,0);
@@ -4644,6 +4677,24 @@ function renderInventario(){
   renderMovimientos();
   renderBodegas();
   renderProveedores();
+}
+
+// Búsqueda dentro de una bodega (ignora mayúsculas y tildes)
+function filtrarExistencias(input){
+  const sinTildes = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const q = sinTildes(input.value.trim());
+  const lista = input.closest('.inv-bodega').querySelector('.inv-lista');
+  if (!lista) return;
+  let visibles = 0;
+  lista.querySelectorAll('.inv-fila:not(.inv-encabezado)').forEach(f => {
+    const ok = !q || sinTildes(f.dataset.nombre).includes(q);
+    f.hidden = !ok; if (ok) visibles++;
+  });
+  // El título de cada categoría se ve solo si quedó algún producto suyo
+  lista.querySelectorAll('.inv-cat').forEach(cat => {
+    cat.hidden = ![...lista.querySelectorAll(`.inv-fila[data-cat="${cat.dataset.cat}"]`)].some(f => !f.hidden && !f.classList.contains('inv-encabezado'));
+  });
+  lista.querySelector('.inv-sin-resultados').hidden = visibles > 0;
 }
 
 function renderMovimientos(){
@@ -10748,9 +10799,8 @@ function estadoLoteHoy(g){
       const r = m / mg;
       add('Mortalidad', fmtNum(m, 2) + ' %', r <= 1.1 ? 'ok' : r <= 1.3 ? 'atencion' : 'alerta', r > 1.1 ? `mortalidad ${fmtNum(m, 2)} % (${s.mortRef ? 'referencia' : 'guía'} ${fmtNum(mg, 2)} %)` : null);
     } else add('Mortalidad', fmtNum(m, 2) + ' %', null);
-    let i = -1; s.peso.forEach((v, k) => { if (v != null) i = k; });
-    if (i >= 0 && s.pesoGuia[i]){
-      const dif = 100 * (s.peso[i] / s.pesoGuia[i] - 1);
+    if (s.ultPeso && s.ultPeso.guia){
+      const dif = 100 * (s.ultPeso.peso / s.ultPeso.guia - 1);
       add('Peso', `${dif >= 0 ? '+' : ''}${fmtNum(dif, 0)} % guía`, dif >= -5 ? 'ok' : dif >= -10 ? 'atencion' : 'alerta', dif < -5 ? `peso ${fmtNum(-dif, 0)} % bajo la guía` : null);
     }
     let h = -1; s.hd.forEach((v, k) => { if (v != null) h = k; });
@@ -11180,13 +11230,53 @@ function seriesComoVaLote(g){
   let mortGuia = semanas.map(w => gs(w).mortAcumPct != null ? num(gs(w).mortAcumPct) : null), mortRef = false;
   // Si la guía no trae mortalidad, en engorde usamos una referencia general (0,5 % por semana) para poder dar el color
   if (g.tipo === 'engorde' && !mortGuia.some(v => v != null)){ mortGuia = semanas.map(w => REF_MORT_ENGORDE_SEMANA * w); mortRef = true; }
+  // Último pesaje real (no el promedio de la semana) y la guía en ese mismo día
+  let ultPeso = null;
+  dias.forEach(d => { if (d.peso) ultPeso = { dia: d.dia, peso: num(d.peso) }; });
+  if (ultPeso){
+    ultPeso.guia = pesoGuiaEnDia(g, ultPeso.dia);
+    if (ultPeso.guia == null){ const gw = gs(Math.ceil(ultPeso.dia / 7)).pesoEsperadoG; ultPeso.guia = gw != null ? num(gw) : null; }
+  }
+  // Series día a día para la gráfica (más rápida de leer que por semana)
+  const mortGuiaDia = d => {
+    if (mortRef) return REF_MORT_ENGORDE_SEMANA * d / 7;
+    const w = Math.max(1, Math.ceil(d / 7)), f = Math.min(1, (d - 7 * (w - 1)) / 7);
+    const a = w - 1 === 0 ? 0 : (gs(w - 1).mortAcumPct != null ? num(gs(w - 1).mortAcumPct) : null), b = gs(w).mortAcumPct != null ? num(gs(w).mortAcumPct) : null;
+    return a == null || b == null ? (b != null ? b : null) : a + (b - a) * f;
+  };
+  const diario = { dias: [], mort: [], mortGuia: [], peso: [], pesoGuia: [], hd: [], hdGuia: [] };
+  let ac = 0;
+  dias.forEach(d => {
+    ac += d.mort || 0;
+    diario.dias.push(d.dia);
+    diario.mort.push(+(100 * ac / ini).toFixed(2));
+    const mg = mortGuiaDia(d.dia); diario.mortGuia.push(mg != null ? +mg.toFixed(2) : null);
+    diario.peso.push(d.peso ? num(d.peso) : null);
+    const pg = pesoGuiaEnDia(g, d.dia); diario.pesoGuia.push(pg != null ? Math.round(pg) : null);
+    let hd = null;
+    if (g.tipo !== 'engorde' && d.saldoAntes > 0){
+      const huevos = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
+      if (huevos > 0) hd = +(100 * huevos / d.saldoAntes).toFixed(1);
+    }
+    diario.hd.push(hd);
+    const hg = gs(Math.ceil(d.dia / 7)).produccionPct; diario.hdGuia.push(hg != null ? num(hg) : null);
+  });
   return {
-    semanas, mortRef,
+    semanas, mortRef, ultPeso, diario,
     mort: semanas.map(w => +sem[w].mortAcum.toFixed(2)), mortGuia,
     peso: semanas.map(w => sem[w].pesos.length ? Math.round(promedio(sem[w].pesos)) : null), pesoGuia: semanas.map(w => gs(w).pesoEsperadoG != null ? num(gs(w).pesoEsperadoG) : null),
     hd: semanas.map(w => sem[w].hd.length ? +promedio(sem[w].hd).toFixed(1) : null), hdGuia: semanas.map(w => gs(w).produccionPct != null ? num(gs(w).produccionPct) : null),
     mortTotal: acum, ini
   };
+}
+
+// Aves vivas hoy, a la vista en la tarjeta del galpón
+function htmlAvesVivasTarjeta(g){
+  if (!g || !g.numInicial) return '';
+  let vivas = null;
+  try { vivas = saldoAvesHasta(g, hoyISO()).total; } catch (e) {}
+  if (vivas == null) return '';
+  return `<div class="aves-vivas-tarjeta"><span>Aves vivas</span><b>${fmtNum(vivas, 0)}</b><small>de ${fmtNum(g.numInicial, 0)}</small></div>`;
 }
 
 function htmlComoVaLote(g){
@@ -11202,17 +11292,16 @@ function htmlComoVaLote(g){
   const chip = (etq, val, ref, bueno) => `<div class="chip-como-va ${bueno == null ? '' : bueno ? 'bien' : 'mal'}"><span>${etq}</span><b>${val}</b>${ref ? `<small>${ref}</small>` : ''}</div>`;
   const chips = [
     chip('Mortalidad acumulada', fmtNum(mortPct, 2) + ' %', mortG != null ? `${s.mortRef ? 'referencia' : 'guía'} ${fmtNum(mortG, 2)} %` : `sin guía · ${fmtNum(s.mortTotal, 0)} aves`, mortG != null ? mortPct <= mortG * 1.1 : null),
-    iPeso >= 0 ? chip('Último peso', fmtNum(s.peso[iPeso], 0) + ' g', s.pesoGuia[iPeso] != null ? `guía ${fmtNum(s.pesoGuia[iPeso], 0)} g (${s.peso[iPeso] >= s.pesoGuia[iPeso] ? '+' : ''}${fmtNum(100 * (s.peso[iPeso] / s.pesoGuia[iPeso] - 1), 0)} %)` : `semana ${s.semanas[iPeso]}`, s.pesoGuia[iPeso] != null ? s.peso[iPeso] >= s.pesoGuia[iPeso] * 0.95 : null) : '',
+    s.ultPeso ? chip('Último peso', fmtNum(s.ultPeso.peso, 0) + ' g', s.ultPeso.guia != null ? `día ${s.ultPeso.dia} · guía ${fmtNum(s.ultPeso.guia, 0)} g (${s.ultPeso.peso >= s.ultPeso.guia ? '+' : ''}${fmtNum(100 * (s.ultPeso.peso / s.ultPeso.guia - 1), 0)} %)` : `día ${s.ultPeso.dia}`, s.ultPeso.guia != null ? s.ultPeso.peso >= s.ultPeso.guia * 0.95 : null) : '',
     iHd >= 0 ? chip('Postura', fmtNum(s.hd[iHd], 1) + ' %', s.hdGuia[iHd] != null ? `guía ${fmtNum(s.hdGuia[iHd], 1)} %` : `semana ${s.semanas[iHd]}`, s.hdGuia[iHd] != null ? s.hd[iHd] >= s.hdGuia[iHd] - 3 : null) : '',
-    evIep ? chip('Eficiencia (IEP)', fmtNum(evIep.iep, 0), evIep.ref != null ? `${previosOGuia(evIep)} ${fmtNum(evIep.ref, 0)} al día ${evIep.dia}` : `día ${evIep.dia}`, evIep.bueno) : '',
-    chip('Aves vivas', fmtNum(s.ini - s.mortTotal, 0), `de ${fmtNum(s.ini, 0)}`, null)
+    evIep ? chip('Eficiencia (IEP)', fmtNum(evIep.iep, 0), evIep.ref != null ? `${previosOGuia(evIep)} ${fmtNum(evIep.ref, 0)} al día ${evIep.dia}` : `día ${evIep.dia}`, evIep.bueno) : ''
   ].join('');
   const modos = [['mort', 'Mortalidad']];
   if (s.peso.some(v => v != null)) modos.unshift(['peso', 'Peso']);
   if (s.hd.some(v => v != null)) modos.unshift(['hd', 'Postura']);
   if (!_comoVa.modo || !modos.some(m => m[0] === _comoVa.modo)) _comoVa.modo = modos[0][0];
   const claseMort = mortG == null ? '' : mortPct <= mortG * 1.1 ? 'bien' : 'mal';
-  const resumen = `<span class="mort-resumen ${claseMort}">Mortalidad ${fmtNum(mortPct, 1)} %</span>${iPeso >= 0 ? ` · Peso ${fmtNum(s.peso[iPeso], 0)} g` : ''}${iHd >= 0 ? ` · Postura ${fmtNum(s.hd[iHd], 0)} %` : ''}`;
+  const resumen = `<span class="mort-resumen ${claseMort}">Mortalidad ${fmtNum(mortPct, 1)} %</span>${s.ultPeso ? ` · Peso ${fmtNum(s.ultPeso.peso, 0)} g` : ''}${iHd >= 0 ? ` · Postura ${fmtNum(s.hd[iHd], 0)} %` : ''}`;
   const idJs = JSON.stringify(id);
   return `<details class="rol-nota plegable como-va" id="comoVa_${id}" style="text-align:left;" ${_comoVa.abiertos[id] ? 'open' : ''}
       onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" ontoggle="_comoVa.abiertos[${idJs}] = this.open; if (this.open) dibujarComoVaLote(${idJs});">
@@ -11248,12 +11337,11 @@ function htmlMortCabecera(g){
 function htmlKpiPesoGuia(g){
   const s = seriesComoVaLote(g);
   if (!s) return '';
-  let i = -1; s.peso.forEach((v, k) => { if (v != null) i = k; });
-  if (i < 0) return '';
-  const p = s.peso[i], gu = s.pesoGuia[i];
+  if (!s.ultPeso) return '';
+  const p = s.ultPeso.peso, gu = s.ultPeso.guia;
   const dif = gu ? 100 * (p / gu - 1) : null;
   const color = dif == null ? '' : dif >= -5 ? 'color:var(--verde);' : 'color:var(--amarillo);';
-  return `<div class="kpi"><div class="label">Último peso</div><div class="valor" style="${color}">${fmtNum(p, 0)} g</div><div class="delta" style="color:var(--texto-secundario);">${gu ? `guía ${fmtNum(gu, 0)} g (${dif >= 0 ? '+' : ''}${fmtNum(dif, 0)} %) · ` : ''}semana ${s.semanas[i]}</div></div>`;
+  return `<div class="kpi"><div class="label">Último peso</div><div class="valor" style="${color}">${fmtNum(p, 0)} g</div><div class="delta" style="color:var(--texto-secundario);">${gu ? `guía ${fmtNum(gu, 0)} g (${dif >= 0 ? '+' : ''}${fmtNum(dif, 0)} %) · ` : ''}pesaje del día ${s.ultPeso.dia}</div></div>`;
 }
 
 // KPI de mortalidad acumulada (% sobre las aves iniciales) para el tablero del lote, comparada con la guía a la misma semana
@@ -11280,18 +11368,21 @@ function dibujarComoVaLote(id){
   const s = seriesComoVaLote(g);
   if (!s) return;
   const previo = Chart.getChart(canvas); if (previo) previo.destroy();
-  const conf = { peso: ['Peso de tus aves (g)', s.peso, s.pesoGuia, 'g'], mort: ['Mortalidad acumulada (%)', s.mort, s.mortGuia, '%'], hd: ['Postura (%)', s.hd, s.hdGuia, '%'] }[_comoVa.modo] || null;
+  // Día a día: la mortalidad y la postura cada día; el peso en los días de pesaje, unidos por la línea
+  const dd = s.diario;
+  const conf = { peso: ['Peso de tus aves (g) · por día', dd.peso, dd.pesoGuia, 'g'], mort: ['Mortalidad acumulada (%) · por día', dd.mort, dd.mortGuia, '%'], hd: ['Postura (%) · por día', dd.hd, dd.hdGuia, '%'] }[_comoVa.modo] || null;
   if (!conf) return;
   const [titulo, real, guia, u] = conf;
-  const datasets = [{ label: 'Tu lote', data: real, borderColor: '#1766C2', backgroundColor: '#1766C2', borderWidth: 2.5, pointRadius: 3, tension: 0.25, spanGaps: true }];
+  const puntos = real.map(v => v == null ? 0 : (_comoVa.modo === 'peso' ? 3.5 : (dd.dias.length > 40 ? 0 : 2)));
+  const datasets = [{ label: 'Tu lote', data: real, borderColor: '#1766C2', backgroundColor: '#1766C2', borderWidth: 2.5, pointRadius: puntos, tension: 0.25, spanGaps: true }];
   if (guia.some(v => v != null)) datasets.push({ label: (_comoVa.modo === 'mort' && s.mortRef) ? 'Referencia' : 'Guía', data: guia, borderColor: '#9E9E9E', backgroundColor: '#9E9E9E', borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0, tension: 0.25, spanGaps: true });
   new Chart(canvas, {
     type: 'line',
-    data: { labels: s.semanas.map(w => 'S' + w), datasets },
+    data: { labels: dd.dias.map(d => 'Día ' + d), datasets },
     options: { responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
       plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } }, title: { display: true, text: titulo, font: { size: 12 } },
         tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmtNum(c.parsed.y, u === '%' ? 2 : 0)} ${u}` } } },
-      scales: { x: { grid: { display: false }, ticks: { font: { size: 10 } } }, y: { grid: { color: '#EEF1F5' }, ticks: { font: { size: 10 } } } } }
+      scales: { x: { grid: { display: false }, ticks: { font: { size: 10 }, maxTicksLimit: 8, maxRotation: 0, callback: function(v){ return String(this.getLabelForValue(v)).replace('Día ', 'D'); } } }, y: { grid: { color: '#EEF1F5' }, ticks: { font: { size: 10 } } } } }
   });
 }
 
