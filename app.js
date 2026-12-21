@@ -6157,22 +6157,9 @@ function renderizarMedicinasTactiles() {
   const encabezado = document.getElementById('encabezadoListaMedicacion');
   if (!contenedor) return;
   
-  if (medicinasTactilesTemp.length === 0) {
-    contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay medicinas agregadas aún</div>';
-    if (encabezado) encabezado.style.display = 'none';
-    return;
-  }
-  if (encabezado) encabezado.style.display = 'flex'; 
-
-  contenedor.innerHTML = medicinasTactilesTemp.map((m, index) => `
-    <div class="item-lista-tactil">
-      <div class="nombre">${esc(m.nombre)}</div>
-      <div style="display:flex; align-items:center;">
-        <div class="cantidad">${fmtNum(m.cantidad, 2)} ${esc((productoPorId(m.producto_id) || {}).unidad_medida || '')}</div>
-        <button type="button" class="btn-eliminar" onclick="eliminarMedicinaTactil(${index})" title="Eliminar">✕</button>
-      </div>
-    </div>
-  `).join('');
+  if (encabezado) encabezado.style.display = 'none';
+  contenedor.innerHTML = medicinasTactilesTemp.map((m, index) => htmlLineaConfirmada(
+    m.nombre, fmtNum(m.cantidad, 2), (productoPorId(m.producto_id) || {}).unidad_medida || '', `eliminarMedicinaTactil(${index})`)).join('');
 }
 
 // ============================================================
@@ -6260,22 +6247,58 @@ function renderizarConsumoTactil() {
   const encabezado = document.getElementById('encabezadoListaConsumo');
   if (!contenedor) return;
   
-  if (consumosTactilesTemp.length === 0) {
-    contenedor.innerHTML = '<div class="empty-med" style="text-align:center; color:#999; font-size:13px; margin-top:15px;">No hay consumos agregados aún</div>';
-    if (encabezado) encabezado.style.display = 'none';
-    return;
-  }
-  if (encabezado) encabezado.style.display = 'flex'; 
+  if (encabezado) encabezado.style.display = 'none';
+  contenedor.innerHTML = consumosTactilesTemp.map((c, index) => {
+    const enSacos = c.sacos != null && c.kg_por_saco;   // sacos de tamaños mezclados se muestran en kg
+    return htmlLineaConfirmada(c.nombre,
+      enSacos ? fmtNum(c.sacos, 2) : fmtNum(c.cantidad, 2),
+      enSacos ? `Saco ${fmtNum(c.kg_por_saco)} kg` : 'kg',
+      `eliminarConsumoTactil(${index})`);
+  }).join('');
+}
 
-  contenedor.innerHTML = consumosTactilesTemp.map((c, index) => `
-    <div class="item-lista-tactil">
-      <div class="nombre">${esc(c.nombre)}</div>
-      <div style="display:flex; align-items:center;">
-        <div class="cantidad">${textoCantidadConsumo(c)}</div>
-        <button type="button" class="btn-eliminar" onclick="eliminarConsumoTactil(${index})" title="Eliminar">✕</button>
-      </div>
-    </div>
-  `).join('');
+// Una línea ya confirmada: se ve como la línea de ingreso, ya llena, con ✕ para quitarla
+function htmlLineaConfirmada(nombre, cantidad, unidad, alQuitar){
+  return `<div class="linea-confirmada">
+    <div class="lc-prod">${esc(nombre)}</div>
+    <div class="lc-cant">${esc(cantidad)}</div>
+    <div class="lc-unid">${esc(unidad)}</div>
+    <button type="button" class="lc-quitar btn-eliminar" onclick="${alQuitar}" title="Quitar esta línea" aria-label="Quitar esta línea">✕</button>
+  </div>`;
+}
+
+// ¿Qué hay escrito en la línea de ingreso que todavía no se confirmó con ✓?
+//   'vacia'      → nada que hacer
+//   'completa'   → producto y cantidad: Guardar la incluye sola
+//   'incompleta' → falta el producto o la cantidad: se avisa en vez de perderla
+function estadoLineaPendiente(tipo){
+  const ids = tipo === 'consumo' ? ['zonaIngresoConsumo', 'tactilConsumoSelect', 'tactilConsumoCant'] : ['zonaIngresoMedicacion', 'tactilMedSelect', 'tactilMedCant'];
+  const zona = document.getElementById(ids[0]), sel = document.getElementById(ids[1]), cant = document.getElementById(ids[2]);
+  if (!zona || !sel || !cant || zona.style.display === 'none') return { estado: 'vacia' };
+  const hayProd = !!sel.value, n = parseFloat(cant.value) || 0;
+  if (!hayProd && n <= 0) return { estado: 'vacia' };
+  if (hayProd && n > 0) return { estado: 'completa' };
+  const que = tipo === 'consumo' ? 'balanceado' : 'medicamento';
+  const nombre = hayProd ? (sel.options[sel.selectedIndex] || {}).text : '';
+  return { estado: 'incompleta', mensaje: hayProd
+    ? `Falta la ${tipo === 'consumo' ? 'cantidad' : 'dosis'} de ${nombre}. Escríbela, o deja el ${que} en blanco.`
+    : `Escribiste una ${tipo === 'consumo' ? 'cantidad' : 'dosis'} pero no elegiste el ${que}.` };
+}
+
+// Pasa a la lista las líneas llenas que no se confirmaron con ✓.
+// Devuelve false (y lleva a la pestaña) si alguna está a medias y hay que avisar.
+function recogerLineasPendientes(avisar){
+  for (const tipo of ['consumo', 'medicacion']){
+    const e = estadoLineaPendiente(tipo);
+    if (e.estado === 'completa'){
+      if (tipo === 'consumo') agregarConsumoTactil(); else agregarMedicinaTactil();
+    } else if (e.estado === 'incompleta' && avisar){
+      if (typeof cambiarTareaTactil === 'function') cambiarTareaTactil(tipo);
+      mostrarToast(e.mensaje, 'advertencia', 5000);
+      return false;
+    }
+  }
+  return true;
 }
 
 // ============================================================
@@ -6313,6 +6336,8 @@ async function guardarTactil(opciones) {
   const fecha = fechaTactilActual;            // se fija aquí: si cambia la fecha mientras guarda, no se confunde
   const esHoy = fecha === hoyISO();
   const avisoError = (t, tipo) => { if (!auto) mostrarToast(t, tipo || 'advertencia'); };
+  // Si dejó una línea de consumo o medicación llena sin tocar ✓, igual se guarda
+  if (!(opciones && opciones.periodico) && !recogerLineasPendientes(!auto)) return false;
 
   const sexoLote = sexoDeLote(g);
   const mortH = sexoLote !== 'machos' ? (parseInt(document.getElementById('tactilMortH')?.value) || 0) : 0;
@@ -11039,17 +11064,21 @@ function hayCambiosTactil(){
 }
 
 // Guarda solo, sin preguntar, si es el día de hoy y hay cambios (no bloquea: se lee el formulario al instante)
-function autoguardarTactil(){
+function autoguardarTactil(opciones){
   if (rolActual !== 'galponero' || !loteActual || _guardandoTactil) return;
-  if (fechaTactilActual !== hoyISO() || !vistaTactilVisible() || !hayCambiosTactil()) return;
-  guardarTactil({ auto: true }).then(ok => { if (ok) actualizarEstadoGuardadoTactil(); });
+  if (fechaTactilActual !== hoyISO() || !vistaTactilVisible()) return;
+  // Al salir (cambiar de día, de lote o cerrar la app) la línea llena se incluye; el autoguardado
+  // de cada minuto no la toca porque puede estar a medio escribir
+  if (!(opciones && opciones.periodico)) recogerLineasPendientes(false);
+  if (!hayCambiosTactil()) return;
+  guardarTactil({ auto: true, periodico: !!(opciones && opciones.periodico) }).then(ok => { if (ok) actualizarEstadoGuardadoTactil(); });
 }
 
 // El guardado automático corre cada minuto solo mientras el galponero usa la app (no en pruebas automáticas)
 var _timerAutoguardado = null;
 function iniciarAutoguardadoTactil(){
   if (_timerAutoguardado || /jsdom/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')) return;
-  _timerAutoguardado = setInterval(() => { if (hayCambiosTactil()) autoguardarTactil(); else actualizarEstadoGuardadoTactil(); }, 60000);
+  _timerAutoguardado = setInterval(() => { if (hayCambiosTactil()) autoguardarTactil({ periodico: true }); else actualizarEstadoGuardadoTactil(); }, 60000);
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autoguardarTactil(); });
 window.addEventListener('pagehide', () => autoguardarTactil());

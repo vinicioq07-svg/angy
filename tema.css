@@ -1163,3 +1163,24 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 #tareaOtros .peso-muestra-ingreso{ flex: 0 0 auto; width: auto; display: flex; gap: 8px; align-items: center; }
 #tareaOtros .peso-muestra-ingreso .input-grande-tactil{ flex: 0 0 110px; width: 110px; }
 #tareaOtros .peso-muestra-ingreso .btn-mas-tactil{ width: 48px; height: 48px; min-height: 48px; }
+
+/* ===== Consumo y medicación: líneas confirmadas arriba, línea de ingreso abajo, botón ✓ ===== */
+.btn-visto::before{ background: none !important; width: 11px !important; height: 21px !important; border: solid #fff; border-width: 0 4px 4px 0; border-radius: 1px; transform: translateY(-3px) rotate(45deg); }
+.btn-visto{ background: var(--verde, #43A047) !important; box-shadow: 0 2px 6px rgba(67,160,71,.3) !important; }
+.lineas-confirmadas{ display: flex; flex-direction: column; gap: 8px; }
+.lineas-confirmadas:not(:empty){ margin-bottom: 12px; }
+.linea-confirmada{ display: grid; grid-template-columns: minmax(0,1fr) 84px 104px 54px; gap: 8px; align-items: center; }
+.linea-confirmada > div{ height: 48px; display: flex; align-items: center; border-radius: 12px; background: #EEF5EF; border: 1.5px solid #CFE6D5; padding: 0 12px; font-weight: 600; color: var(--texto-principal, #14233A); font-size: 15px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.linea-confirmada .lc-prod{ display: block; line-height: 45px; }
+.linea-confirmada .lc-cant{ justify-content: center; font-size: 18px; }
+.linea-confirmada .lc-unid{ justify-content: center; font-size: 14px; }
+.linea-confirmada .lc-quitar{ width: 54px; height: 48px; border-radius: 12px; border: 1.5px solid #E7C9C9; background: #fff; color: #C0392B; font-size: 18px; display: flex; align-items: center; justify-content: center; cursor: pointer; margin: 0; }
+@media (max-width: 480px){
+  /* En el celular: el nombre completo arriba; cantidad y unidad debajo; ✕ a la derecha */
+  .linea-confirmada{ grid-template-columns: minmax(0,1fr) minmax(0,1fr) 48px; grid-template-areas: "p p q" "c u q"; gap: 6px; background: #EEF5EF; border: 1.5px solid #CFE6D5; border-radius: 14px; padding: 8px; }
+  .linea-confirmada > div{ background: #fff; border-color: #DCEBE0; height: 40px; }
+  .linea-confirmada .lc-prod{ grid-area: p; line-height: 37px; white-space: normal; height: auto; min-height: 40px; background: transparent; border: none; padding: 0 4px; line-height: 1.3; display: flex; align-items: center; }
+  .linea-confirmada .lc-cant{ grid-area: c; }
+  .linea-confirmada .lc-unid{ grid-area: u; }
+  .linea-confirmada .lc-quitar{ grid-area: q; width: 48px; height: 100%; min-height: 86px; }
+}

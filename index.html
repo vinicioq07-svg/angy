@@ -887,7 +887,11 @@
 <!-- ================= PESTAÑA: CONSUMO ================= -->
 <div id="tareaConsumo" class="grid-tactil-nuevo" style="display:none;">
   
-  <!-- ZONA DE INGRESO (SOLO ESTO SE OCULTA) -->
+  <!-- Líneas ya confirmadas (quedan visibles aunque el día esté cerrado) -->
+  <div id="encabezadoListaConsumo" style="display:none;"></div>
+  <div id="listaConsumosTactil" class="lineas-confirmadas"></div>
+
+  <!-- LÍNEA DE INGRESO (se oculta si el día está cerrado). Si queda llena, Guardar la incluye sola -->
   <div id="zonaIngresoConsumo">
     <!-- Producto, cantidad, unidad y + en una sola línea (en el celular el producto va arriba) -->
     <div class="fila-ingreso">
@@ -899,18 +903,10 @@
         </select>
       <input type="number" id="tactilConsumoCant" value="0" inputmode="decimal" class="input-grande-tactil fi-cant" onclick="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarConsumoTactil();}">
       <select id="tactilConsumoUnidad" class="input-grande-tactil fi-unid" aria-label="Unidad"></select>
-      <button type="button" class="btn-mas-tactil fi-mas" aria-label="Añadir a la lista" title="Añadir a la lista" onclick="agregarConsumoTactil()">+</button>
+      <button type="button" class="btn-mas-tactil btn-visto fi-mas" aria-label="Confirmar y añadir otro" title="Confirmar y añadir otro" onclick="agregarConsumoTactil()">✓</button>
     </div>
     <div id="tactilStockInfo" style="font-size: 12px; color: var(--texto-secundario); padding: 6px 4px 0;"></div>
   </div>
-
-  <!-- ENCABEZADO Y LISTA (ESTO SE QUEDA SIEMPRE VISIBLE) -->
-  <div id="encabezadoListaConsumo" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
-    <span>Balanceado</span>
-    <span style="padding-right: 40px;">Cantidad</span>
-  </div>
-
-  <div id="listaConsumosTactil"></div>
 
 </div>
 
@@ -982,7 +978,11 @@
 <!-- ================= PESTAÑA: MEDICACIÓN ================= -->
 <div id="tareaMedicacion" class="grid-tactil-nuevo" style="display:none;">
   
-  <!-- ZONA DE INGRESO (SOLO ESTO SE OCULTA) -->
+  <!-- Líneas ya confirmadas -->
+  <div id="encabezadoListaMedicacion" style="display:none;"></div>
+  <div id="listaMedicinasTactil" class="lineas-confirmadas"></div>
+
+  <!-- LÍNEA DE INGRESO. Si queda llena, Guardar la incluye sola -->
   <div id="zonaIngresoMedicacion">
     <div class="fila-ingreso">
       <label class="fi-et fi-prod-et" for="tactilMedSelect">MEDICAMENTO</label>
@@ -993,17 +993,9 @@
         </select>
       <input type="number" id="tactilMedCant" value="0" inputmode="decimal" class="input-grande-tactil fi-cant" onclick="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarMedicinaTactil();}">
       <div id="tactilMedUnidad" class="fi-unid fi-unid-fija">—</div>
-      <button type="button" class="btn-mas-tactil fi-mas" aria-label="Añadir a la lista" title="Añadir a la lista" onclick="agregarMedicinaTactil()">+</button>
+      <button type="button" class="btn-mas-tactil btn-visto fi-mas" aria-label="Confirmar y añadir otro" title="Confirmar y añadir otro" onclick="agregarMedicinaTactil()">✓</button>
     </div>
   </div>
-
-  <!-- ENCABEZADO Y LISTA (ESTO SE QUEDA SIEMPRE VISIBLE) -->
-  <div id="encabezadoListaMedicacion" style="display: none; justify-content: space-between; padding: 0 10px 5px 10px; font-size: 11px; font-weight: bold; color: var(--texto-secundario); text-transform: uppercase; border-bottom: 1px solid #eee; margin-top: 15px; margin-bottom: 10px;">
-    <span>Medicamento</span>
-    <span style="padding-right: 40px;">Dosis</span>
-  </div>
-
-  <div id="listaMedicinasTactil"></div>
 
 </div>
 
