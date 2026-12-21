@@ -1134,3 +1134,32 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .prod-info small{ display: block; font-size: 12px; color: var(--texto-secundario); margin: 2px 0 4px; }
 .prod-acciones{ display: flex; gap: 6px; flex-shrink: 0; }
 .prod-acciones .btn-chico{ padding: 6px 10px; min-height: auto; font-size: 12.5px; }
+
+/* ===== Galponero: producto, cantidad, unidad y "+" en una sola línea ===== */
+.fila-ingreso{ display: grid; grid-template-columns: minmax(0, 1fr) 84px 104px 54px; grid-template-areas: "pe ce ue ." "p c u m"; column-gap: 8px; row-gap: 5px; align-items: end; }
+.fila-ingreso .fi-et{ font-size: 11px; font-weight: 700; letter-spacing: .03em; color: var(--texto-secundario); padding-left: 2px; }
+.fi-prod-et{ grid-area: pe; } .fi-cant-et{ grid-area: ce; text-align: center; } .fi-unid-et{ grid-area: ue; text-align: center; }
+.fila-ingreso .fi-prod{ grid-area: p; width: 100%; min-width: 0; height: 55px; text-align: left; padding: 10px; font-size: 16px; }
+.fila-ingreso .fi-cant{ grid-area: c; width: 100%; height: 55px; min-width: 0; text-align: center; }
+.fila-ingreso .fi-unid{ grid-area: u; width: 100%; height: 55px; min-width: 0; padding: 6px 4px; font-size: 14px; text-align: center; text-align-last: center; }
+.fi-unid-fija{ display: flex; align-items: center; justify-content: center; border: 1.5px solid var(--borde); border-radius: 12px; background: #F4F6F9; color: var(--texto); font-weight: 700; font-size: 15px; }
+.fila-ingreso .fi-mas{ grid-area: m; }
+.btn-mas-tactil{ width: 54px; height: 55px; min-height: 55px; padding: 0; border: none; border-radius: 12px; background: var(--azul-principal); color: #fff; font-size: 30px; font-weight: 700; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 6px rgba(23,102,194,.3); flex-shrink: 0; }
+.btn-mas-tactil:active{ transform: scale(.96); }
+/* En el celular angosto el producto va arriba a lo ancho; cantidad, unidad y + debajo, en línea */
+@media (max-width: 480px){
+  .fila-ingreso{ grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 54px; grid-template-areas: "pe pe pe" "p p p" "ce ue ." "c u m"; }
+  .fi-cant-et, .fi-unid-et{ text-align: left; }
+  .fila-ingreso .fi-unid{ font-size: 15px; }
+}
+/* Pesaje por muestra: el peso y el + en la misma línea */
+.peso-muestra-ingreso{ display: flex; gap: 8px; align-items: center; width: 100%; }
+.peso-muestra-ingreso input{ flex: 1; min-width: 0; }
+.fila-ingreso .fi-et{ display: block; line-height: 1.2; }
+.btn-mas-tactil{ font-size: 0 !important; }
+.btn-mas-tactil::before{ content: ""; width: 22px; height: 22px; background:
+  linear-gradient(#fff, #fff) center / 22px 3.5px no-repeat, linear-gradient(#fff, #fff) center / 3.5px 22px no-repeat; border-radius: 2px; }
+/* Pesaje: como la fila del agua (texto a la izquierda, casilla a la derecha) y el + al lado */
+#tareaOtros .peso-muestra-ingreso{ flex: 0 0 auto; width: auto; display: flex; gap: 8px; align-items: center; }
+#tareaOtros .peso-muestra-ingreso .input-grande-tactil{ flex: 0 0 110px; width: 110px; }
+#tareaOtros .peso-muestra-ingreso .btn-mas-tactil{ width: 48px; height: 48px; min-height: 48px; }

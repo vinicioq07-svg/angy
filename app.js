@@ -6003,6 +6003,9 @@ function actualizarFechaTactil() {
   document.querySelectorAll('.btn-add-med').forEach(btn => {
     btn.style.display = yaGuardado ? 'none' : 'block';
   });
+  document.querySelectorAll('.btn-mas-tactil').forEach(btn => {
+    btn.style.display = yaGuardado ? 'none' : '';
+  });
   
   const btnGuardar = document.querySelector('.btn-guardar-tactil');
   if (btnGuardar) {
@@ -6117,6 +6120,14 @@ function renderMuestraTactil(bloqueado) {
 // ============================================================
 //  MEDICACIÓN TÁCTIL
 // ============================================================
+// Unidad de la dosis del medicamento elegido (ml, g, dosis…), al final de la línea
+function actualizarUnidadMedicina(){
+  const sel = document.getElementById('tactilMedSelect'), u = document.getElementById('tactilMedUnidad');
+  if (!sel || !u) return;
+  const p = productosDisponibles.find(x => String(x.id) === sel.value);
+  u.textContent = p && p.unidad_medida ? p.unidad_medida : '—';
+}
+
 function agregarMedicinaTactil() {
   const select = document.getElementById('tactilMedSelect');
   const cantInput = document.getElementById('tactilMedCant');
@@ -6132,6 +6143,7 @@ function agregarMedicinaTactil() {
 
   select.value = '';
   cantInput.value = 0;
+  actualizarUnidadMedicina();
   renderizarMedicinasTactiles();
 }
 
@@ -6186,8 +6198,9 @@ function actualizarUnidadesConsumo() {
   const producto = productosDisponibles.find(p => String(p.id) === select.value);
   const habitual = producto && producto.kg_por_saco ? num(producto.kg_por_saco) : 40;
   const tamanos = [...new Set([habitual, 40, 45])].sort((a, b) => a - b);
-  selUnidad.innerHTML = tamanos.map(t => `<option value="s:${t}" ${t === habitual ? 'selected' : ''}>Sacos de ${fmtNum(t)} kg</option>`).join('')
-    + '<option value="kg">Kilos (kg)</option>';
+  // Textos cortos: la casilla de unidad va al final de la línea y es angosta
+  selUnidad.innerHTML = tamanos.map(t => `<option value="s:${t}" ${t === habitual ? 'selected' : ''}>Saco ${fmtNum(t)} kg</option>`).join('')
+    + '<option value="kg">kg</option>';
 
   // Cuánto hay en la bodega de la que sale el alimento de este galpón
   if (!info) return;

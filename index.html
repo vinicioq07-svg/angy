@@ -472,7 +472,7 @@
     <div class="panel" id="selectorConfig">
       <div class="botones-fila selector-pestanas" style="margin-top:0;">
         <button data-seccion="empresa" onclick="mostrarSeccionConfig('empresa')">Empresa y usuarios</button>
-        <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">Crianza, razas y productos</button>
+        <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">Crianza y razas</button>
         <button data-seccion="bitacora" class="btn-secundario" onclick="mostrarSeccionConfig('bitacora')">Bitácora</button>
         <button data-seccion="respaldo" class="btn-secundario" onclick="mostrarSeccionConfig('respaldo')">💾 Copia de seguridad</button>
         <button data-seccion="empresas" id="btnSeccionEmpresas" class="btn-secundario" style="display:none;" onclick="mostrarSeccionConfig('empresas')">🏢 Empresas</button>
@@ -889,18 +889,19 @@
   
   <!-- ZONA DE INGRESO (SOLO ESTO SE OCULTA) -->
   <div id="zonaIngresoConsumo">
-    <!-- Balanceado y cantidad arriba; la unidad debajo, alineada con ambas casillas -->
-    <div class="fila-tactil fila-consumo">
-      <label class="label-tactil" style="font-size: 11px;">BALANCEADO</label>
-      <label class="label-tactil" style="font-size: 11px; text-align: center;">CANTIDAD</label>
-      <select id="tactilConsumoSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px; min-width: 0;" onchange="actualizarUnidadesConsumo()">
+    <!-- Producto, cantidad, unidad y + en una sola línea (en el celular el producto va arriba) -->
+    <div class="fila-ingreso">
+      <label class="fi-et fi-prod-et" for="tactilConsumoSelect">BALANCEADO</label>
+      <label class="fi-et fi-cant-et" for="tactilConsumoCant">CANTIDAD</label>
+      <label class="fi-et fi-unid-et" for="tactilConsumoUnidad">UNID.</label>
+      <select id="tactilConsumoSelect" class="input-grande-tactil fi-prod" onchange="actualizarUnidadesConsumo()">
           <option value="">Seleccione un alimento...</option>
         </select>
-      <input type="number" id="tactilConsumoCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()" style="height: 55px; width: 100%;">
-      <select id="tactilConsumoUnidad" class="input-grande-tactil" style="grid-column: 1 / -1; width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px;"></select>
+      <input type="number" id="tactilConsumoCant" value="0" inputmode="decimal" class="input-grande-tactil fi-cant" onclick="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarConsumoTactil();}">
+      <select id="tactilConsumoUnidad" class="input-grande-tactil fi-unid" aria-label="Unidad"></select>
+      <button type="button" class="btn-mas-tactil fi-mas" aria-label="Añadir a la lista" title="Añadir a la lista" onclick="agregarConsumoTactil()">+</button>
     </div>
     <div id="tactilStockInfo" style="font-size: 12px; color: var(--texto-secundario); padding: 6px 4px 0;"></div>
-    <button type="button" class="btn-add-consumo" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarConsumoTactil()">+ Añadir a la lista</button>
   </div>
 
   <!-- ENCABEZADO Y LISTA (ESTO SE QUEDA SIEMPRE VISIBLE) -->
@@ -983,19 +984,17 @@
   
   <!-- ZONA DE INGRESO (SOLO ESTO SE OCULTA) -->
   <div id="zonaIngresoMedicacion">
-    <div class="fila-tactil" style="align-items: flex-end; gap: 15px;">
-      <div style="flex: 1; display: flex; flex-direction: column; gap: 5px;">
-        <label class="label-tactil" style="font-size: 11px;">MEDICAMENTO</label>
-        <select id="tactilMedSelect" class="input-grande-tactil" style="width: 100%; text-align: left; padding: 10px; font-size: 16px; height: 55px;">
+    <div class="fila-ingreso">
+      <label class="fi-et fi-prod-et" for="tactilMedSelect">MEDICAMENTO</label>
+      <label class="fi-et fi-cant-et" for="tactilMedCant">DOSIS</label>
+      <label class="fi-et fi-unid-et" for="tactilMedCant">UNID.</label>
+      <select id="tactilMedSelect" class="input-grande-tactil fi-prod" onchange="actualizarUnidadMedicina()">
           <option value="">Seleccione un medicamento...</option>
         </select>
-      </div>
-      <div style="display: flex; flex-direction: column; gap: 5px;">
-        <label class="label-tactil" style="font-size: 11px; text-align: center;">DOSIS</label>
-        <input type="number" id="tactilMedCant" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()" style="height: 55px;">
-      </div>
+      <input type="number" id="tactilMedCant" value="0" inputmode="decimal" class="input-grande-tactil fi-cant" onclick="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarMedicinaTactil();}">
+      <div id="tactilMedUnidad" class="fi-unid fi-unid-fija">—</div>
+      <button type="button" class="btn-mas-tactil fi-mas" aria-label="Añadir a la lista" title="Añadir a la lista" onclick="agregarMedicinaTactil()">+</button>
     </div>
-    <button type="button" class="btn-add-med" style="margin-top:15px; height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarMedicinaTactil()">+ Añadir a la lista</button>
   </div>
 
   <!-- ENCABEZADO Y LISTA (ESTO SE QUEDA SIEMPRE VISIBLE) -->
@@ -1014,11 +1013,13 @@
     <div class="label-tactil">AGUA CONSUMIDA (L)</div>
     <input type="number" id="tactilAgua" value="0" inputmode="decimal" class="input-grande-tactil" onclick="this.select()">
   </div>
-  <div class="fila-tactil">
+  <div class="fila-tactil fila-peso-muestra">
     <div class="label-tactil">PESAJE POR MUESTRA (G)</div>
-    <input type="number" id="tactilPesoMuestra" inputmode="numeric" class="input-grande-tactil" placeholder="g" onclick="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarPesoMuestra();}">
+    <div class="peso-muestra-ingreso">
+      <input type="number" id="tactilPesoMuestra" inputmode="numeric" class="input-grande-tactil" placeholder="g" onclick="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarPesoMuestra();}">
+      <button type="button" class="btn-mas-tactil" aria-label="Añadir peso" title="Añadir peso" onclick="agregarPesoMuestra()">+</button>
+    </div>
   </div>
-  <button type="button" class="btn-add-med" style="height: 50px; font-size:18px; width: 100%; border-radius: 8px; background: var(--azul-principal); color: white; font-weight: bold;" onclick="agregarPesoMuestra()">+ Añadir peso</button>
   <div id="resumenMuestraTactil"></div>
   <div class="fila-tactil">
     <div class="label-tactil">PESO PROMEDIO (G)</div>
