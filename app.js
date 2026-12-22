@@ -1141,7 +1141,9 @@ async function verDetalleLoteCerrado(id){
 async function finalizarLote(){
   if (!loteActual || rolActual !== 'admin') return;
   const g = loteActual;
-  if (!confirm('¿Finalizar este lote? Se guardará su liquidación (costos, ventas y rentabilidad) y ya no se podrá capturar ni editar nada más.')) return;
+  const revisar = await revisionAntesDeFinalizar(g);
+  if (!confirm('¿Finalizar este lote? Se guardará su liquidación (costos, ventas y rentabilidad) y ya no se podrá capturar ni editar nada más.'
+    + (revisar.length ? '\n\nAntes de finalizar, revisa:\n' + revisar.map(t => '• ' + t).join('\n') : ''))) return;
   const { data, error } = await supabaseClient.rpc('finalizar_lote', { p_lote_id: g.id });
   if (error && funcionNoExiste(error)){
     mostrarToast('Para finalizar con liquidación, primero ejecuta en Supabase el archivo sql/08_costos_ventas_liquidacion.sql.', 'advertencia', 7000);
@@ -1160,6 +1162,33 @@ async function finalizarLote(){
   mostrarToast(`Lote finalizado. ${util >= 0 ? 'Utilidad' : 'Pérdida'}: ${fmtDinero(util)}. Quedó en el historial del galpón.`, 'exito', 8000);
   verHistorialGalpon(g.galponId);
 }
+// Lo que conviene revisar antes de cerrar un lote: la liquidación vale lo que valen los datos registrados
+async function revisionAntesDeFinalizar(g){
+  const items = [];
+  try {
+    await cargarRegistrosDelLote(g.id);
+    const quedan = saldoAvesHasta(g, hoyISO()).total;
+    if (quedan > 0) items.push(`Quedan ${fmtNum(quedan, 0)} aves en el saldo: registra su venta o su mortalidad.`);
+    const [ventas, costos] = await Promise.all([
+      supabaseClient.from('ventas_lote').select('tipo, peso_kg, cantidad').eq('lote_id', g.id),
+      supabaseClient.from('costos_lote').select('categoria').eq('lote_id', g.id)
+    ]);
+    const vAves = (ventas.data || []).filter(v => v.tipo === 'aves' || v.tipo === 'descarte');
+    if (g.tipo === 'engorde' && !ventas.error){
+      if (!vAves.length) items.push('No hay ventas de aves registradas.');
+      else if (vAves.some(v => !(num(v.peso_kg) > 0))) items.push('Hay ventas de aves sin los kg vendidos: sin ese dato la conversión final queda incompleta.');
+    }
+    if (!costos.error){
+      const tiene = new Set((costos.data || []).map(x => x.categoria));
+      const faltan = ['gas', 'cama', 'mano_obra', 'luz', 'transporte'].filter(k => !tiene.has(k)).map(k => CATEGORIAS_COSTO[k].toLowerCase());
+      if (faltan.length) items.push(`Costos sin registrar: ${faltan.join(', ')}. Si los hubo, cárgalos para que la utilidad sea real.`);
+    }
+  } catch (e) { console.warn('Revisión antes de finalizar', e); }
+  items.push('Haz un conteo físico de la bodega (Inventario > Movimientos > Ajuste por conteo) para que el alimento que sobra quede bien para el próximo lote.');
+  items.push('Después de finalizar, descarga una copia de seguridad (Configuración > Copia de seguridad).');
+  return items;
+}
+
 async function reabrirLote(id){
   if (rolActual !== 'admin') return;
   const g = lotes.find(x => x.id === id);
@@ -5278,16 +5307,91 @@ async function trasladarYDesactivarBodega(id){
 }
 
 // ---------- Proveedores ----------
+let _proveedorEnEdicion = null;      // id del proveedor que se está editando en su fila
 function renderProveedores(){
   const cont = document.getElementById('listaProveedores');
   if (!cont) return;
-  cont.innerHTML = proveedoresDB.length ? `<table>
-    <tr><th>Proveedor</th><th>RUC</th><th>Teléfono</th><th>Compras (60 días)</th></tr>
-    ${proveedoresDB.map(p => {
+  // Activos primero, luego los inactivos (en gris); cada grupo en orden alfabético
+  const lista = [...proveedoresDB].sort((a, b) => (a.activo === false) - (b.activo === false) || a.nombre.localeCompare(b.nombre, 'es'));
+  cont.innerHTML = lista.length ? `<table class="tabla-proveedores">
+    <tr><th>Proveedor</th><th>RUC</th><th>Teléfono</th><th>Compras (60 días)</th><th></th></tr>
+    ${lista.map(p => {
+      const idJs = esc(JSON.stringify(p.id));
+      if (String(_proveedorEnEdicion) === String(p.id)) return `<tr class="prov-editando">
+        <td><input type="text" id="provEdNombre" value="${esc(p.nombre)}" maxlength="120" aria-label="Nombre"></td>
+        <td><input type="text" id="provEdRuc" value="${esc(p.ruc || '')}" maxlength="20" aria-label="RUC"></td>
+        <td><input type="text" id="provEdTelefono" value="${esc(p.telefono || '')}" maxlength="30" aria-label="Teléfono"></td>
+        <td></td>
+        <td class="prov-acciones"><button type="button" class="btn-mini" onclick="guardarProveedorEditado(${idJs})">Guardar</button><button type="button" class="btn-mini gris" onclick="editarProveedor(null)">Cancelar</button></td></tr>`;
       const total = movimientosDB.filter(m => m.tipo === 'compra' && String(m.proveedor_id) === String(p.id)).reduce((s, m) => s + num(m.costo_total), 0);
-      return `<tr><td>${esc(p.nombre)}</td><td>${esc(p.ruc || '—')}</td><td>${esc(p.telefono || '—')}</td><td>${fmtDinero(total)}</td></tr>`;
+      const inactivo = p.activo === false;
+      return `<tr class="${inactivo ? 'prov-inactivo' : ''}"><td>${esc(p.nombre)}${inactivo ? ' <span class="prov-etiqueta">Inactivo</span>' : ''}</td><td>${esc(p.ruc || '—')}</td><td>${esc(p.telefono || '—')}</td><td>${fmtDinero(total)}</td>
+        <td class="prov-acciones">
+          <button type="button" class="btn-mini" onclick="editarProveedor(${idJs})" title="Editar nombre, RUC o teléfono">✏️ Editar</button>
+          <button type="button" class="btn-mini gris" onclick="activarProveedor(${idJs}, ${inactivo})" title="${inactivo ? 'Vuelve a aparecer al registrar compras' : 'Deja de aparecer al registrar compras; sus compras anteriores se conservan'}">${inactivo ? 'Activar' : 'Desactivar'}</button>
+          <button type="button" class="btn-mini rojo" onclick="eliminarProveedor(${idJs})" title="Solo si nunca se le registró una compra">🗑️</button>
+        </td></tr>`;
     }).join('')}
   </table>` : '<div class="sub">Todavía no hay proveedores.</div>';
+}
+
+function editarProveedor(id){
+  if (!esStaff()) return;
+  _proveedorEnEdicion = id;
+  renderProveedores();
+  if (id != null) document.getElementById('provEdNombre')?.focus();
+}
+
+async function guardarProveedorEditado(id){
+  if (!esStaff()) return;
+  const p = proveedoresDB.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const nombre = document.getElementById('provEdNombre').value.trim();
+  if (!nombre){ mostrarToast('Escribe el nombre del proveedor.', 'advertencia'); return; }
+  if (proveedoresDB.some(x => String(x.id) !== String(id) && x.nombre.toLowerCase() === nombre.toLowerCase())){ mostrarToast('Ya hay otro proveedor con ese nombre.', 'advertencia'); return; }
+  const cambios = { nombre, ruc: document.getElementById('provEdRuc').value.trim() || null, telefono: document.getElementById('provEdTelefono').value.trim() || null };
+  const { data, error } = await supabaseClient.from('proveedores').update(cambios).eq('id', p.id).select('id');
+  if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error'); return; }
+  if (!data || !data.length){ mostrarToast('No tienes permiso para editar este proveedor.', 'advertencia'); return; }
+  Object.assign(p, cambios);
+  _proveedorEnEdicion = null;
+  renderProveedores();
+  mostrarToast(`Proveedor "${nombre}" actualizado.`, 'exito');
+}
+
+async function activarProveedor(id, activar){
+  if (!esStaff()) return;
+  const p = proveedoresDB.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const { data, error } = await supabaseClient.from('proveedores').update({ activo: !!activar }).eq('id', p.id).select('id');
+  if (error){ mostrarToast('No se pudo cambiar: ' + mensajeError(error), 'error'); return; }
+  if (!data || !data.length){ mostrarToast('No tienes permiso para cambiar este proveedor.', 'advertencia'); return; }
+  p.activo = !!activar;
+  renderProveedores();
+  mostrarToast(activar ? `"${p.nombre}" activo otra vez.` : `"${p.nombre}" desactivado: ya no aparece al registrar compras. Sus compras anteriores se conservan.`, 'exito', 5000);
+}
+
+// Eliminar solo si nunca se le registró una compra (si no, se desactiva para no perder el historial)
+async function eliminarProveedor(id){
+  if (!esStaff()) return;
+  const p = proveedoresDB.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const usado = await supabaseClient.from('movimientos_inventario').select('id').eq('proveedor_id', p.id).limit(1);
+  if (!usado.error && usado.data && usado.data.length){
+    mostrarToast(`"${p.nombre}" ya tiene compras registradas: no se puede eliminar. Puedes desactivarlo.`, 'advertencia', 7000);
+    return;
+  }
+  if (!confirm(`¿Eliminar el proveedor "${p.nombre}"? Esta acción no se puede deshacer.`)) return;
+  const { data, error } = await supabaseClient.from('proveedores').delete().eq('id', p.id).select('id');
+  if (error){
+    const enUso = error.code === '23503' || /foreign key|violates/i.test(error.message || '');
+    mostrarToast(enUso ? `"${p.nombre}" ya tiene compras registradas: no se puede eliminar. Puedes desactivarlo.` : 'No se pudo eliminar: ' + mensajeError(error), enUso ? 'advertencia' : 'error', 7000);
+    return;
+  }
+  if (!data || !data.length){ mostrarToast('No tienes permiso para eliminar este proveedor.', 'advertencia'); return; }
+  proveedoresDB = proveedoresDB.filter(x => String(x.id) !== String(p.id));
+  renderProveedores();
+  mostrarToast(`Proveedor "${p.nombre}" eliminado.`, 'exito');
 }
 
 async function crearProveedor(){
@@ -5611,7 +5715,7 @@ async function mostrarDetalleGalpon(id){
           const key = f.getFullYear() + '-' + String(f.getMonth()+1).padStart(2,'0') + '-' + String(f.getDate()).padStart(2,'0');
           let e = entradas[key] || null;
           // Colas: su peso y uniformidad no entran en las gráficas de la crianza (son las aves más chicas)
-          if (e && !diaDeCrianza(g, key)) e = { ...e, peso: null, uniformidad: null };
+          if (e && !diaDeCrianza(g, key)) e = { ...e, peso: null, uniformidad: null, _colas: true };
           dias.push(e);
         }
       }
@@ -5623,6 +5727,7 @@ async function mostrarDetalleGalpon(id){
     let saldo = saldoInicial;
     const mortSerie = [], gramosAveSerie = [], posturaSerie = [], pesoSerie = [], tempMaxSerie = [], humedadSerie = [], aguaSerie = [], uniformidadSerie = [], incubableSerie = [];
     let ultimaRelacion = null;
+    const relacionDias = [];   // días normales (sin venta ni colas) con agua y alimento: agua:alimento de los últimos 3
     // Hembras vivas (las que ponen): en reproductoras se descuenta solo la mortalidad de hembras
     let hembras = g.tipo === 'reproductora' ? (g.numInicialH || 0) : saldoInicial;
     dias.forEach(d => {
@@ -5639,7 +5744,8 @@ async function mostrarDetalleGalpon(id){
       // Agua en ml por ave al día (se calcula con el saldo de aves ANTES de restar la mortalidad del día)
       aguaSerie.push(d.agua != null && saldo > 0 ? Math.round((d.agua * 1000) / saldo) : null);
       uniformidadSerie.push(d.uniformidad != null ? d.uniformidad : null);
-      if (d.agua != null && d.cons > 0) ultimaRelacion = Math.round((d.agua / d.cons) * 100) / 100;
+      // El día de una venta (o de colas) el alimento se corta y la relación sale disparada: no cuenta
+      if (d.agua > 0 && d.cons > 0 && !(d.salida > 0) && !d._colas) relacionDias.push(d);
       saldo -= (d.mort || 0) + (d.salida||0);
       mortSerie.push(d.mort || 0);
       gramosAveSerie.push(saldo > 0 ? Math.round((d.cons*1000)/saldo) : 0);
@@ -5647,11 +5753,19 @@ async function mostrarDetalleGalpon(id){
       tempMaxSerie.push(d.tempMax != null ? d.tempMax : null);
       humedadSerie.push(d.humedad != null ? d.humedad : null);
     });
+    // Agua:alimento con la suma de los 3 últimos días normales (un solo día puede engañar)
+    const ult3 = relacionDias.slice(-3);
+    if (ult3.length){
+      const kgA = ult3.reduce((t, d) => t + num(d.cons), 0), lA = ult3.reduce((t, d) => t + num(d.agua), 0);
+      if (kgA > 0) ultimaRelacion = lA / kgA;
+    }
+    const colorRelacion = ultimaRelacion == null ? '' : (ultimaRelacion >= 1.6 && ultimaRelacion <= 2.2 ? ' style="color:var(--verde);"' : ' style="color:var(--amarillo);"');
     kpis.innerHTML = `
       <div class="kpi"><div class="label">Saldo de aves</div><div class="valor">${saldo.toLocaleString('es')}</div></div>
       ${htmlKpiMortalidadAcum(g)}
       ${htmlKpiPesoGuia(g)}
-      <div class="kpi"><div class="label">Agua : alimento (último día)</div><div class="valor">${ultimaRelacion != null ? ultimaRelacion : '—'}</div><div class="delta" style="color:var(--texto-secundario);">Normal: 1,6 a 2,2</div></div>`;
+      <div class="kpi"><div class="label">Agua : alimento (últimos 3 días)</div><div class="valor"${colorRelacion}>${ultimaRelacion != null ? fmtNum(ultimaRelacion, 2) : '—'}</div><div class="delta" style="color:var(--texto-secundario);">${
+        enColas(g) && !g.finalizado ? 'hasta la venta principal · ' : ''}Normal: 1,6 a 2,2 · sin días de venta</div></div>`;
     let html = `<div class="volver" id="volverVistaSemanal" style="display:none;" onclick="renderVistaSemanalGeneral()">← Volver a vista semanal</div>` +
       panelGrafica('chartD1','Mortalidad','Por semana — haz clic en una barra para ver el detalle diario','#E53935','Mortalidad') +
       panelGrafica('chartD2','Consumo de alimento','Gramos por ave al día, por semana','#F57C00','g/ave/día') +
