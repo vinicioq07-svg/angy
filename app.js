@@ -5750,7 +5750,12 @@ function htmlKpiCostoKg(g, r){
   const costo = num(r && r.costo_total);
   if (!(costo > 0)) return '<div class="kpi" id="kpiCostoKg" style="display:none;"></div>';
   // En colas el costo por kg en pie ya no aplica (quedan pocas aves): el costo por kg vendido sale en la liquidación
-  if (enColas(g)) return `<div class="kpi" id="kpiCostoKg"><div class="label">Costo acumulado</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">el costo por kg vendido sale en la liquidación al finalizar</div></div>`;
+  // En colas: el costo por ave se reparte entre todas las aves que salieron vendidas y las colas que quedan
+  if (enColas(g)){
+    const vendidas = avesVendidasLote(g), quedan = saldoAvesHasta(g, hoyISO()).total, producidas = vendidas + quedan;
+    return `<div id="kpiCostoKg" style="display:contents;"><div class="kpi"><div class="label">Costo acumulado</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">el costo por kg vendido sale en la liquidación al finalizar</div></div>`
+      + `<div class="kpi"><div class="label">Costo total por ave</div><div class="valor">${producidas > 0 ? fmtDinero(costo / producidas) : '—'}</div><div class="delta" style="color:var(--texto-secundario);">${fmtDinero(costo)} ÷ ${fmtNum(producidas, 0)} aves (${fmtNum(vendidas, 0)} vendidas + ${fmtNum(quedan, 0)} colas)</div></div></div>`;
+  }
   const ip = indicadoresProductivos(g) || {};
   const vivas = saldoAvesHasta(g, hoyISO()).total;
   // Costo por ave viva: útil cuando se vende por unidad o a temprana edad (al lado del costo por kg)
@@ -7906,6 +7911,171 @@ function construirPDFLiquidacion(d){
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...GRIS);
     doc.text(T(generado + (preliminar ? ' · Documento preliminar: el lote sigue en curso' : '')), M, H - 8);
     doc.text(`Angy — Gestión Avícola · Página ${i} de ${paginas}`, W - M, H - 8, { align: 'right' });
+  }
+  return doc;
+}
+
+// ============================================================
+//  PDF DEL REGISTRO DIARIO (los mismos datos de la vista tipo papel, día por día)
+// ============================================================
+async function descargarRegistroDiarioPDF(){
+  const g = loteActual;
+  if (!g){ mostrarToast('Primero abre un lote.', 'advertencia'); return; }
+  mostrarToast('Preparando el PDF...', 'info', 2500);
+  try { await asegurarLibreriaPDF(); }
+  catch (e) { mostrarToast('No se pudo preparar el PDF. Revisa tu conexión a internet e inténtalo de nuevo.', 'error', 7000); return; }
+  try {
+    await cargarRegistrosDelLote(g.id);
+    if (empresaDB === null) { try { await cargarEmpresa(); } catch (e) {} }
+    const galpon = galponDeLote(g);
+    const granja = galpon ? granjas.find(x => x.id === galpon.granjaId) : null;
+    const doc = construirPDFRegistroDiario({ g, galpon, granja, empresa: empresaDB || {} });
+    const nombre = ['Registro_diario', granja && granja.nombre, galpon && galpon.nombre, 'Lote ' + g.numero, hoyISO()]
+      .filter(Boolean).join('_').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_');
+    doc.save(nombre + '.pdf');
+    mostrarToast('PDF descargado.', 'exito');
+  } catch (e) {
+    console.error(e);
+    mostrarToast('No se pudo generar el PDF: ' + (e.message || e), 'error', 7000);
+  }
+}
+
+function construirPDFRegistroDiario(d){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 12;
+  const AZUL = [15, 76, 129], AZUL_CLARO = [227, 242, 253], GRIS = [96, 110, 125], MORADO = [91, 59, 151];
+  const T = textoPDF;
+  const { g, galpon, granja, empresa } = d;
+  const postura = g.tipo === 'ponedora' || g.tipo === 'reproductora';
+  const mixto = sexoDeLote(g) === 'mixto';
+  const off = edadIngresoDias(g);
+  const entradas = registrosSimple[g.id] || {};
+  const semanas = calcularSemanasLote(g);
+  const vp = g.ventaPrincipal || null;
+  let y = 10;
+
+  // ---------- Encabezado ----------
+  let xTexto = M;
+  if (empresa.logo){
+    try {
+      const p = doc.getImageProperties(empresa.logo);
+      const k = Math.min(34 / p.width, 18 / p.height);
+      doc.addImage(empresa.logo, p.fileType || 'PNG', M, y, p.width * k, p.height * k);
+      xTexto = M + p.width * k + 4;
+    } catch (e) { console.warn('Logo no válido', e); }
+  }
+  doc.setTextColor(...AZUL); doc.setFont('helvetica', 'bold'); doc.setFontSize(14);
+  doc.text(T(empresa.nombre || 'Angy — Gestión Avícola'), xTexto, y + 6);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GRIS);
+  doc.text(T([empresa.ruc ? 'RUC: ' + empresa.ruc : '', empresa.direccion || ''].filter(Boolean).join(' · ')), xTexto, y + 11);
+  doc.setTextColor(...AZUL); doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+  doc.text('REGISTRO DIARIO DEL LOTE', W - M, y + 6, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...GRIS);
+  doc.text(T(`${granja ? granja.nombre : ''} · ${galpon ? galpon.nombre : ''} · Lote ${g.numero}`), W - M, y + 11, { align: 'right' });
+  doc.text(T(g.finalizado ? 'Lote finalizado' : 'Lote en curso — datos al ' + fechaLarga(hoyISO())), W - M, y + 15, { align: 'right' });
+  y += 20;
+  doc.setDrawColor(...AZUL); doc.setLineWidth(0.6); doc.line(M, y, W - M, y);
+  y += 5;
+
+  // ---------- Resumen del lote ----------
+  const tot = { mort: 0, salida: 0, cons: 0, sacos: 0, agua: 0, huevos: 0 };
+  semanas.forEach(s => { tot.mort += s.mort; tot.salida += s.salida; tot.cons += s.cons; tot.sacos += s.sacos; tot.huevos += s.huevos; });
+  Object.values(entradas).forEach(e => { if (!e.soloVentas) tot.agua += num(e.agua); });
+  const saldo = saldoAvesHasta(g, hoyISO()).total;
+  const avesTexto = (g.numInicialH && g.numInicialM) ? `${fmtNum(g.numInicial, 0)} (${fmtNum(g.numInicialH, 0)} H · ${fmtNum(g.numInicialM, 0)} M)` : fmtNum(g.numInicial, 0);
+  const resumen = [
+    ['Raza', g.raza || '—', 'Ingreso', fechaLarga(g.fechaIngreso), 'Aves iniciales', avesTexto],
+    ['Tipo', nombreTipoLote(g), 'Mortalidad', `${fmtNum(tot.mort, 0)} (${g.numInicial ? fmtNum(100 * tot.mort / g.numInicial, 2) : '—'} %)`, 'Salidas / ventas', fmtNum(tot.salida, 0)],
+    ['Saldo actual', fmtNum(saldo, 0), 'Alimento', `${fmtNum(tot.cons, 0)} kg (${fmtNum(tot.sacos, 1)} sacos)`, 'Agua', tot.agua ? fmtNum(tot.agua, 0) + ' L' : '—']
+  ];
+  if (vp) resumen.push(['Colas', `desde la venta principal del ${fechaCorta(vp)}`, '', '', '', '']);
+  doc.autoTable({
+    startY: y, theme: 'plain', margin: { left: M, right: M },
+    styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 1.2, textColor: [26, 43, 60] },
+    columnStyles: { 0: { textColor: GRIS, cellWidth: 26 }, 1: { fontStyle: 'bold', cellWidth: 64 }, 2: { textColor: GRIS, cellWidth: 26 }, 3: { fontStyle: 'bold', cellWidth: 64 }, 4: { textColor: GRIS, cellWidth: 30 }, 5: { fontStyle: 'bold' } },
+    body: resumen.map(f => f.map(T))
+  });
+  y = doc.lastAutoTable.finalY + 4;
+
+  // ---------- Tabla día por día, por semana ----------
+  const head = ['Día', 'Fecha', 'Mortalidad', 'Salida', 'Saldo aves', 'Alimento', 'g/ave', 'Agua (L)', 'Peso (g)', 'Unif.'];
+  if (postura) head.push('Huevos', 'Postura', 'Peso huevo');
+  head.push('Medicina');
+  const nCols = head.length;
+  const body = [];
+  const fechaDia = f => f.toLocaleDateString('es', { weekday: 'short', day: '2-digit', month: 'short' }).replace(/\./g, '');
+  semanas.forEach(s => {
+    const hayAlgo = s.dias.some(x => x.estado !== 'futuro' || entradas[x.key]);
+    if (!hayAlgo) return;
+    body.push([{ content: T(`Semana ${s.num + Math.round(off / 7)}`), colSpan: nCols, styles: { fillColor: AZUL_CLARO, textColor: AZUL, fontStyle: 'bold' } }]);
+    let sM = 0, sS = 0, sC = 0, sSac = 0, sA = 0, sH = 0;
+    s.dias.forEach(x => {
+      const diaVida = x.numDia + off;
+      const e = entradas[x.key];
+      const colas = vp && x.key > vp;
+      const etDia = T(`Día ${diaVida}${colas ? ' (colas)' : ''}`);
+      if (x.estado === 'guardado' && x.data){
+        const r = x.data;
+        const huevos = (r.huevoComercial || 0) + (r.huevoFertil || 0) + (r.huevoExtra || 0) + (r.huevoRoto || 0);
+        const base = g.tipo === 'reproductora' ? x.saldoH : x.saldoInicio;
+        const fila = [
+          etDia, T(fechaDia(x.fecha)),
+          T(mixto && ((r.mortH || 0) || (r.mortM || 0)) ? `${r.mort || 0} (${r.mortH || 0} H · ${r.mortM || 0} M)` : String(r.mort || 0)),
+          fmtNum(r.salida || 0, 0), fmtNum(x.saldoAcumulado, 0),
+          (r.consumos && r.consumos.length) ? r.consumos.map(c => T(`${textoCantidadConsumo(c)} ${c.nombre}`)).join('\n') : (num(r.cons) > 0 ? `${fmtNum(r.cons)} kg` : '—'),
+          x.saldoInicio > 0 && num(r.cons) > 0 ? fmtNum(num(r.cons) * 1000 / x.saldoInicio, 0) : '—',
+          r.agua != null && num(r.agua) > 0 ? fmtNum(r.agua) : '—',
+          r.peso ? fmtNum(r.peso, 0) : '—',
+          r.uniformidad != null ? fmtNum(r.uniformidad, 0) + ' %' : '—'
+        ];
+        if (postura) fila.push(huevos ? fmtNum(huevos, 0) : '0', base > 0 ? fmtNum(100 * huevos / base, 1) + ' %' : '—', r.pesoHuevo ? fmtNum(r.pesoHuevo, 1) : '—');
+        fila.push(r.medicinas && r.medicinas.length ? r.medicinas.map(m => T(`${m.nombre} ${fmtNum(m.cantidad, 2)} ${(productoPorId(m.producto_id) || {}).unidad_medida || ''}`)).join('\n') : '—');
+        body.push(fila);
+        sM += r.mort || 0; sS += r.salida || 0; sC += num(r.cons); sSac += sacosDeEntrada(r, 40); sA += num(r.agua); sH += huevos;
+      } else if (e && e.soloVentas){
+        body.push([etDia, T(fechaDia(x.fecha)), '—', fmtNum(e.salida || 0, 0), fmtNum(x.saldoAcumulado, 0),
+          { content: T('Solo venta (sin registro del día)'), colSpan: nCols - 5, styles: { textColor: GRIS, fontStyle: 'italic' } }]);
+        sS += e.salida || 0;
+      } else if (x.estado === 'hoy' || x.estado === 'atrasado'){
+        body.push([etDia, T(fechaDia(x.fecha)), { content: T(x.estado === 'hoy' ? 'Hoy: aún sin registrar' : 'Sin registro'), colSpan: nCols - 2, styles: { textColor: [190, 110, 0], fontStyle: 'italic' } }]);
+      }
+    });
+    const filaTot = [{ content: 'Total semana', colSpan: 2 }, fmtNum(sM, 0), fmtNum(sS, 0), fmtNum(s.saldo, 0),
+      sC ? T(`${fmtNum(sSac, 1)} sacos (${fmtNum(sC, 0)} kg)`) : '', '', sA ? fmtNum(sA, 0) : '', s.peso != null ? fmtNum(s.peso, 0) : '', ''];
+    if (postura) filaTot.push(sH ? fmtNum(sH, 0) : '', '', '');
+    filaTot.push('');
+    body.push(filaTot.map(c => typeof c === 'object' ? { ...c, styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } } : { content: c, styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } }));
+  });
+  const filaFinal = [{ content: 'TOTAL DEL LOTE', colSpan: 2 }, fmtNum(tot.mort, 0), fmtNum(tot.salida, 0), fmtNum(saldo, 0),
+    T(`${fmtNum(tot.sacos, 1)} sacos (${fmtNum(tot.cons, 0)} kg)`), '', tot.agua ? fmtNum(tot.agua, 0) : '', '', ''];
+  if (postura) filaFinal.push(tot.huevos ? fmtNum(tot.huevos, 0) : '', '', '');
+  filaFinal.push('');
+  body.push(filaFinal.map(c => ({ ...(typeof c === 'object' ? c : { content: c }), styles: { fontStyle: 'bold', fillColor: AZUL, textColor: 255 } })));
+
+  const anchoMed = postura ? 40 : 52;
+  doc.autoTable({
+    startY: y, head: [head.map(T)], body,
+    margin: { left: M, right: M, bottom: 16, top: 12 },
+    styles: { font: 'helvetica', fontSize: 7.8, cellPadding: 1.3, textColor: [26, 43, 60], lineColor: [220, 228, 236], lineWidth: 0.1, valign: 'middle' },
+    headStyles: { fillColor: AZUL, textColor: 255, fontStyle: 'bold', fontSize: 7.8 },
+    columnStyles: { 0: { cellWidth: 20 }, 1: { cellWidth: 20 }, 5: { cellWidth: postura ? 40 : 50 }, [nCols - 1]: { cellWidth: anchoMed } },
+    didParseCell: h => {
+      if (h.section === 'body' && h.column.index >= 2 && h.column.index !== 5 && h.column.index !== nCols - 1 && !(h.cell.colSpan > 1)) h.cell.styles.halign = 'center';
+      if (h.section === 'body' && typeof h.cell.raw === 'string' && /\(colas\)/.test(h.cell.raw)) h.cell.styles.textColor = MORADO;
+    }
+  });
+
+  // ---------- Pie de página ----------
+  const ahora = new Date();
+  const generado = `Generado el ${ahora.toLocaleDateString('es')} a las ${ahora.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`;
+  const paginas = doc.getNumberOfPages();
+  for (let i = 1; i <= paginas; i++){
+    doc.setPage(i);
+    doc.setDrawColor(220, 228, 236); doc.setLineWidth(0.3); doc.line(M, H - 10, W - M, H - 10);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...GRIS);
+    doc.text(T(`${generado} · ${granja ? granja.nombre : ''} · ${galpon ? galpon.nombre : ''} · Lote ${g.numero}`), M, H - 6);
+    doc.text(`Angy — Gestión Avícola · Página ${i} de ${paginas}`, W - M, H - 6, { align: 'right' });
   }
   return doc;
 }

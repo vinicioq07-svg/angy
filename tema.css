@@ -1197,3 +1197,7 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .aviso-colas.en-colas{ display: flex; gap: 10px; align-items: center; justify-content: space-between; background: #F3EEFB; border-color: #DCCDF3; }
 .aviso-colas.en-colas b:first-child{ color: #5B3B97; }
 .aves-vivas-tarjeta.colas-tarjeta span{ color: #5B3B97; font-weight: 700; }
+
+/* Botón del PDF del registro diario */
+.registros-sub{ display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.btn-pdf-registro{ white-space: nowrap; }
