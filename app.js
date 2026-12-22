@@ -5753,11 +5753,21 @@ function htmlKpiCostoKg(g, r){
   if (enColas(g)) return `<div class="kpi" id="kpiCostoKg"><div class="label">Costo acumulado</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">el costo por kg vendido sale en la liquidación al finalizar</div></div>`;
   const ip = indicadoresProductivos(g) || {};
   const vivas = saldoAvesHasta(g, hoyISO()).total;
+  // Costo por ave viva: útil cuando se vende por unidad o a temprana edad (al lado del costo por kg)
+  const porAve = vivas > 0 ? costo / vivas : null;
+  const ventaAve = g.precioVenta && g.precioVentaPor === 'ave' ? g.precioVenta : null;
+  const colorAve = porAve != null && ventaAve ? (ventaAve >= porAve ? 'color:var(--verde);' : 'color:var(--amarillo);') : '';
+  const kpiAve = `<div class="kpi"><div class="label">Costo total por ave</div><div class="valor" style="${colorAve}">${porAve != null ? fmtDinero(porAve) : '—'}</div><div class="delta" style="color:var(--texto-secundario);">${
+    ventaAve ? `venta prevista ${fmtDinero(ventaAve)} por ave · ` : ''}todo lo gastado (${fmtDinero(costo)}) ÷ ${fmtNum(vivas, 0)} aves vivas</div></div>`;
+  let kpiKg;
   if (!ip.pesoUlt || !(ip.diaPeso >= DIA_MIN_IEP) || !(vivas > 0)){
-    return `<div class="kpi" id="kpiCostoKg"><div class="label">Costo por kg en pie</div><div class="valor">—</div><div class="delta" style="color:var(--texto-secundario);">${fmtDinero(costo)} gastados · se calcula con un pesaje desde el día 7</div></div>`;
+    kpiKg = `<div class="kpi"><div class="label">Costo por kg en pie</div><div class="valor">—</div><div class="delta" style="color:var(--texto-secundario);">${fmtDinero(costo)} gastados · se calcula con un pesaje desde el día 7</div></div>`;
+  } else {
+    const kg = vivas * ip.pesoUlt / 1000;
+    kpiKg = `<div class="kpi"><div class="label">Costo por kg en pie</div><div class="valor">${fmtDinero(costo / kg)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtDinero(costo)} gastados · ${fmtNum(kg, 0)} kg en pie (peso del día ${ip.diaPeso})</div></div>`;
   }
-  const kg = vivas * ip.pesoUlt / 1000;
-  return `<div class="kpi" id="kpiCostoKg"><div class="label">Costo por kg en pie</div><div class="valor">${fmtDinero(costo / kg)}</div><div class="delta" style="color:var(--texto-secundario);">${fmtDinero(costo)} gastados · ${fmtNum(kg, 0)} kg en pie (peso del día ${ip.diaPeso})</div></div>`;
+  // Las dos tarjetas van juntas en un contenedor que no ocupa lugar en la cuadrícula (se reemplaza entero al llegar los costos)
+  return `<div id="kpiCostoKg" style="display:contents;">${ventaAve ? kpiAve + kpiKg : kpiKg + kpiAve}</div>`;
 }
 
 function agregarSemanal(serie, modo){
