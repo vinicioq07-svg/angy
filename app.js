@@ -5307,6 +5307,7 @@ async function trasladarYDesactivarBodega(id){
 }
 
 // ---------- Proveedores ----------
+function faltaColumnaDireccion(error){ return /direccion/i.test((error && (error.message || '')) + ''); }
 let _proveedorEnEdicion = null;      // id del proveedor que se está editando en su fila
 function renderProveedores(){
   const cont = document.getElementById('listaProveedores');
@@ -5318,14 +5319,15 @@ function renderProveedores(){
     ${lista.map(p => {
       const idJs = esc(JSON.stringify(p.id));
       if (String(_proveedorEnEdicion) === String(p.id)) return `<tr class="prov-editando">
-        <td><input type="text" id="provEdNombre" value="${esc(p.nombre)}" maxlength="120" aria-label="Nombre"></td>
+        <td><input type="text" id="provEdNombre" value="${esc(p.nombre)}" maxlength="120" aria-label="Nombre">
+          <input type="text" id="provEdDireccion" value="${esc(p.direccion || '')}" maxlength="200" placeholder="Dirección (opcional)" aria-label="Dirección" style="margin-top:6px;"></td>
         <td><input type="text" id="provEdRuc" value="${esc(p.ruc || '')}" maxlength="20" aria-label="RUC"></td>
         <td><input type="text" id="provEdTelefono" value="${esc(p.telefono || '')}" maxlength="30" aria-label="Teléfono"></td>
         <td></td>
         <td class="prov-acciones"><button type="button" class="btn-mini" onclick="guardarProveedorEditado(${idJs})">Guardar</button><button type="button" class="btn-mini gris" onclick="editarProveedor(null)">Cancelar</button></td></tr>`;
       const total = movimientosDB.filter(m => m.tipo === 'compra' && String(m.proveedor_id) === String(p.id)).reduce((s, m) => s + num(m.costo_total), 0);
       const inactivo = p.activo === false;
-      return `<tr class="${inactivo ? 'prov-inactivo' : ''}"><td>${esc(p.nombre)}${inactivo ? ' <span class="prov-etiqueta">Inactivo</span>' : ''}</td><td>${esc(p.ruc || '—')}</td><td>${esc(p.telefono || '—')}</td><td>${fmtDinero(total)}</td>
+      return `<tr class="${inactivo ? 'prov-inactivo' : ''}"><td>${esc(p.nombre)}${inactivo ? ' <span class="prov-etiqueta">Inactivo</span>' : ''}${p.direccion ? `<div class="prov-direccion">📍 ${esc(p.direccion)}</div>` : ''}</td><td>${esc(p.ruc || '—')}</td><td>${esc(p.telefono || '—')}</td><td>${fmtDinero(total)}</td>
         <td class="prov-acciones">
           <button type="button" class="btn-mini" onclick="editarProveedor(${idJs})" title="Editar nombre, RUC o teléfono">✏️ Editar</button>
           <button type="button" class="btn-mini gris" onclick="activarProveedor(${idJs}, ${inactivo})" title="${inactivo ? 'Vuelve a aparecer al registrar compras' : 'Deja de aparecer al registrar compras; sus compras anteriores se conservan'}">${inactivo ? 'Activar' : 'Desactivar'}</button>
@@ -5350,7 +5352,10 @@ async function guardarProveedorEditado(id){
   if (!nombre){ mostrarToast('Escribe el nombre del proveedor.', 'advertencia'); return; }
   if (proveedoresDB.some(x => String(x.id) !== String(id) && x.nombre.toLowerCase() === nombre.toLowerCase())){ mostrarToast('Ya hay otro proveedor con ese nombre.', 'advertencia'); return; }
   const cambios = { nombre, ruc: document.getElementById('provEdRuc').value.trim() || null, telefono: document.getElementById('provEdTelefono').value.trim() || null };
+  const direccion = (document.getElementById('provEdDireccion')?.value || '').trim() || null;
+  if (direccion || 'direccion' in p) cambios.direccion = direccion;
   const { data, error } = await supabaseClient.from('proveedores').update(cambios).eq('id', p.id).select('id');
+  if (error && faltaColumnaDireccion(error)){ mostrarToast('Para guardar la dirección, primero ejecuta en Supabase el archivo sql/38_direccion_proveedor.sql.', 'advertencia', 7000); return; }
   if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error'); return; }
   if (!data || !data.length){ mostrarToast('No tienes permiso para editar este proveedor.', 'advertencia'); return; }
   Object.assign(p, cambios);
@@ -5399,13 +5404,17 @@ async function crearProveedor(){
   const nombre = document.getElementById('provNombre').value.trim();
   if (!nombre){ mostrarToast('Escribe el nombre del proveedor.', 'advertencia'); return; }
   if (proveedoresDB.some(p => p.nombre.toLowerCase() === nombre.toLowerCase())){ mostrarToast('Ese proveedor ya existe.', 'advertencia'); return; }
-  const { error } = await supabaseClient.from('proveedores').insert([{
+  const nuevo = {
     nombre,
     ruc: document.getElementById('provRuc').value.trim() || null,
     telefono: document.getElementById('provTelefono').value.trim() || null
-  }]);
+  };
+  const direccion = (document.getElementById('provDireccion')?.value || '').trim();
+  if (direccion) nuevo.direccion = direccion;      // solo si se escribió (así funciona aunque falte el sql/38)
+  const { error } = await supabaseClient.from('proveedores').insert([nuevo]);
+  if (error && faltaColumnaDireccion(error)){ mostrarToast('Para guardar la dirección, primero ejecuta en Supabase el archivo sql/38_direccion_proveedor.sql.', 'advertencia', 7000); return; }
   if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error'); return; }
-  ['provNombre', 'provRuc', 'provTelefono'].forEach(id => { document.getElementById(id).value = ''; });
+  ['provNombre', 'provRuc', 'provTelefono', 'provDireccion'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
   mostrarToast(`Proveedor "${nombre}" agregado.`, 'exito');
   await cargarInventario();
 }
