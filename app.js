@@ -3375,6 +3375,96 @@ function evaluarIep(g, ind, hist){
 }
 
 // Indicadores productivos del lote (sin dinero)
+// ---------- Modo colas ----------
+// Después de la venta principal quedan las colas (aves chicas que se venden después). El supervisor o el
+// administrador marca la fecha de esa venta: la crianza se califica con los datos hasta ese día, y lo que
+// pasa después (alimento, mortalidad, días extra de las colas) se muestra aparte.
+function enColas(g){ return !!(g && g.ventaPrincipal); }
+// ¿Este día cuenta para calificar la crianza? (hasta la venta principal, inclusive)
+function diaDeCrianza(g, fecha){ return !enColas(g) || fecha <= g.ventaPrincipal; }
+function resumenColas(g){
+  if (!enColas(g)) return null;
+  const vp = g.ventaPrincipal, ent = registrosSimple[g.id] || {};
+  let saldo = g.numInicial || 0, aves = null, mort = 0, vendidas = 0, kg = 0, ultPeso = null, ultFecha = null;
+  Object.keys(ent).sort().forEach(k => {
+    const e = ent[k];
+    if (k > vp){
+      if (aves == null) aves = saldo;
+      mort += e.mort || 0; vendidas += e.salida || 0;
+      if (!e.soloVentas){ kg += num(e.cons); if (e.peso) ultPeso = { fecha: k, peso: num(e.peso) }; ultFecha = k; }
+    }
+    saldo -= (e.mort || 0) + (e.salida || 0);
+  });
+  if (aves == null) aves = saldo;       // aún no hay días después de la venta
+  const fin = g.finalizado && ultFecha ? ultFecha : hoyISO();
+  return { desde: vp, aves, mort, vendidas, quedan: saldo, kg, ultPeso, dias: Math.max(0, diasEntre(vp, fin)) };
+}
+// Aviso del modo colas en el tablero del lote (solo engorde, solo administrador y supervisor).
+// La app solo sugiere: la decisión la toma una persona, porque lo que queda puede ser otra venta ya pactada.
+function htmlAvisoColas(g){
+  if (!esStaff() || !g || g.tipo !== 'engorde' || g.finalizado) return '';
+  const idJs = esc(JSON.stringify(g.id));
+  if (enColas(g)){
+    const c = resumenColas(g);
+    return `<div class="aviso-colas en-colas">
+      <div><b>🐣 Lote en colas</b> desde la venta principal del ${esc(fechaCortaDia(c.desde))}: quedan <b>${fmtNum(c.quedan, 0)} aves</b>${c.dias ? ` · ${c.dias} día(s) · ${fmtNum(c.kg, 0)} kg de alimento${c.mort ? ` · ${fmtNum(c.mort, 0)} muertas` : ''}` : ''}.
+      <small>La conversión, el IEP y el peso frente a la guía se calculan hasta la venta principal. Finaliza el lote cuando salga la última ave.</small></div>
+      <button type="button" class="btn-secundario btn-chico" onclick="quitarModoColas(${idJs})">Quitar</button>
+    </div>`;
+  }
+  const vendidas = avesVendidasLote(g);
+  if (!vendidas || !g.numInicial) return '';
+  const pct = 100 * vendidas / g.numInicial;
+  const fecha = fechaVentaMasGrande(g) || hoyISO();
+  const fuerte = pct >= 70;
+  return `<details class="aviso-colas ${fuerte ? 'sugerido' : ''}" ${fuerte ? 'open' : ''}>
+    <summary>${fuerte ? `<b>Ya se vendió el ${fmtNum(pct, 0)} % de las aves.</b> ¿Las que quedan son colas?` : '¿Ya fue la venta principal? Marcar las colas'}</summary>
+    <div class="aviso-colas-cuerpo">
+      <small>Si las aves que quedan son colas (las más chicas, que se venden después), marca la fecha de la venta principal.
+      Así la conversión y el IEP califican la crianza con los datos hasta ese día, y los pesos de las colas no los bajan.
+      Si lo que queda es otra venta ya pactada, no hace falta.</small>
+      <div class="aviso-colas-fila">
+        <label>Venta principal <input type="date" id="fechaVentaPrincipal" value="${esc(fecha)}" min="${esc(g.fechaIngreso || '')}" max="${esc(hoyISO())}"></label>
+        <button type="button" class="btn-primario btn-chico" onclick="marcarModoColas(${idJs})">Pasar a colas</button>
+      </div>
+    </div>
+  </details>`;
+}
+async function guardarVentaPrincipal(g, fecha){
+  const { error } = await supabaseClient.rpc('marcar_venta_principal', { p_lote_id: g.id, p_fecha: fecha });
+  if (error && funcionNoExiste(error)){
+    mostrarToast('Primero ejecuta en Supabase el archivo sql/37_modo_colas.sql.', 'advertencia', 7000);
+    return false;
+  }
+  if (error){ mostrarToast('No se pudo guardar: ' + mensajeError(error), 'error', 6000); return false; }
+  g.ventaPrincipal = fecha || null;
+  renderGridGalpones();
+  if (window._galponDetalleActual === g && document.getElementById('panelDetalleDashboard')?.style.display !== 'none') mostrarDetalleGalpon(g.id);
+  return true;
+}
+async function marcarModoColas(id){
+  const g = lotes.find(l => String(l.id) === String(id));
+  const f = document.getElementById('fechaVentaPrincipal')?.value;
+  if (!g || !f) { mostrarToast('Indica la fecha de la venta principal.', 'advertencia'); return; }
+  if (f > hoyISO() || (g.fechaIngreso && f <= g.fechaIngreso)) { mostrarToast('Revisa la fecha: debe ser después del ingreso y no futura.', 'advertencia'); return; }
+  if (await guardarVentaPrincipal(g, f)) mostrarToast(`Lote en colas desde la venta del ${fechaCorta(f)}.`, 'exito');
+}
+async function quitarModoColas(id){
+  const g = lotes.find(l => String(l.id) === String(id));
+  if (!g || !confirm('¿Quitar el modo colas? Los indicadores volverán a usar todos los pesajes, incluidos los de las colas.')) return;
+  if (await guardarVentaPrincipal(g, null)) mostrarToast('Modo colas quitado.', 'exito');
+}
+
+// Qué tanto se vendió (para sugerir el modo colas)
+function avesVendidasLote(g){
+  return Object.values(registrosSimple[g.id] || {}).reduce((t, e) => t + (e.salida || 0), 0);
+}
+function fechaVentaMasGrande(g){
+  let f = null, max = 0;
+  Object.entries(registrosSimple[g.id] || {}).forEach(([k, e]) => { if ((e.salida || 0) > max){ max = e.salida; f = k; } });
+  return f;
+}
+
 function indicadoresProductivos(g){
   const dias = diasDeVida(g, registrosSimple[g.id] || {});
   if (!dias.length) return null;
@@ -3383,7 +3473,8 @@ function indicadoresProductivos(g){
   const ultimo = dias[dias.length - 1];
   const kgAlimento = dias.reduce((s, d) => s + num(d.cons), 0);
   let pesoUlt = null, diaPeso = null;
-  dias.forEach(d => { if (d.peso) { pesoUlt = num(d.peso); diaPeso = d.dia; } });
+  // En colas, el peso que califica la crianza es el último hasta la venta principal
+  dias.forEach(d => { if (d.peso && diaDeCrianza(g, d.fecha)) { pesoUlt = num(d.peso); diaPeso = d.dia; } });
   const ind = {
     edad: ultimo.dia,
     mortalidadPct: ini ? 100 * mort / ini : null,
@@ -3405,6 +3496,7 @@ function indicadoresProductivos(g){
       ind.diaIep = diaPeso;
     }
   }
+  if (enColas(g)) ind.colas = resumenColas(g);
   return ind;
 }
 
@@ -3580,6 +3672,18 @@ function copilotoLote(g, hist){
       add(faltan.length >= 3 ? 'alerta' : 'atencion',
         `Faltan registrar ${faltan.length} día(s): ${faltan.slice(-3).map(fechaCorta).join(', ')}${faltan.length > 3 ? '…' : ''}`);
     }
+  }
+
+  // En colas: lo que importa es venderlas pronto (y no vender con retiro de medicamento)
+  if (enColas(g) && !g.finalizado){
+    const c = resumenColas(g);
+    add('atencion', `Lote en colas: ${fmtNum(c.quedan, 0)} aves después de la venta principal (${fechaCorta(c.desde)}). `
+      + `${c.dias ? `Llevan ${c.dias} día(s), ${fmtNum(c.kg, 0)} kg de alimento${c.mort ? ` y ${fmtNum(c.mort, 0)} muertas` : ''}. ` : ''}`
+      + `La conversión y el IEP de la crianza quedaron con los datos hasta la venta principal.`);
+    if (esStaff()) retirosVigentes(g).forEach(r => add('atencion',
+      `No vender aves antes del ${fechaCorta(r.hasta)}: retiro de ${r.producto} (aplicado el ${fechaCorta(r.aplicado)}).`));
+    const orden0 = { alerta: 0, atencion: 1, ok: 2 };
+    return msgs.sort((a, b) => orden0[a.nivel] - orden0[b.nivel]);
   }
 
   // 2. Alertas contra la guía de la raza, agua, consumo, uniformidad, vacunas atrasadas
@@ -5474,7 +5578,8 @@ async function mostrarDetalleGalpon(id){
     const gp = galponDeLote(g);
     const dia = esFechaCalculable(g.fechaIngreso) ? diaDeVida(g, hoyISO()) : null;
     cabDet.innerHTML = `<h3 style="margin:0;">${esc(gp ? gp.nombre : 'Galpón')} · Lote ${esc(String(g.numero ?? ''))}</h3>
-      <div class="sub" style="margin:2px 0 0;">${esc(g.raza || '')} · ${esc(nombreTipoLote(g))} · Semana ${semanaDeGalpon(g)}${dia ? ` · día ${dia} de vida` : ''}</div>`;
+      <div class="sub" style="margin:2px 0 0;">${esc(g.raza || '')} · ${esc(nombreTipoLote(g))} · Semana ${semanaDeGalpon(g)}${dia ? ` · día ${dia} de vida` : ''}</div>
+      ${htmlAvisoColas(g)}`;
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
   const panelEco = document.getElementById('panelEconomiaGranja');
@@ -5504,7 +5609,10 @@ async function mostrarDetalleGalpon(id){
         const ultimo = new Date(claves[claves.length - 1] + 'T00:00:00');
         for (let f = new Date(ingreso); f <= ultimo; f.setDate(f.getDate() + 1)){
           const key = f.getFullYear() + '-' + String(f.getMonth()+1).padStart(2,'0') + '-' + String(f.getDate()).padStart(2,'0');
-          dias.push(entradas[key] || null);
+          let e = entradas[key] || null;
+          // Colas: su peso y uniformidad no entran en las gráficas de la crianza (son las aves más chicas)
+          if (e && !diaDeCrianza(g, key)) e = { ...e, peso: null, uniformidad: null };
+          dias.push(e);
         }
       }
       saldoInicial = g.numInicial;
@@ -5629,7 +5737,7 @@ async function agregarKpisCostoLote(g, avesVivas, dias){
       .select('costo_total').eq('lote_id', g.id).eq('tipo', 'consumo');
     if (!error && data && data.length){
       const costo = data.reduce((s, m) => s - num(m.costo_total), 0);
-      extra += `<div class="kpi"><div class="label">Costo de alimento</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">${avesVivas > 0 ? fmtDinero(costo / avesVivas) + ' por ave viva' : ''}</div></div>`;
+      extra += `<div class="kpi"><div class="label">Costo de alimento</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">${enColas(g) ? 'incluye el alimento de las colas' : avesVivas > 0 ? fmtDinero(costo / avesVivas) + ' por ave viva' : ''}</div></div>`;
     }
   }
   if (esStaff() && g.tipo === 'engorde') extra += `<div class="kpi" id="kpiCostoKg" style="display:none;"></div>`;
@@ -5641,6 +5749,8 @@ async function agregarKpisCostoLote(g, avesVivas, dias){
 function htmlKpiCostoKg(g, r){
   const costo = num(r && r.costo_total);
   if (!(costo > 0)) return '<div class="kpi" id="kpiCostoKg" style="display:none;"></div>';
+  // En colas el costo por kg en pie ya no aplica (quedan pocas aves): el costo por kg vendido sale en la liquidación
+  if (enColas(g)) return `<div class="kpi" id="kpiCostoKg"><div class="label">Costo acumulado</div><div class="valor">${fmtDinero(costo)}</div><div class="delta" style="color:var(--texto-secundario);">el costo por kg vendido sale en la liquidación al finalizar</div></div>`;
   const ip = indicadoresProductivos(g) || {};
   const vivas = saldoAvesHasta(g, hoyISO()).total;
   if (!ip.pesoUlt || !(ip.diaPeso >= DIA_MIN_IEP) || !(vivas > 0)){
@@ -7102,7 +7212,8 @@ async function cargarDatosDesdeNube() {
       pesoVenta: Number(l.peso_venta_g) > 0 ? Number(l.peso_venta_g) : null,       // meta de venta (sql/33)
       edadVenta: Number(l.edad_venta_dias) > 0 ? Number(l.edad_venta_dias) : null,
       precioVenta: Number(l.precio_venta) > 0 ? Number(l.precio_venta) : null,     // sql/36
-      precioVentaPor: l.precio_venta_por || null
+      precioVentaPor: l.precio_venta_por || null,
+      ventaPrincipal: l.venta_principal || null                                     // modo colas (sql/37)
     }));
 
     // Galponero: solo sus galpones asignados (la base de datos también lo hace cumplir)
@@ -7512,8 +7623,15 @@ function comparacionCierreLote(g, hist){
     else if (un.cv <= 8) buenas.push(`Uniformidad: CV ${fmtNum(un.cv, 1)} %`);
     filas.push([`Uniformidad (día ${un.dia})`, `CV ${fmtNum(un.cv, 1)} %${un.unif != null ? ' · ' + fmtNum(un.unif, 0) + ' % parejo' : ''}`, 'CV hasta 10 %', '—', t]);
   }
+  // Colas: lo que pasó después de la venta principal, aparte de la calificación de la crianza
+  const colas = resumenColas(g);
+  if (colas){
+    filas.push([`Colas (desde ${fechaCorta(colas.desde)})`, `${fmtNum(colas.aves, 0)} aves · ${colas.dias} días`, '—', '—',
+      `${fmtNum(colas.kg, 0)} kg alimento${colas.mort ? ` · ${fmtNum(colas.mort, 0)} muertas` : ''}`]);
+  }
   if (!filas.length) return null;
   const conclusiones = [];
+  if (colas) conclusiones.push(`Peso, conversión, IEP y uniformidad califican la crianza hasta la venta principal (${fechaCorta(colas.desde)}). Las ${fmtNum(colas.aves, 0)} colas estuvieron ${colas.dias} días más y consumieron ${fmtNum(colas.kg, 0)} kg de alimento; ese costo sí está en la liquidación.`);
   if (buenas.length) conclusiones.push('Lo mejor del lote: ' + buenas.join('; ') + '.');
   if (malas.length) conclusiones.push('Para mejorar en el próximo lote: ' + malas.join('; ') + '.');
   if (!buenas.length && !malas.length) conclusiones.push('El lote fue en línea con sus referencias.');
@@ -10790,7 +10908,7 @@ function resumenProyeccionLote(g){
   return ` · Venta ${fechaCortaDia(p.fechaVenta)}${compra}`;
 }
 function htmlProyeccionLote(g){
-  if (!esStaff() || !g || g.tipo !== 'engorde' || g.finalizado) return '';
+  if (!esStaff() || !g || g.tipo !== 'engorde' || g.finalizado || enColas(g)) return '';
   const idJs = JSON.stringify(g.id), abierto = !!_proyAbiertos[g.id];
   return `<details class="rol-nota plegable como-va proyeccion-card" id="proy_${g.id}" style="text-align:left;" ${abierto ? 'open' : ''}
       onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" ontoggle="abrirProyeccionLote(${idJs}, this.open)">
@@ -10814,6 +10932,7 @@ function ultimaUniformidad(g){
   const dias = diasDeVida(g, registrosSimple[g.id] || {});
   for (let i = dias.length - 1; i >= 0; i--){
     const d = dias[i];
+    if (!diaDeCrianza(g, d.fecha)) continue;
     if (d.cv != null || d.uniformidad != null) return { dia: d.dia, cv: d.cv != null ? num(d.cv) : null, unif: d.uniformidad != null ? num(d.uniformidad) : null };
   }
   return null;
@@ -10831,7 +10950,10 @@ function estadoLoteHoy(g){
   else if (tiene(fechaISO(d))) add('Registro', 'pendiente', 'atencion', 'aún sin registro de hoy');
   else add('Registro', 'atrasado', 'alerta', 'sin registro de hoy ni de ayer');
   const s = seriesComoVaLote(g);
-  if (s){
+  const colas = resumenColas(g);
+  // En colas el peso, la uniformidad y el IEP ya no se comparan con la guía: la crianza se calificó en la venta principal
+  if (colas) add('Colas', `${fmtNum(colas.quedan, 0)} aves · ${colas.dias} d`, null);
+  if (s && !colas){
     const u = s.semanas.length - 1, m = s.mort[u], mg = s.mortGuia[u];
     if (mg != null && mg > 0){
       const r = m / mg;
@@ -10847,10 +10969,10 @@ function estadoLoteHoy(g){
       add('Postura', fmtNum(s.hd[h], 1) + ' %', dif >= -3 ? 'ok' : dif >= -8 ? 'atencion' : 'alerta', dif < -3 ? `postura ${fmtNum(-dif, 1)} puntos bajo la guía` : null);
     }
   }
-  const un = ultimaUniformidad(g);
+  const un = colas ? null : ultimaUniformidad(g);
   if (un && un.cv != null && diasEntre(fechaDeDiaVida(g, un.dia), hoyISO()) <= 14)
     add('Uniformidad', `CV ${fmtNum(un.cv, 1)} %`, un.cv <= 10 ? 'ok' : un.cv <= 12 ? 'atencion' : 'alerta', un.cv > 10 ? `lote disparejo (CV ${fmtNum(un.cv, 1)} %)` : null);
-  if (g.tipo === 'engorde'){
+  if (g.tipo === 'engorde' && !colas){
     const ev = evaluarIep(g, indicadoresProductivos(g), _historicoGalpon[`${g.galponId}|${g.tipo}`] || null);
     if (ev && ev.ref != null) add('IEP', fmtNum(ev.iep, 0), ev.bueno ? 'ok' : ev.dif >= -15 ? 'atencion' : 'alerta', ev.bueno ? null : `IEP ${fmtNum(-ev.dif, 0)} % bajo ${previosOGuia(ev) === 'guía' ? 'la guía' : 'tus lotes'}`);
   }
@@ -11261,7 +11383,7 @@ function seriesComoVaLote(g){
     const s = sem[w] = sem[w] || { pesos: [], hd: [], mortAcum: 0 };
     acum += d.mort || 0;
     s.mortAcum = 100 * acum / ini;
-    if (d.peso) s.pesos.push(num(d.peso));
+    if (d.peso && diaDeCrianza(g, d.fecha)) s.pesos.push(num(d.peso));
     if (g.tipo !== 'engorde' && d.saldoAntes > 0){
       const huevos = (d.huevoComercial || 0) + (d.huevoFertil || 0) + (d.huevoExtra || 0) + (d.huevoRoto || 0);
       if (huevos > 0) s.hd.push(100 * huevos / d.saldoAntes);
@@ -11274,7 +11396,7 @@ function seriesComoVaLote(g){
   if (g.tipo === 'engorde' && !mortGuia.some(v => v != null)){ mortGuia = semanas.map(w => REF_MORT_ENGORDE_SEMANA * w); mortRef = true; }
   // Último pesaje real (no el promedio de la semana) y la guía en ese mismo día
   let ultPeso = null;
-  dias.forEach(d => { if (d.peso) ultPeso = { dia: d.dia, peso: num(d.peso) }; });
+  dias.forEach(d => { if (d.peso && diaDeCrianza(g, d.fecha)) ultPeso = { dia: d.dia, peso: num(d.peso) }; });
   if (ultPeso){
     ultPeso.guia = pesoGuiaEnDia(g, ultPeso.dia);
     if (ultPeso.guia == null){ const gw = gs(Math.ceil(ultPeso.dia / 7)).pesoEsperadoG; ultPeso.guia = gw != null ? num(gw) : null; }
@@ -11293,7 +11415,7 @@ function seriesComoVaLote(g){
     diario.dias.push(d.dia);
     diario.mort.push(+(100 * ac / ini).toFixed(2));
     const mg = mortGuiaDia(d.dia); diario.mortGuia.push(mg != null ? +mg.toFixed(2) : null);
-    diario.peso.push(d.peso ? num(d.peso) : null);
+    diario.peso.push(d.peso && diaDeCrianza(g, d.fecha) ? num(d.peso) : null);
     const pg = pesoGuiaEnDia(g, d.dia); diario.pesoGuia.push(pg != null ? Math.round(pg) : null);
     let hd = null;
     if (g.tipo !== 'engorde' && d.saldoAntes > 0){
@@ -11318,6 +11440,10 @@ function htmlAvesVivasTarjeta(g){
   let vivas = null;
   try { vivas = saldoAvesHasta(g, hoyISO()).total; } catch (e) {}
   if (vivas == null) return '';
+  if (enColas(g) && !g.finalizado){
+    const c = resumenColas(g);
+    return `<div class="aves-vivas-tarjeta colas-tarjeta" title="Después de la venta principal del ${esc(fechaCorta(g.ventaPrincipal))}"><span>🐣 Colas</span><b>${fmtNum(vivas, 0)}</b><small>${c.dias === 0 ? 'desde hoy' : c.dias === 1 ? 'hace 1 día' : `hace ${c.dias} días`}</small></div>`;
+  }
   return `<div class="aves-vivas-tarjeta"><span>Aves vivas</span><b>${fmtNum(vivas, 0)}</b><small>de ${fmtNum(g.numInicial, 0)}</small></div>`;
 }
 
@@ -11383,7 +11509,7 @@ function htmlKpiPesoGuia(g){
   const p = s.ultPeso.peso, gu = s.ultPeso.guia;
   const dif = gu ? 100 * (p / gu - 1) : null;
   const color = dif == null ? '' : dif >= -5 ? 'color:var(--verde);' : 'color:var(--amarillo);';
-  return `<div class="kpi"><div class="label">Último peso</div><div class="valor" style="${color}">${fmtNum(p, 0)} g</div><div class="delta" style="color:var(--texto-secundario);">${gu ? `guía ${fmtNum(gu, 0)} g (${dif >= 0 ? '+' : ''}${fmtNum(dif, 0)} %) · ` : ''}pesaje del día ${s.ultPeso.dia}</div></div>`;
+  return `<div class="kpi"><div class="label">${enColas(g) ? 'Peso a la venta principal' : 'Último peso'}</div><div class="valor" style="${color}">${fmtNum(p, 0)} g</div><div class="delta" style="color:var(--texto-secundario);">${gu ? `guía ${fmtNum(gu, 0)} g (${dif >= 0 ? '+' : ''}${fmtNum(dif, 0)} %) · ` : ''}pesaje del día ${s.ultPeso.dia}</div></div>`;
 }
 
 // KPI de mortalidad acumulada (% sobre las aves iniciales) para el tablero del lote, comparada con la guía a la misma semana

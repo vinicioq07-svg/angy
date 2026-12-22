@@ -1184,3 +1184,16 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
   .linea-confirmada .lc-unid{ grid-area: u; }
   .linea-confirmada .lc-quitar{ grid-area: q; width: 48px; height: 100%; min-height: 86px; }
 }
+
+/* ===== Modo colas ===== */
+.aviso-colas{ margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #F6F8FB; border: 1px solid #E1E7EF; font-size: 13.5px; text-align: left; }
+.aviso-colas summary{ cursor: pointer; color: var(--azul-principal); }
+.aviso-colas.sugerido{ background: #FFF8E1; border-color: #FFE0A3; }
+.aviso-colas.sugerido summary{ color: #7A5300; }
+.aviso-colas small{ display: block; color: var(--texto-secundario); margin-top: 4px; line-height: 1.4; }
+.aviso-colas-fila{ display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
+.aviso-colas-fila label{ display: flex; flex-direction: column; font-size: 12px; color: var(--texto-secundario); gap: 3px; }
+.aviso-colas-fila input{ height: 36px; padding: 0 8px; border: 1px solid #CFD8E3; border-radius: 8px; font: inherit; }
+.aviso-colas.en-colas{ display: flex; gap: 10px; align-items: center; justify-content: space-between; background: #F3EEFB; border-color: #DCCDF3; }
+.aviso-colas.en-colas b:first-child{ color: #5B3B97; }
+.aves-vivas-tarjeta.colas-tarjeta span{ color: #5B3B97; font-weight: 700; }
