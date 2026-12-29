@@ -1185,7 +1185,7 @@ async function revisionAntesDeFinalizar(g){
     }
   } catch (e) { console.warn('Revisión antes de finalizar', e); }
   items.push('Haz un conteo físico de la bodega (Inventario > Movimientos > Ajuste por conteo) para que el alimento que sobra quede bien para el próximo lote.');
-  items.push('Después de finalizar, descarga una copia de seguridad (Configuración > Copia de seguridad).');
+  items.push('Después de finalizar, descarga una copia de seguridad (Configuración > Respaldo y bitácora).');
   return items;
 }
 
@@ -5686,7 +5686,7 @@ function renderDashboardResumen(){
       if (nombreEl) nombreEl.textContent = (empresaDB && empresaDB.nombre) || 'tu empresa';
       if (grid) grid.innerHTML = `<div class="rol-nota" style="grid-column:1/-1; text-align:left;">
         <b>👋 Bienvenido. Para empezar:</b><br>
-        1. Crea la primera <b>granja</b> en Configuración → Empresa y usuarios → Granjas.<br>
+        1. Crea la primera <b>granja</b> en Configuración → Mi empresa → Granjas.<br>
         2. Agrega sus <b>galpones</b> en Galpones.<br>
         3. Crea a los <b>usuarios</b> (supervisores y galponeros) y asígnales sus galpones.<br>
         4. Carga los <b>productos</b> (alimentos y medicinas) e inicia el primer <b>lote</b>.
@@ -8432,6 +8432,7 @@ async function guardarEditarLote(){
 //  CONFIGURACIÓN POR SECCIONES
 // ============================================================
 function mostrarSeccionConfig(seccion){
+  if (seccion === 'bitacora') seccion = 'respaldo';   // la bitácora ahora vive junto a la copia de seguridad
   const secciones = [...document.querySelectorAll('.config-seccion')];
   if (!secciones.some(x => x.dataset.seccion === seccion) || (seccion === 'empresas' && !esSuperadmin)) seccion = 'empresa';
   secciones.forEach(x => { x.style.display = x.dataset.seccion === seccion ? 'block' : 'none'; });
@@ -9791,7 +9792,7 @@ async function renderEmpresas(){
         </div>
       </div>`;
     }).join('')}</div>
-    <div class="sub" style="margin-top:12px;">Para preparar una empresa nueva: entra a ella, crea su primera granja en <b>Empresa y usuarios → Granjas</b> y agrega a su administrador en <b>Usuarios</b>. Desde ahí, su administrador crea a sus supervisores y galponeros. Una empresa suspendida no puede entrar a la app, pero sus datos se conservan.</div>`;
+    <div class="sub" style="margin-top:12px;">Para preparar una empresa nueva: entra a ella, crea su primera granja en <b>Mi empresa → Granjas</b> y agrega a su administrador en <b>Usuarios y avisos</b>. Desde ahí, su administrador crea a sus supervisores y galponeros. Una empresa suspendida no puede entrar a la app, pero sus datos se conservan.</div>`;
   cargarUsoEspacio();
 }
 

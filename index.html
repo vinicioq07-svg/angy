@@ -474,21 +474,15 @@
   <section id="tab-config" class="tab-content">
     <div class="panel" id="selectorConfig">
       <div class="botones-fila selector-pestanas" style="margin-top:0;">
-        <button data-seccion="empresa" onclick="mostrarSeccionConfig('empresa')">Empresa y usuarios</button>
-        <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">Crianza y razas</button>
-        <button data-seccion="bitacora" class="btn-secundario" onclick="mostrarSeccionConfig('bitacora')">Bitácora</button>
-        <button data-seccion="respaldo" class="btn-secundario" onclick="mostrarSeccionConfig('respaldo')">💾 Copia de seguridad</button>
-        <button data-seccion="empresas" id="btnSeccionEmpresas" class="btn-secundario" style="display:none;" onclick="mostrarSeccionConfig('empresas')">🏢 Empresas</button>
+        <button data-seccion="empresa" onclick="mostrarSeccionConfig('empresa')">🏢 Mi empresa</button>
+        <button data-seccion="usuarios" class="btn-secundario" onclick="mostrarSeccionConfig('usuarios')">👥 Usuarios y avisos</button>
+        <button data-seccion="produccion" class="btn-secundario" onclick="mostrarSeccionConfig('produccion')">🐣 Crianza y razas</button>
+        <button data-seccion="respaldo" class="btn-secundario" onclick="mostrarSeccionConfig('respaldo')">💾 Respaldo y bitácora</button>
+        <button data-seccion="empresas" id="btnSeccionEmpresas" class="btn-secundario pestana-angy" style="display:none;" onclick="mostrarSeccionConfig('empresas')" title="Solo superadmin: todas las empresas que usan Angy">🛠 Administrar Angy</button>
       </div>
     </div>
 
     <div class="config-seccion" data-seccion="empresa">
-
-    <div class="panel" id="panelGranjasConfig">
-      <h3>Granjas</h3>
-      <div class="sub">Las granjas de tu empresa. Cada una tiene sus galpones y su bodega.</div>
-      <div id="contenidoGranjas"></div>
-    </div>
 
     <div class="panel" id="panelEmpresa">
       <h3>Datos de la empresa</h3>
@@ -510,6 +504,16 @@
         <div class="botones-fila"><button type="submit">Guardar datos de la empresa</button></div>
       </form>
     </div>
+
+    <div class="panel" id="panelGranjasConfig">
+      <h3>Granjas</h3>
+      <div class="sub">Las granjas de tu empresa. Cada una tiene sus galpones y su bodega.</div>
+      <div id="contenidoGranjas"></div>
+    </div>
+
+    </div>
+
+    <div class="config-seccion" data-seccion="usuarios" style="display:none;">
 
     <div class="panel">
       <h3>Usuarios</h3>
@@ -694,23 +698,10 @@
 
       </div>
 
-    <div class="config-seccion" data-seccion="bitacora" style="display:none;">
-
-    <div class="panel" id="panelBitacora">
-      <div class="panel-header-con-boton">
-        <h3>Bitácora de cambios</h3>
-        <button class="btn-secundario" onclick="cargarBitacora()">Actualizar</button>
-      </div>
-      <div class="sub">Ediciones hechas por supervisores y administradores (últimos 200 movimientos) — solo administradores</div>
-      <div class="tabla-scroll" id="contenidoBitacora"><div class="sub">Cargando...</div></div>
-    </div>
-
-    </div>
-
     <div class="config-seccion" data-seccion="empresas" style="display:none;">
     <div class="panel" id="panelEmpresas">
-      <h3>🏢 Empresas (superadmin)</h3>
-      <div class="sub">Cada avícola tiene sus granjas, usuarios e información totalmente separados. Tú puedes entrar a cualquiera para configurarla o darle soporte.</div>
+      <h3>🛠 Administrar Angy · todas las empresas</h3>
+      <div class="sub">Solo lo ves tú, como superadmin. Cada avícola que usa Angy tiene sus granjas, usuarios e información totalmente separados; desde aquí puedes entrar a cualquiera para configurarla o darle soporte. Los datos de tu propia empresa están en «Mi empresa».</div>
       <div id="contenidoEmpresas"></div>
     </div>
     </div>
@@ -720,6 +711,15 @@
       <h3>💾 Copia de seguridad</h3>
       <div class="sub">Descarga todos los datos de Angy a tu equipo. El plan gratuito de Supabase no guarda copias automáticas: esta es tu protección si algo se borra por error.</div>
       <div id="contenidoRespaldo"></div>
+    </div>
+
+    <div class="panel" id="panelBitacora">
+      <div class="panel-header-con-boton">
+        <h3>Bitácora de cambios</h3>
+        <button class="btn-secundario" onclick="cargarBitacora()">Actualizar</button>
+      </div>
+      <div class="sub">Ediciones hechas por supervisores y administradores (últimos 200 movimientos) — solo administradores</div>
+      <div class="tabla-scroll" id="contenidoBitacora"><div class="sub">Cargando...</div></div>
     </div>
     </div>
 

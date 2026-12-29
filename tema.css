@@ -1300,3 +1300,7 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
   #tablaManejoNuevaRaza td:nth-child(4){ grid-column: 3; grid-row: 1; }
   #tablaManejoNuevaRaza input, #tablaManejoNuevaRaza select{ width: 100% !important; }
 }
+
+/* Configuración: la pestaña del superadmin se distingue de las de la empresa */
+#selectorConfig .pestana-angy{ margin-left: auto; border: 1px dashed #B9C6D8 !important; }
+#selectorConfig .pestana-angy:not(.btn-secundario){ border-style: solid !important; }
