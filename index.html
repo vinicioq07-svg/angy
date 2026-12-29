@@ -266,7 +266,9 @@
             <input type="text" id="nlGalpon" disabled>
           </div>
           <div class="campo campo-numero-lote"><label>Número de lote</label><input type="text" id="nlNumeroAuto" readonly tabindex="-1" title="Se asigna solo: el siguiente del galpón"></div>
-          <div class="campo"><label>Fecha de ingreso / nacimiento</label><input type="date" id="nlFecha"></div>
+          <div class="campo"><label>Fecha de ingreso / nacimiento</label><input type="date" id="nlFecha" onchange="actualizarAvisoNoche()">
+            <label class="check-noche"><input type="checkbox" id="nlNoche" onchange="actualizarAvisoNoche()"> Llegaron de tarde o de noche</label>
+            <small id="nlNocheAviso" class="aviso-noche"></small></div>
           <div class="campo" id="campoEdadIngreso" style="display:none;"><label>Edad al ingreso (semanas)</label><input type="number" id="nlEdadIngreso" min="0" max="120" step="1" value="0" placeholder="0 = pollita de un día"></div>
         </div>
 

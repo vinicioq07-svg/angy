@@ -1211,3 +1211,8 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .prov-etiqueta{ display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 10px; background: #EEF1F5; color: #6B7A8C; font-size: 11px; font-weight: 600; }
 .tabla-proveedores tr.prov-editando input{ width: 100%; height: 34px; padding: 0 8px; border: 1px solid #BFD0E3; border-radius: 8px; font: inherit; box-sizing: border-box; }
 .prov-direccion{ font-size: 12px; color: var(--texto-secundario); margin-top: 2px; }
+
+/* Nuevo lote: llegada de tarde o de noche */
+.check-noche{ display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--texto-principal); cursor: pointer; }
+.check-noche input{ width: 18px; height: 18px; margin: 0; accent-color: var(--azul-principal); }
+.aviso-noche{ display: block; margin-top: 4px; font-size: 12.5px; color: var(--texto-secundario); line-height: 1.35; }

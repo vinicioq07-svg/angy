@@ -1380,6 +1380,8 @@ function toggleFormNuevoLote(galponId){
   if (!abrir) return;
 
   actualizarCamposNuevoLote();
+  const noche = document.getElementById('nlNoche'); if (noche) noche.checked = false;
+  actualizarAvisoNoche();
   _galponParaNuevoLote = galponId || null;
   const campoSelect = document.getElementById('campoSelectGalpon');
   const campoNombre = document.getElementById('campoNombreGalpon');
@@ -1432,12 +1434,25 @@ function sexoNuevoLote(){
   return document.getElementById('nlSexo').value || 'mixto';
 }
 
+// Llegada de tarde o de noche: muestra desde qué día se cuenta el día 1
+function actualizarAvisoNoche(){
+  const aviso = document.getElementById('nlNocheAviso');
+  if (!aviso) return;
+  const f = document.getElementById('nlFecha').value || hoyISO();
+  aviso.textContent = document.getElementById('nlNoche')?.checked
+    ? `Día 1: ${fechaCortaDia(fechaMasDias(f, 1))}. Lo de esta noche (alimento, alguna baja) se anota ese día.`
+    : `Día 1: ${fechaCortaDia(f)}, el mismo día que llegan.`;
+}
+
 async function crearLote(){
   if (!esStaff()) return;
   const tipo = document.getElementById('nlTipo').value;
   const sexo = sexoNuevoLote();
   const esRepro = sexo === 'mixto';   // usa los campos de hembras + machos
-  const fechaIngreso = document.getElementById('nlFecha').value || hoyISO();
+  // Si llegaron de tarde o de noche, ese día no cuenta: el día 1 es el día siguiente
+  const fechaLlegada = document.getElementById('nlFecha').value || hoyISO();
+  const deNoche = !!document.getElementById('nlNoche')?.checked;
+  const fechaIngreso = deNoche ? fechaMasDias(fechaLlegada, 1) : fechaLlegada;
 
   // Obtenemos el ID del galpón
   let galponId;
@@ -1468,7 +1483,7 @@ async function crearLote(){
   }
   if (sexo === 'mixto' && (numH <= 0 || numM <= 0)) { mostrarToast('En un lote mixto indica cuántas hembras y cuántos machos ingresan.', 'advertencia'); return; }
   if (numH + numM <= 0) { mostrarToast('Ingresa el número de aves.', 'advertencia'); return; }
-  if (fechaIngreso > hoyISO()) { mostrarToast('La fecha de ingreso no puede ser futura.', 'advertencia'); return; }
+  if (fechaLlegada > hoyISO()) { mostrarToast('La fecha de ingreso no puede ser futura.', 'advertencia'); return; }
   const edadIngreso = ['ponedora', 'reproductora'].includes(formularioDe(tipo)) ? (parseInt(document.getElementById('nlEdadIngreso').value) || 0) : 0;
   if (edadIngreso < 0 || edadIngreso > 120) { mostrarToast('La edad al ingreso debe estar entre 0 y 120 semanas.', 'advertencia'); return; }
 
@@ -1500,7 +1515,7 @@ async function crearLote(){
 
     if (error) throw error;
 
-    mostrarToast(`Lote ${numeroLote} creado y guardado en la nube.`, 'exito');
+    mostrarToast(deNoche ? `Lote ${numeroLote} creado. Como llegaron de noche, el día 1 es el ${fechaCortaDia(fechaIngreso)}: lo de esta noche se anota en ese registro.` : `Lote ${numeroLote} creado y guardado en la nube.`, 'exito', deNoche ? 8000 : 4000);
     
     // Recargamos los datos desde Supabase para que aparezca el lote nuevo
     await cargarDatosDesdeNube();
@@ -6206,11 +6221,14 @@ function actualizarFechaTactil() {
   // Un día pasado que quedó vacío: el galponero lo puede completar si es de los últimos 2 días
   const limiteOlvido = fechaMasDias(hoyISO(), -DIAS_OLVIDO_GALPONERO);
   const fueraDePlazo = rolActual === 'galponero' && !existe && !esHoy && fechaTactilActual < limiteOlvido;
-  const yaGuardado = (existe && !esHoy) || fueraDePlazo;
+  // Antes del día 1 (llegaron de noche y el lote empieza mañana) no se registra nada
+  const antesDelLote = !!(loteActual && loteActual.fechaIngreso && fechaTactilActual < loteActual.fechaIngreso);
+  const yaGuardado = (existe && !esHoy) || fueraDePlazo || antesDelLote;
   const avisoDia = document.getElementById('avisoDiaTactil');
   if (avisoDia){
     let msg = '';
-    if (fueraDePlazo) msg = `🔒 Este día quedó sin registro y ya pasó el plazo de ${DIAS_OLVIDO_GALPONERO} días para completarlo desde aquí. Pídele al supervisor o al administrador que lo registre.`;
+    if (antesDelLote) msg = `🌙 Este lote empieza el <b>${esc(fechaCortaDia(loteActual.fechaIngreso))}</b> (día 1). Lo de esta noche (alimento, alguna baja) anótalo ese día.`;
+    else if (fueraDePlazo) msg = `🔒 Este día quedó sin registro y ya pasó el plazo de ${DIAS_OLVIDO_GALPONERO} días para completarlo desde aquí. Pídele al supervisor o al administrador que lo registre.`;
     else if (!existe && !esHoy) msg = `⏰ Estás completando un día pasado. Quedará marcado como <b>registrado tarde</b>. Revisa bien los datos: después de guardarlo ya no podrás cambiarlo.`;
     else if (existe && !esHoy && entradas[fechaTactilActual].tardio) msg = '⏰ Este día se registró tarde.';
     avisoDia.innerHTML = msg;
@@ -6587,6 +6605,7 @@ async function guardarTactil(opciones) {
   // Si dejó una línea de consumo o medicación llena sin tocar ✓, igual se guarda
   if (!(opciones && opciones.periodico) && !recogerLineasPendientes(!auto)) return false;
 
+  if (g.fechaIngreso && fecha < g.fechaIngreso) { avisoError(`El lote empieza el ${fechaCortaDia(g.fechaIngreso)}: anota lo de hoy en ese día.`); return false; }
   const sexoLote = sexoDeLote(g);
   const mortH = sexoLote !== 'machos' ? (parseInt(document.getElementById('tactilMortH')?.value) || 0) : 0;
   const mortM = sexoLote !== 'hembras' ? (parseInt(document.getElementById('tactilMortM')?.value) || 0) : 0;
