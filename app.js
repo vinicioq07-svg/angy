@@ -2619,6 +2619,7 @@ async function agregarTipoCrianza(){
 let _productoEnEdicion = null;
 const NOMBRES_CATEGORIA = { alimento: 'Alimento', medicina: 'Medicina / vacuna', otro: 'Otro insumo', ave_bb: 'Pollito bebé' };
 
+let _buscarProductos = '';
 function renderListaProductos(){
   const cont = document.getElementById('listaProductos');
   if (!cont) return;
@@ -2629,23 +2630,51 @@ function renderListaProductos(){
   productosDisponibles.forEach(p => { (grupos[p.categoria || 'otro'] = grupos[p.categoria || 'otro'] || []).push(p); });
   const cats = Object.keys(grupos).sort((a, b) => (orden.indexOf(a) < 0 ? 9 : orden.indexOf(a)) - (orden.indexOf(b) < 0 ? 9 : orden.indexOf(b)));
   const esAdmin = rolActual === 'admin';
-  cont.innerHTML = cats.map(cat => `
-    <div class="prod-cat">${esc(NOMBRES_CATEGORIA[cat] || cat)} <small>· ${grupos[cat].length}</small></div>
-    <div class="prod-lista">
-      ${grupos[cat].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es')).map(p => {
-        const tipos = Array.isArray(p.tipos_crianza) && p.tipos_crianza.length
-          ? p.tipos_crianza.map(t => `<span class="pill ${['engorde','ponedora','reproductora'].includes(t) ? t : 'engorde'}" style="margin:1px 3px 1px 0;">${esc(nombresTipo[t] || t)}</span>`).join('')
-          : '<span class="sub" style="margin:0;">Todos los tipos</span>';
-        const unidad = `${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}${p.categoria !== 'alimento' && p.presentacion ? ` · ${esc(p.presentacion)} de ${fmtNum(p.contenido_presentacion)} ${esc(p.unidad_medida || '')}` : ''}${p.dias_retiro ? ` · retiro ${p.dias_retiro} días` : ''}`;
-        return `<div class="prod-fila">
-          <div class="prod-info"><b>${esc(p.nombre)}</b><small>${unidad}</small><div>${tipos}</div></div>
-          ${esAdmin ? `<div class="prod-acciones">
-            <button class="btn-secundario btn-chico" onclick="toggleFormProducto('${esc(p.id)}')">✏️ Editar</button>
-            <button class="btn-secundario btn-chico btn-eliminar-prod" title="Solo si aún no tiene movimientos" onclick="eliminarProducto('${esc(p.id)}')">🗑️</button>
-          </div>` : ''}
-        </div>`;
-      }).join('')}
-    </div>`).join('');
+  const corto = t => String(nombresTipo[t] || t).split(' — ')[0];   // "Ponedora — huevo comercial" → "Ponedora"
+  // Una fila por producto: nombre | presentación | para qué crianza | acciones; en el celular, dos renglones
+  cont.innerHTML = `<div class="prod-barra"><input type="search" class="prod-buscar" placeholder="🔎 Buscar producto…" aria-label="Buscar producto" value="${esc(_buscarProductos)}" oninput="filtrarProductos(this.value)"><span class="prod-total">${productosDisponibles.length} productos</span></div>` +
+    cats.map(cat => `
+    <details class="prod-grupo" data-cat="${esc(cat)}" open>
+      <summary class="prod-cat">${esc(NOMBRES_CATEGORIA[cat] || cat)} <small>· <span class="prod-cuenta">${grupos[cat].length}</span></small></summary>
+      <div class="prod-lista">
+        <div class="prod-fila prod-encabezado"><span>Producto</span><span>Presentación</span><span>Para</span><span></span></div>
+        ${grupos[cat].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es')).map(p => {
+          const lista = Array.isArray(p.tipos_crianza) && p.tipos_crianza.length ? p.tipos_crianza : null;
+          const tipos = lista ? lista.map(t => `<span class="pill ${['engorde','ponedora','reproductora'].includes(t) ? t : 'engorde'}">${esc(corto(t))}</span>`).join('') : '<span class="prod-todos">Todos</span>';
+          const unidad = `${esc(p.unidad_medida || '—')}${p.categoria === 'alimento' && p.kg_por_saco ? ` · saco ${fmtNum(p.kg_por_saco)} kg` : ''}${p.categoria !== 'alimento' && p.presentacion ? ` · ${esc(p.presentacion)} de ${fmtNum(p.contenido_presentacion)} ${esc(p.unidad_medida || '')}` : ''}${p.dias_retiro ? ` · retiro ${p.dias_retiro} días` : ''}`;
+          const busca = [p.nombre, ...(lista || ['todos']).map(t => nombresTipo[t] || t)].join(' ');
+          return `<div class="prod-fila" data-busca="${esc(busca)}">
+            <b class="prod-nombre">${esc(p.nombre)}</b>
+            <span class="prod-unidad">${unidad}</span>
+            <span class="prod-tipos">${tipos}</span>
+            ${esAdmin ? `<span class="prod-acciones">
+              <button class="btn-icono" title="Editar" aria-label="Editar ${esc(p.nombre)}" onclick="toggleFormProducto('${esc(p.id)}')">✏️</button>
+              <button class="btn-icono rojo" title="Eliminar (solo si aún no tiene movimientos)" aria-label="Eliminar ${esc(p.nombre)}" onclick="eliminarProducto('${esc(p.id)}')">🗑️</button>
+            </span>` : '<span></span>'}
+          </div>`;
+        }).join('')}
+      </div>
+    </details>`).join('') + '<div class="sub prod-sin" hidden>Ningún producto coincide con la búsqueda.</div>';
+  if (_buscarProductos) filtrarProductos(_buscarProductos);
+}
+
+// Buscar por nombre o tipo de crianza, sin importar tildes ni mayúsculas
+function filtrarProductos(texto){
+  _buscarProductos = texto || '';
+  const cont = document.getElementById('listaProductos');
+  if (!cont) return;
+  const sinTildes = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const q = sinTildes(_buscarProductos.trim());
+  let total = 0;
+  cont.querySelectorAll('.prod-grupo').forEach(gr => {
+    let n = 0;
+    gr.querySelectorAll('.prod-fila:not(.prod-encabezado)').forEach(f => { const ok = !q || sinTildes(f.dataset.busca).includes(q); f.hidden = !ok; if (ok) n++; });
+    gr.hidden = n === 0;
+    if (q && n) gr.open = true;
+    gr.querySelector('.prod-cuenta').textContent = n;
+    total += n;
+  });
+  cont.querySelector('.prod-sin').hidden = total > 0;
 }
 
 // Eliminar un producto: solo si todavía no aparece en el inventario ni en registros

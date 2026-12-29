@@ -1216,3 +1216,32 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .check-noche{ display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--texto-principal); cursor: pointer; }
 .check-noche input{ width: 18px; height: 18px; margin: 0; accent-color: var(--azul-principal); }
 .aviso-noche{ display: block; margin-top: 4px; font-size: 12.5px; color: var(--texto-secundario); line-height: 1.35; }
+
+/* ===== Productos: filas compactas alineadas, buscador y categorías plegables ===== */
+.prod-barra{ display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; }
+.prod-buscar{ flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--borde); border-radius: 10px; font: inherit; font-size: 14px; background: #fff; }
+.prod-total{ font-size: 12.5px; color: var(--texto-secundario); white-space: nowrap; }
+.prod-grupo > summary{ cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; }
+.prod-grupo > summary::-webkit-details-marker{ display: none; }
+.prod-grupo > summary::before{ content: '▸'; font-size: 11px; transition: transform .15s; }
+.prod-grupo[open] > summary::before{ transform: rotate(90deg); }
+.prod-lista .prod-fila{ display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1.2fr) 80px; gap: 10px; align-items: center; padding: 7px 12px; }
+.prod-lista .prod-fila[hidden]{ display: none; }
+.prod-encabezado{ background: #F7F9FC !important; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--texto-secundario); padding-top: 6px !important; padding-bottom: 6px !important; }
+.prod-nombre{ font-size: 14px; font-weight: 700; color: var(--texto-principal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prod-unidad{ font-size: 12.5px; color: var(--texto-secundario); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prod-tipos{ display: flex; flex-wrap: wrap; gap: 3px; } .prod-tipos .pill{ margin: 0; font-size: 11px; padding: 2px 8px; }
+.prod-todos{ font-size: 12px; color: var(--texto-secundario); }
+.prod-acciones{ display: flex; gap: 6px; justify-content: flex-end; }
+.btn-icono{ width: 34px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 8px; background: #EEF3FA; cursor: pointer; font-size: 15px; padding: 0; }
+.btn-icono:hover{ background: #E1EAF6; } .btn-icono.rojo{ background: #FDF0F0; } .btn-icono.rojo:hover{ background: #FBE1E1; }
+@media (max-width: 640px){
+  /* celular: nombre y acciones arriba; presentación y crianza juntas en un renglón chico debajo */
+  .prod-encabezado{ display: none !important; }
+  .prod-lista .prod-fila{ display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 3px; padding: 7px 10px; }
+  .prod-nombre{ order: 1; flex: 1 1 calc(100% - 90px); white-space: normal; font-size: 14px; line-height: 1.25; }
+  .prod-acciones{ order: 2; flex: 0 0 auto; }
+  .prod-unidad{ order: 3; white-space: normal; font-size: 12px; }
+  .prod-tipos{ order: 4; }
+  .btn-icono{ width: 34px; height: 30px; font-size: 14px; }
+}
