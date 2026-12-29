@@ -2849,6 +2849,11 @@ function pasoRaza(paso){
   panel.querySelectorAll('.crz-pasos button').forEach(b => b.classList.toggle('on', b.dataset.paso === paso));
   panel.querySelectorAll('.crz-paso-cont').forEach(x => { x.hidden = x.dataset.paso !== paso; });
 }
+function ayudaRazaComun(){
+  const a = document.getElementById('ayudaRazaComun'), chk = document.getElementById('razaComun');
+  if (!a || !chk) return;
+  a.textContent = chk.checked ? 'Un cambio en esta raza lo ven todas las empresas.' : 'Solo la ve y la usa tu empresa.';
+}
 function cerrarFormRaza(){
   const panel = document.getElementById('panelNuevaRaza');
   if (panel) panel.style.display = 'none';
@@ -2935,6 +2940,10 @@ function toggleFormNuevaRaza(nombreExistente){
     agregarFilaGuia();
     agregarFilaManejo();
   }
+  // La casilla muestra de quién es la raza de verdad (nueva: de tu empresa)
+  const chk = document.getElementById('razaComun');
+  if (chk) chk.checked = nombreExistente ? razaEsComun(nombreExistente) : false;
+  ayudaRazaComun();
   ajustarGuiaSegunTipo();
   pasoRaza('datos');
   contarRaza();
@@ -3022,14 +3031,35 @@ async function guardarNuevaRaza(){
     }
     editable = null;
   }
-  if (!editable && esSuperadmin && (document.getElementById('razaComun') || {}).checked) filaRaza.empresa_id = null;
+  // El superadmin decide con la casilla si la raza es del catálogo común o de su empresa
+  if (esSuperadmin){
+    const quiereComun = !!(document.getElementById('razaComun') || {}).checked;
+    if (!editable){
+      if (quiereComun) filaRaza.empresa_id = null;
+    } else if (editable.empresa_id === null && !quiereComun){
+      if (empresaActualId == null){ mostrarToast('Abre primero la empresa a la que pasará esta raza.', 'advertencia'); return; }
+      // Si la usan lotes de otra empresa, no puede dejar de ser común (esos lotes quedarían con una raza ajena)
+      const { data: usos } = await supabaseClient.from('lotes').select('id, galpon_id').eq('raza_id', editable.id);
+      const mios = new Set(galpones.map(x => String(x.id)));
+      if ((usos || []).some(u => !mios.has(String(u.galpon_id)))){
+        mostrarToast('Esta raza la usan lotes de otras empresas, así que debe seguir en el catálogo común. Si quieres una versión solo para tu empresa, guárdala con otro nombre.', 'advertencia', 9000);
+        return;
+      }
+      if (!confirm(`¿Pasar "${nombre}" a raza de tu empresa? Dejará de aparecer para las demás empresas.`)) return;
+      filaRaza.empresa_id = empresaActualId;
+    } else if (editable.empresa_id !== null && editable.empresa_id !== undefined && quiereComun){
+      if (!confirm(`¿Pasar "${nombre}" al catálogo común? La verán y la usarán todas las empresas.`)) return;
+      filaRaza.empresa_id = null;
+    }
+  }
   const consulta = editable
     ? supabaseClient.from('razas').update(filaRaza).eq('id', existente.id).select().single()
     : supabaseClient.from('razas').insert([filaRaza]).select().single();
   const { data, error } = await consulta;
   if (error){
     console.error(error);
-    mostrarToast('No se pudo guardar la raza: ' + mensajeError(error), 'error');
+    const repetida = String(error.code) === '23505' || /duplicate key/i.test(error.message || '');
+    mostrarToast(repetida ? `Ya hay otra raza llamada "${nombre}" ${filaRaza.empresa_id === null ? 'en el catálogo común' : 'en tu empresa'}. Usa otro nombre.` : 'No se pudo guardar la raza: ' + mensajeError(error), repetida ? 'advertencia' : 'error', 7000);
     return;
   }
   if (editable) Object.assign(editable, data); else razasDB.push(data);
