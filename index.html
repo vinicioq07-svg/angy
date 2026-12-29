@@ -574,93 +574,125 @@
 
     </div>
 
-    <div class="config-seccion" data-seccion="produccion" style="display:none;">
+      <div class="config-seccion" data-seccion="produccion" style="display:none;">
 
-    <div class="panel">
-      <h3>Tipos de crianza</h3>
-      <div class="sub">Los tipos disponibles al configurar un lote nuevo. Cada uno usa el formulario de engorde, ponedoras o reproductoras.</div>
-      <div id="listaTiposCrianza"></div>
-      <div class="fila-campos">
-        <div class="campo"><label>Nuevo tipo de crianza</label><input type="text" id="nuevoTipoCrianza" placeholder="Ej: Codornices, Patos, Pavos de engorde"></div>
-        <div class="campo"><label>Se registra como</label>
-          <select id="nuevoTipoFormulario">
-            <option value="engorde">Engorde (peso, conversión, venta por peso)</option>
-            <option value="ponedora">Ponedoras (huevo comercial)</option>
-            <option value="reproductora">Reproductoras (huevo fértil e incubación)</option>
-          </select>
+        <!-- Cómo encajan las piezas -->
+        <div class="crz-mapa">
+          <div class="crz-paso"><b>1</b><div><strong>Tipo de crianza</strong><small>Engorde, ponedoras, reproductoras… define qué se registra cada día.</small></div></div>
+          <div class="crz-flecha">→</div>
+          <div class="crz-paso"><b>2</b><div><strong>Raza</strong><small>Cada lote se crea con una raza (Cobb 500, Hy-Line…).</small></div></div>
+          <div class="crz-flecha">→</div>
+          <div class="crz-paso"><b>3</b><div><strong>Guía y plan de vacunas</strong><small>La raza trae su tabla para comparar el lote y su calendario de vacunas.</small></div></div>
         </div>
+
+        <div class="panel">
+          <div class="panel-header-con-boton">
+            <div><h3>Razas</h3><div class="sub" style="margin:0;">Elige una raza para ver o corregir su guía de crecimiento y su plan de vacunas.</div></div>
+            <button type="button" class="solo-admin-raza" onclick="toggleFormNuevaRaza()">+ Nueva raza</button>
+          </div>
+          <div class="crz-filtros" id="filtrosRazas"></div>
+          <div id="listaRazas"></div>
+        </div>
+
+        <div class="panel crz-editor" id="panelNuevaRaza" style="display:none;">
+          <div class="panel-header-con-boton">
+            <div><h3 id="tituloNuevaRaza">Nueva raza</h3><div class="sub" style="margin:0;">Tres pasos: los datos, la guía de crecimiento y el plan de vacunas. Se guarda todo junto.</div></div>
+            <button type="button" class="btn-secundario btn-chico" onclick="cerrarFormRaza()">✕ Cerrar</button>
+          </div>
+          <div class="crz-pasos" role="tablist">
+            <button type="button" class="on" data-paso="datos" onclick="pasoRaza('datos')"><b>1</b> Datos</button>
+            <button type="button" data-paso="guia" onclick="pasoRaza('guia')"><b>2</b> Guía<span class="larga"> de crecimiento</span> <span class="crz-cuenta" id="cuentaGuiaRaza"></span></button>
+            <button type="button" data-paso="manejo" onclick="pasoRaza('manejo')"><b>3</b> Vacunas<span class="larga"> y medicinas</span> <span class="crz-cuenta" id="cuentaManejoRaza"></span></button>
+          </div>
+          <form onsubmit="event.preventDefault(); guardarNuevaRaza();">
+            <div class="crz-paso-cont" data-paso="datos">
+              <div class="fila-campos">
+                <div class="campo">
+                  <label>Nombre de la raza</label>
+                  <input type="text" id="razaNombre" placeholder="Ej: Cobb 500, Ross 308, Hy-Line Brown">
+                </div>
+                <div class="campo">
+                  <label>Tipo de crianza</label>
+                  <select id="razaTipo" onchange="ajustarGuiaSegunTipo()">
+                    <option value="engorde">Engorde</option>
+                    <option value="ponedora">Ponedora — huevo comercial</option>
+                    <option value="reproductora">Reproductora — huevo fértil</option>
+                  </select>
+                  <label id="razaComunCont" class="solo-superadmin" style="display:none; margin-top:8px; font-weight:500;"><input type="checkbox" id="razaComun" checked style="width:auto; margin-right:6px;">Catálogo común (para todas las empresas)</label>
+                </div>
+              </div>
+              <div class="sub" id="ayudaTipoRaza" style="margin-top:4px;"></div>
+              <button type="button" class="btn-secundario" style="margin-top:12px;" onclick="pasoRaza('guia')">Siguiente: guía de crecimiento →</button>
+            </div>
+
+            <div class="crz-paso-cont" data-paso="guia" hidden>
+              <div class="crz-ayuda">📋 Copia los valores de la tabla de la casa comercial (el manual de la raza), <b>semana por semana</b>. Basta con el <b>peso</b>; lo demás es opcional y mejora las comparaciones y los avisos.</div>
+              <div class="crz-tabla-scroll">
+                <table class="tabla-secciones crz-guia" id="tablaGuiaNuevaRaza" data-tipo="engorde">
+                  <tr>
+                    <th>Semana</th>
+                    <th>Peso (g)</th>
+                    <th class="col-temp">Temperatura (°C)</th>
+                    <th>Mortalidad acum. (%)</th>
+                    <th>Consumo acum. (g/ave)</th>
+                    <th class="col-prod">Postura (%)</th>
+                    <th></th>
+                  </tr>
+                </table>
+              </div>
+              <div class="sub" id="notaProgramaDiario" style="display:none; margin-top:6px;">📅 Esta guía también trae un <b>programa diario</b> (alimento y agua por ave para cada día, densidad y fase de alimento). No se muestra aquí, pero se conserva al guardar y la app lo usa para el alimento sugerido y las alertas.</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                <button type="button" class="btn-secundario" onclick="agregarFilaGuia()">+ Agregar semana</button>
+                <button type="button" class="btn-secundario" onclick="pasoRaza('manejo')">Siguiente: vacunas y medicinas →</button>
+              </div>
+            </div>
+
+            <div class="crz-paso-cont" data-paso="manejo" hidden>
+              <div class="crz-ayuda">💉 Las vacunas y medicinas programadas, por <b>día de vida</b> (el día 1 es el ingreso del lote). Con esto la app arma el calendario de manejo y avisa lo que toca cada día.</div>
+              <div class="crz-tabla-scroll">
+                <table class="tabla-secciones" id="tablaManejoNuevaRaza">
+                  <tr>
+                    <th>Día de vida</th>
+                    <th>Producto</th>
+                    <th>Dosis / vía</th>
+                    <th></th>
+                  </tr>
+                </table>
+              </div>
+              <button type="button" class="btn-secundario" style="margin-top:10px;" onclick="agregarFilaManejo()">+ Agregar aplicación</button>
+            </div>
+
+            <div class="crz-pie">
+              <button type="submit" id="btnGuardarRaza">Guardar raza</button>
+              <button type="button" class="btn-secundario" onclick="cerrarFormRaza()">Cancelar</button>
+              <span class="sub" id="resumenRaza" style="margin:0;"></span>
+            </div>
+          </form>
+        </div>
+
+        <details class="panel crz-plegable" id="panelGuiasPropias" style="display:none;">
+          <summary><h3>Guía propia de cada granja</h3><span class="sub" style="margin:0;">Con tus mejores lotes cerrados, cada granja arma su propia guía.</span></summary>
+          <div id="contenidoGuiasPropias"></div>
+        </details>
+
+        <details class="panel crz-plegable">
+          <summary><h3>Tipos de crianza</h3><span class="sub" style="margin:0;">Solo si crías otra especie (codornices, patos, pavos…).</span></summary>
+          <div class="sub">Cada tipo usa uno de los tres formularios de registro diario. Los tres básicos ya vienen listos.</div>
+          <div id="listaTiposCrianza"></div>
+          <div class="fila-campos">
+            <div class="campo"><label>Nuevo tipo de crianza</label><input type="text" id="nuevoTipoCrianza" placeholder="Ej: Codornices, Patos, Pavos de engorde"></div>
+            <div class="campo"><label>Se registra como</label>
+              <select id="nuevoTipoFormulario">
+                <option value="engorde">Engorde (peso, conversión, venta por peso)</option>
+                <option value="ponedora">Ponedoras (huevo comercial)</option>
+                <option value="reproductora">Reproductoras (huevo fértil e incubación)</option>
+              </select>
+            </div>
+          </div>
+          <button onclick="agregarTipoCrianza()">+ Agregar tipo</button>
+        </details>
+
       </div>
-      <button onclick="agregarTipoCrianza()">+ Agregar tipo</button>
-    </div>
-
-    <div class="panel" id="panelGuiasPropias" style="display:none;">
-      <h3>Guía propia de cada granja</h3>
-      <div class="sub">Con los lotes que cierras, cada granja arma su propia guía a partir de sus mejores resultados. Al empezar se usa la guía de la casa comercial.</div>
-      <div id="contenidoGuiasPropias"></div>
-    </div>
-
-    <div class="panel">
-      <h3>Razas y guía de crecimiento</h3>
-      <div class="sub">Las tablas base que se comparan contra el desempeño real de cada lote en las gráficas</div>
-      <div id="listaRazas"></div>
-    </div>
-
-    <div class="panel" id="panelNuevaRaza" style="display:none;">
-      <h3 id="tituloNuevaRaza">Agregar / editar raza</h3>
-      <div class="sub">Guía de crecimiento y tabla de manejo (vacunas y medicinas programadas)</div>
-      <form onsubmit="event.preventDefault(); guardarNuevaRaza();">
-        <div class="fila-campos">
-          <div class="campo">
-            <label>Nombre de la raza</label>
-            <input type="text" id="razaNombre" placeholder="Ej: Cobb 500">
-          </div>
-          <div class="campo">
-            <label>Tipo de ave</label>
-            <select id="razaTipo">
-              <option value="engorde">Engorde</option>
-              <option value="ponedora">Ponedora — huevo comercial</option>
-              <option value="reproductora">Reproductora — huevo fértil</option>
-            </select>
-            <label id="razaComunCont" class="solo-superadmin" style="display:none; margin-top:8px; font-weight:500;"><input type="checkbox" id="razaComun" checked style="width:auto; margin-right:6px;">Catálogo común (para todas las empresas)</label>
-          </div>
-        </div>
-
-        <div class="sub" style="margin:14px 0 8px; font-weight:600;">Guía de crecimiento — semana por semana</div>
-        <table class="tabla-secciones" id="tablaGuiaNuevaRaza">
-          <tr>
-            <th>Semana</th>
-            <th>Peso esperado (g)</th>
-            <th>Temp. ideal (°C)</th>
-            <th>Mortalidad acum. (%)</th>
-            <th>Consumo acum. (g/ave)</th>
-            <th>Producción (%)</th>
-            <th></th>
-          </tr>
-        </table>
-        <div class="sub" id="notaProgramaDiario" style="display:none; margin-top:6px;">📅 Esta guía también trae un <b>programa diario</b> (alimento y agua por ave para cada día, densidad y fase de alimento). No se muestra aquí, pero se conserva al guardar y la app lo usa para el alimento sugerido y las alertas.</div>
-        <button type="button" class="btn-secundario" onclick="agregarFilaGuia()">+ Agregar semana</button>
-
-        <div class="sub" style="margin:18px 0 8px; font-weight:600;">Tabla de manejo — vacunas y medicinas programadas</div>
-        <div class="sub" style="margin-bottom:10px;">El día 1 es la fecha de ingreso del lote. Esto activa el semáforo de cumplimiento.</div>
-        <table class="tabla-secciones" id="tablaManejoNuevaRaza">
-          <tr>
-            <th>Día de vida</th>
-            <th>Producto</th>
-            <th>Dosis / vía</th>
-            <th></th>
-          </tr>
-        </table>
-        <button type="button" class="btn-secundario" onclick="agregarFilaManejo()">+ Agregar aplicación</button>
-
-        <div style="margin-top:18px; display:flex; gap:10px;">
-          <button type="submit">Guardar raza</button>
-          <button type="button" class="btn-secundario" onclick="document.getElementById('panelNuevaRaza').style.display='none'">Cancelar</button>
-        </div>
-      </form>
-    </div>
-
-
-    </div>
 
     <div class="config-seccion" data-seccion="bitacora" style="display:none;">
 

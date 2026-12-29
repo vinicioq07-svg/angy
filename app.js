@@ -2803,32 +2803,78 @@ function razaEsComun(nombre){
   return !!(r && Object.prototype.hasOwnProperty.call(r, 'empresa_id') && r.empresa_id === null);
 }
 
+let _filtroRazas = 'todas';
 function renderListaRazas(){
   const cont = document.getElementById('listaRazas');
   if (!cont) return;
-  const nombres = Object.keys(guiasRaza);
-  
-  let html = '';
-  if (nombres.length === 0){
-    html = '<div class="sub">Todavía no hay razas configuradas.</div>';
-  } else {
-    html = nombres.map(nombre => {
-      const r = guiasRaza[nombre];
-      const numSemanas = Object.keys(r.semanas).length;
-      const numManejo = (r.manejo || []).length;
-      const nombreEscapado = nombre.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-      const comun = razaEsComun(nombre);
-      return `<div class="card-galpon" style="margin-bottom:10px;">
-        <h4>${esc(nombre)}${comun ? ' <span class="pill-comun" title="Catálogo común de Angy: lo mantiene el superadmin">Catálogo común</span>' : ''}${esGuiaPropia(nombre) ? ' <span class="pill-propia" title="Calculada con los mejores lotes de la granja">Guía propia</span>' : ''}</h4>
-        <div class="sub"><span class="pill ${esc(r.tipo)}">${esc(nombresTipo[r.tipo] || r.tipo)}</span></div>
-        <div class="sub">${numSemanas} semana(s) de guía · ${numManejo} aplicación(es) de manejo</div>
-        <button class="btn-secundario" onclick="toggleFormNuevaRaza('${nombreEscapado}')">${comun && !esSuperadmin ? '👁 Ver' : '✏️ Editar'}</button>
-      </div>`;
-    }).join('');
-  }
-  
-  html += `<button onclick="toggleFormNuevaRaza()" style="margin-top:12px;">+ Agregar raza</button>`;
-  cont.innerHTML = html;
+  document.querySelectorAll('.solo-admin-raza').forEach(b => { b.style.display = rolActual === 'admin' ? '' : 'none'; });
+  const nombres = Object.keys(guiasRaza).sort((a, b) => a.localeCompare(b, 'es'));
+  // Filtro por tipo de crianza: solo los tipos que tienen razas
+  const tipos = [...new Set(nombres.map(n => guiasRaza[n].tipo))];
+  if (_filtroRazas !== 'todas' && !tipos.includes(_filtroRazas)) _filtroRazas = 'todas';
+  const filtros = document.getElementById('filtrosRazas');
+  if (filtros) filtros.innerHTML = tipos.length > 1 ? ['todas', ...tipos].map(t => {
+    const n = t === 'todas' ? nombres.length : nombres.filter(x => guiasRaza[x].tipo === t).length;
+    return `<button type="button" class="crz-filtro ${_filtroRazas === t ? 'on' : ''}" onclick="filtrarRazas('${esc(t)}')">${t === 'todas' ? 'Todas' : esc(String(nombresTipo[t] || t).split(' — ')[0])} <small>${n}</small></button>`;
+  }).join('') : '';
+  const lista = nombres.filter(n => _filtroRazas === 'todas' || guiasRaza[n].tipo === _filtroRazas);
+  if (!lista.length){ cont.innerHTML = '<div class="sub">Todavía no hay razas. Crea la primera con «+ Nueva raza».</div>'; return; }
+  // Una tarjeta por raza: qué tiene y qué le falta, de un vistazo
+  cont.innerHTML = '<div class="crz-razas">' + lista.map(nombre => {
+    const r = guiasRaza[nombre];
+    const numSemanas = Object.keys(r.semanas || {}).length;
+    const numManejo = (r.manejo || []).length;
+    const enUso = lotes.filter(l => l.raza === nombre && !l.finalizado).length;
+    const comun = razaEsComun(nombre), propia = esGuiaPropia(nombre);
+    const nom = JSON.stringify(nombre).replace(/"/g, '&quot;');
+    const f = formularioDe(r.tipo);
+    return `<div class="crz-raza">
+      <div class="crz-raza-cab"><b>${esc(nombre)}</b><span class="pill ${esc(f)}">${esc(String(nombresTipo[r.tipo] || r.tipo).split(' — ')[0])}</span></div>
+      <div class="crz-raza-etq">${comun ? '<span class="pill-comun" title="Catálogo común de Angy: lo mantiene el superadmin">Catálogo común</span>' : '<span class="pill-propia-emp">De tu empresa</span>'}${propia ? ' <span class="pill-propia" title="Calculada con los mejores lotes de la granja">Guía propia</span>' : ''}</div>
+      <ul class="crz-raza-estado">
+        <li class="${numSemanas ? 'ok' : 'falta'}">${numSemanas ? `Guía de crecimiento: ${numSemanas} semana${numSemanas === 1 ? '' : 's'}` : 'Sin guía de crecimiento'}</li>
+        <li class="${numManejo ? 'ok' : 'falta'}">${numManejo ? `Plan de vacunas: ${numManejo} aplicaci${numManejo === 1 ? 'ón' : 'ones'}` : 'Sin plan de vacunas'}</li>
+        <li class="uso">${enUso ? `En uso: ${enUso} lote${enUso === 1 ? '' : 's'} activo${enUso === 1 ? '' : 's'}` : 'Sin lotes activos'}</li>
+      </ul>
+      <button type="button" class="btn-secundario btn-chico" onclick="toggleFormNuevaRaza(${nom})">${comun && !esSuperadmin ? '👁 Ver' : '✏️ Editar'}</button>
+    </div>`;
+  }).join('') + '</div>';
+}
+function filtrarRazas(t){ _filtroRazas = t; renderListaRazas(); }
+
+// El editor de raza va en tres pasos: datos, guía de crecimiento y plan de vacunas
+function pasoRaza(paso){
+  const panel = document.getElementById('panelNuevaRaza');
+  if (!panel) return;
+  panel.querySelectorAll('.crz-pasos button').forEach(b => b.classList.toggle('on', b.dataset.paso === paso));
+  panel.querySelectorAll('.crz-paso-cont').forEach(x => { x.hidden = x.dataset.paso !== paso; });
+}
+function cerrarFormRaza(){
+  const panel = document.getElementById('panelNuevaRaza');
+  if (panel) panel.style.display = 'none';
+  _razaEnEdicion = null;
+}
+const AYUDA_TIPO_RAZA = {
+  engorde: 'Engorde: se compara el peso, el consumo y la mortalidad con la guía; la columna de postura no se usa.',
+  ponedora: 'Ponedora: además del peso, la guía lleva el % de postura de cada semana.',
+  reproductora: 'Reproductora: además del peso, la guía lleva el % de postura (huevo fértil) de cada semana.',
+};
+function ajustarGuiaSegunTipo(){
+  const tipo = (document.getElementById('razaTipo') || {}).value || 'engorde';
+  const f = formularioDe(tipo);
+  const tabla = document.getElementById('tablaGuiaNuevaRaza');
+  if (tabla) tabla.dataset.tipo = f;
+  const ayuda = document.getElementById('ayudaTipoRaza');
+  if (ayuda) ayuda.textContent = AYUDA_TIPO_RAZA[f] || '';
+}
+// Cuántas semanas y aplicaciones lleva escritas, en las pestañas y junto a Guardar
+function contarRaza(){
+  const sem = [...document.querySelectorAll('#tablaGuiaNuevaRaza tr:not(:first-child)')].filter(tr => parseInt(tr.querySelector('input').value)).length;
+  const man = [...document.querySelectorAll('#tablaManejoNuevaRaza tr:not(:first-child)')].filter(tr => parseInt(tr.querySelector('input[type="number"]').value)).length;
+  const a = document.getElementById('cuentaGuiaRaza'), b = document.getElementById('cuentaManejoRaza'), r = document.getElementById('resumenRaza');
+  if (a) a.textContent = sem ? `· ${sem}` : '';
+  if (b) b.textContent = man ? `· ${man}` : '';
+  if (r) r.textContent = `${sem} semana${sem === 1 ? '' : 's'} de guía · ${man} aplicaci${man === 1 ? 'ón' : 'ones'}`;
 }
 
 function toggleFormNuevaRaza(nombreExistente){
@@ -2844,7 +2890,7 @@ function toggleFormNuevaRaza(nombreExistente){
   
   const titulo = document.getElementById('tituloNuevaRaza');
   if (titulo) {
-    titulo.textContent = nombreExistente ? `Editar raza: ${nombreExistente}` : 'Agregar nueva raza';
+    titulo.textContent = nombreExistente ? (razaEsComun(nombreExistente) && !esSuperadmin ? `Raza: ${nombreExistente}` : `Editar raza: ${nombreExistente}`) : 'Nueva raza';
   }
   
   if (nombreExistente){
@@ -2853,7 +2899,7 @@ function toggleFormNuevaRaza(nombreExistente){
     document.getElementById('razaTipo').value = r.tipo;
     
     Object.keys(r.semanas).sort((a,b) => a-b).forEach(semana => {
-      agregarFilaGuia();
+      agregarFilaGuia(true);
       const filas = document.querySelectorAll('#tablaGuiaNuevaRaza tr:not(:first-child)');
       const inputs = filas[filas.length - 1].querySelectorAll('input');
       inputs[0].value = semana;
@@ -2889,36 +2935,43 @@ function toggleFormNuevaRaza(nombreExistente){
     agregarFilaGuia();
     agregarFilaManejo();
   }
-  
+  ajustarGuiaSegunTipo();
+  pasoRaza('datos');
+  contarRaza();
+  if (!panel._contando){ panel.addEventListener('input', contarRaza); panel._contando = true; }
   panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function agregarFilaGuia(){
+// cargando: true al llenar una raza guardada (no propone número de semana)
+function agregarFilaGuia(cargando){
   const tabla = document.getElementById('tablaGuiaNuevaRaza');
   if (!tabla) return;
+  const previas = [...tabla.querySelectorAll('tr:not(:first-child)')].map(tr => parseInt(tr.querySelector('input').value) || 0);
+  const siguiente = cargando ? '' : (previas.length ? Math.max(...previas) + 1 : 1);
   const tr = document.createElement('tr');
-  tr.innerHTML = `<td><input type="number" style="width:60px;" placeholder="1"></td>
-    <td><input type="number" style="width:80px;" placeholder="g"></td>
-    <td><input type="number" style="width:70px;" placeholder="°C"></td>
+  tr.innerHTML = `<td><input type="number" min="1" style="width:64px;" placeholder="1" value="${siguiente}"></td>
+    <td><input type="number" style="width:84px;" placeholder="g"></td>
+    <td class="col-temp"><input type="number" style="width:72px;" placeholder="°C"></td>
     <td><input type="number" style="width:80px;" placeholder="%"></td>
-    <td><input type="number" style="width:90px;" placeholder="g/ave"></td>
-    <td><input type="number" style="width:70px;" placeholder="%"></td>
-    <td><button type="button" onclick="this.closest('tr').remove()" style="background:var(--rojo); padding:4px 8px;">✕</button></td>`;
+    <td><input type="number" style="width:92px;" placeholder="g/ave"></td>
+    <td class="col-prod"><input type="number" style="width:72px;" placeholder="%"></td>
+    <td><button type="button" class="btn-icono rojo" title="Quitar esta semana" onclick="this.closest('tr').remove(); contarRaza()">✕</button></td>`;
   tabla.appendChild(tr);
+  if (!cargando) contarRaza();
 }
 
 function agregarFilaManejo(){
   const tabla = document.getElementById('tablaManejoNuevaRaza');
   if (!tabla) return;
   const tr = document.createElement('tr');
-  tr.innerHTML = `<td><input type="number" style="width:70px;" placeholder="Día 1"></td>
+  tr.innerHTML = `<td><input type="number" min="1" style="width:76px;" placeholder="Día 1"></td>
     <td>
       <select class="manejo-producto">
         ${opcionesCatalogoMedicinas()}
       </select>
     </td>
-    <td><input type="text" class="manejo-dosis" placeholder="Ej: 1 ml/L" style="width:120px;"></td>
-    <td><button type="button" onclick="this.closest('tr').remove()" style="background:var(--rojo); padding:4px 8px;">✕</button></td>`;
+    <td><input type="text" class="manejo-dosis" placeholder="Ej: 1 ml/L, ocular" style="width:140px;"></td>
+    <td><button type="button" class="btn-icono rojo" title="Quitar esta aplicación" onclick="this.closest('tr').remove(); contarRaza()">✕</button></td>`;
   tabla.appendChild(tr);
 }
 
@@ -2987,8 +3040,7 @@ async function guardarNuevaRaza(){
   guiasRaza[nombre] = { tipo, semanas: semanasData, manejo: manejoData };
   invalidarGuias();
   
-  document.getElementById('panelNuevaRaza').style.display = 'none';
-  _razaEnEdicion = null;
+  cerrarFormRaza();
   renderListaRazas();
   mostrarToast(`Raza "${nombre}" guardada (${Object.keys(semanasData).length} semanas, ${manejoData.length} aplicaciones).`, 'exito');
 }

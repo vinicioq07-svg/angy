@@ -1233,8 +1233,8 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
 .prod-tipos{ display: flex; flex-wrap: wrap; gap: 3px; } .prod-tipos .pill{ margin: 0; font-size: 11px; padding: 2px 8px; }
 .prod-todos{ font-size: 12px; color: var(--texto-secundario); }
 .prod-acciones{ display: flex; gap: 6px; justify-content: flex-end; }
-.btn-icono{ width: 34px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 8px; background: #EEF3FA; cursor: pointer; font-size: 15px; padding: 0; }
-.btn-icono:hover{ background: #E1EAF6; } .btn-icono.rojo{ background: #FDF0F0; } .btn-icono.rojo:hover{ background: #FBE1E1; }
+.btn-icono{ width: 34px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 8px; background: #EEF3FA; color: #1766C2; font-weight: 700; min-height: auto; box-shadow: none; cursor: pointer; font-size: 15px; padding: 0; }
+.btn-icono:hover{ background: #E1EAF6; } .btn-icono.rojo{ background: #FDF0F0; color: #C0392B; } .btn-icono.rojo:hover{ background: #FBE1E1; }
 @media (max-width: 640px){
   /* celular: nombre y acciones arriba; presentación y crianza juntas en un renglón chico debajo */
   .prod-encabezado{ display: none !important; }
@@ -1244,4 +1244,59 @@ body.app-entrando .sidebar, body.app-entrando .topbar, body.app-entrando .bottom
   .prod-unidad{ order: 3; white-space: normal; font-size: 12px; }
   .prod-tipos{ order: 4; }
   .btn-icono{ width: 34px; height: 30px; font-size: 14px; }
+}
+
+/* ===== Configuración · Crianza y razas ===== */
+.crz-mapa{ display: flex; align-items: stretch; gap: 8px; margin: 0 0 14px; }
+.crz-paso{ flex: 1; display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--borde); border-radius: 14px; padding: 12px 14px; }
+.crz-paso > b{ flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--azul-principal); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.crz-paso strong{ display: block; font-size: 14px; color: var(--texto-principal); } .crz-paso small{ display: block; font-size: 12px; color: var(--texto-secundario); line-height: 1.35; margin-top: 2px; }
+.crz-flecha{ align-self: center; color: var(--texto-secundario); font-size: 18px; }
+.crz-filtros{ display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+.crz-filtros:empty{ display: none; }
+.crz-filtro{ border: 1px solid var(--borde); background: #fff; color: var(--texto-principal); border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; min-height: auto; }
+.crz-filtro small{ color: var(--texto-secundario); font-weight: 600; margin-left: 2px; }
+.crz-filtro.on{ background: var(--azul-principal); border-color: var(--azul-principal); color: #fff; } .crz-filtro.on small{ color: rgba(255,255,255,.8); }
+.crz-razas{ display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.crz-raza{ border: 1px solid var(--borde); border-radius: 14px; padding: 12px 14px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
+.crz-raza-cab{ display: flex; justify-content: space-between; align-items: center; gap: 8px; } .crz-raza-cab b{ font-size: 15px; color: var(--texto-principal); } .crz-raza-cab .pill{ margin: 0; font-size: 11px; }
+.crz-raza-etq{ display: flex; gap: 4px; flex-wrap: wrap; }
+.pill-propia-emp{ display: inline-block; padding: 1px 8px; border-radius: 999px; background: #EEF3FA; color: #44546A; font-size: 11px; font-weight: 700; }
+.crz-raza-estado{ list-style: none; margin: 2px 0 4px; padding: 0; font-size: 12.5px; display: grid; gap: 3px; }
+.crz-raza-estado li::before{ display: inline-block; width: 18px; }
+.crz-raza-estado li.ok{ color: var(--texto-principal); } .crz-raza-estado li.ok::before{ content: '✅'; }
+.crz-raza-estado li.falta{ color: #9A6A00; } .crz-raza-estado li.falta::before{ content: '⚠️'; }
+.crz-raza-estado li.uso{ color: var(--texto-secundario); } .crz-raza-estado li.uso::before{ content: '🐣'; }
+.crz-raza .btn-chico{ align-self: flex-start; }
+/* editor por pasos */
+.crz-pasos{ display: flex; gap: 6px; margin: 12px 0 14px; padding: 5px; background: #EEF1F5; border-radius: 12px; overflow-x: auto; }
+.crz-pasos button{ flex: 1; white-space: nowrap; border: none; background: transparent; color: var(--texto-secundario); font-weight: 700; font-size: 13.5px; padding: 9px 12px; border-radius: 9px; cursor: pointer; min-height: auto; box-shadow: none; }
+.crz-pasos button b{ display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: #D5DEE9; color: #fff; align-items: center; justify-content: center; font-size: 12px; margin-right: 4px; }
+.crz-pasos button.on{ background: #fff; color: var(--texto-principal); box-shadow: 0 1px 3px rgba(0,0,0,.08); } .crz-pasos button.on b{ background: var(--azul-principal); }
+.crz-cuenta{ font-weight: 600; color: var(--texto-secundario); }
+.crz-ayuda{ background: #F3F7FC; border: 1px solid #DCE7F5; border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--texto-principal); margin-bottom: 10px; line-height: 1.4; }
+.crz-tabla-scroll{ overflow-x: auto; }
+.crz-guia[data-tipo="engorde"] .col-prod{ display: none; }
+.crz-pie{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--borde); }
+/* paneles plegables */
+.crz-plegable > summary{ cursor: pointer; list-style: none; display: flex; flex-direction: column; gap: 2px; padding-right: 26px; position: relative; }
+.crz-plegable > summary::-webkit-details-marker{ display: none; }
+.crz-plegable > summary::after{ content: '▸'; position: absolute; right: 4px; top: 4px; color: var(--texto-secundario); transition: transform .15s; }
+.crz-plegable[open] > summary::after{ transform: rotate(90deg); }
+.crz-plegable > summary h3{ margin: 0; }
+.crz-plegable[open] > summary{ margin-bottom: 10px; }
+@media (max-width: 640px){
+  /* el mapa en una sola fila, sin las explicaciones */
+  .crz-mapa{ gap: 4px; } .crz-flecha{ font-size: 13px; }
+  .crz-paso{ padding: 8px; gap: 6px; align-items: center; } .crz-paso small{ display: none; }
+  .crz-paso > b{ flex-basis: 20px; height: 20px; font-size: 11px; } .crz-paso strong{ font-size: 12px; line-height: 1.2; }
+  .crz-pasos button{ font-size: 13px; padding: 8px 4px; flex: 1 1 0; min-width: 0; } .crz-pasos .larga{ display: none; } .crz-pasos button b{ display: none; }
+  .crz-guia input{ width: 64px !important; padding-left: 6px; padding-right: 6px; } .crz-guia th{ font-size: 10.5px; }
+  /* vacunas: día y producto arriba, dosis abajo */
+  #tablaManejoNuevaRaza tr:first-child{ display: none; }
+  #tablaManejoNuevaRaza tr{ display: grid; grid-template-columns: 74px minmax(0, 1fr) 38px; gap: 6px; padding: 8px 0; border-bottom: 1px solid #EEF1F5; }
+  #tablaManejoNuevaRaza td{ padding: 0; border: none; }
+  #tablaManejoNuevaRaza td:nth-child(3){ grid-column: 1 / 3; }
+  #tablaManejoNuevaRaza td:nth-child(4){ grid-column: 3; grid-row: 1; }
+  #tablaManejoNuevaRaza input, #tablaManejoNuevaRaza select{ width: 100% !important; }
 }
